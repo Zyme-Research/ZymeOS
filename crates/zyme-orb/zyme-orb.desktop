@@ -6,4 +6,5 @@ Exec=zyme-orb
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Or
+X-Zyme-Icon=orb
 X-Zyme-Input=true

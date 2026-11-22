@@ -9,6 +9,9 @@ It is an experiment, and may not stay.
 - **Drag** anywhere to move the wall. It never ends, in any direction.
 - **Scroll** moves it too.
 - The cell under the pointer goes a little darker.
+- **O** sets the wall drifting on its own, slowly, as if you were rolling round the inside of the sphere; **O** again stops it. It drifts the way you last dragged or scrolled it (to the left until you have), at the speed of the **Orbit** control, and pauses while you hold the wall, drag a control or have the menu open. Stopped with **O**, it starts again at the same speed.
+
+The space between the cells, and around them when the lens draws the wall in to a ball, is black whatever your theme. Black is what lets the wall feel far away and big; any colour there flattens it.
 
 ## Opening and copying a picture
 
@@ -30,9 +33,11 @@ Dragging moves the wall, so a picture is never dragged out of Orb. Copy and past
 | Round | How round the cells' corners are. |
 | Gap | The space between cells. |
 | Seed | Which pattern of cells. Every number is a different one. |
+| Orbit | How fast the wall drifts on its own, in pixels a second, up to 200. 0, where it begins, is still. |
+| Folder | Which folder's pictures it shows. A field to type in, not a slider: see "Which pictures". |
 
-- **Up** and **Down** choose a control; **Left** and **Right** change it (hold **Shift** for bigger steps). Or press and drag along its bar.
-- **R** puts everything back as it began.
+- **Up** and **Down** choose a control; **Left** and **Right** change it (hold **Shift** for bigger steps). Or press and drag along its slider.
+- **R** puts everything back as it began, the wall still again (the folder is kept).
 
 ### Presets
 
@@ -42,16 +47,17 @@ A preset is a look you've given a name, so you can flip between a few and compar
 - The presets are listed under the controls. Click one, or go down to it and press **Enter**, to bring it back.
 - **Delete**, with a preset chosen, removes it.
 
-Orb opens with the look it had when it was last closed.
+Orb opens with the look it had when it was last closed, drifting if it was. A preset keeps its orbit too, so one can be a slow drift.
 
 ## Which pictures
 
-It shows the pictures directly in its folder, `~/Zyme` to begin with: PNG, JPEG and WebP files and Zyme pieces, not those in folders inside it. The folder is read when Orb opens; open it again to see pictures added since.
+It shows the pictures directly in its folder, `~/Zyme` to begin with: PNG, JPEG and WebP files and Zyme pieces, not those in folders inside it. Orb keeps watching the folder while it's open: a picture copied in joins the wall within a second or so of the copy finishing, and one deleted leaves it. You stay where you are on the wall, though which picture sits in which cell may shuffle.
 
 A folder with only a few pictures gets fewer, bigger cells, and its pictures repeat more often.
 
 To show another folder:
 
+- In Orb, press **Tab** and go down to **Folder** and press **Enter** (or click in its field), type the folder's path (`~` is your home folder, as in `~/Pictures/wall`) and press **Enter**. The wall changes at once, and Orb remembers the folder for next time. If the path isn't a folder Orb can read, the row says so and nothing changes; **Esc** leaves it as it was.
 - In **Files**, right-click in the folder and choose **Open in Orb**.
 - Or wire Orb's input to it in **Nodes**, or from the terminal:
 
@@ -60,11 +66,11 @@ zyme-io set orb in ~/Pictures/wall
 zyme-orb ~/Pictures/wall
 ```
 
-The first changes the folder Orb opens on from then on; the second opens it on a folder just this once.
+The first changes Orb's folder from then on, and an Orb already open moves to it; the second opens it on a folder just this once, and that Orb stays on it whatever its input is wired to, until you choose a folder in its panel.
 
 ## Measuring
 
-From the terminal, `zyme-orb --bench ~/Zyme` drags the wall along a fixed path for 1,200 frames and prints how long the frames took. `zyme-orb --screenshot orb.png ~/Zyme` writes one frame as a picture without opening a window. `zyme-orb --set lens=-2 --set round=1 ~/Zyme` starts with those controls set so (it works with the other two as well). `zyme-orb --help` lists the rest.
+From the terminal, `zyme-orb --bench ~/Zyme` drags the wall along a fixed path for 1,200 frames and prints how long the frames took. `zyme-orb --screenshot orb.png ~/Zyme` writes the window as it first shows as a picture (with no screen, put `QT_QPA_PLATFORM=offscreen` before it). `zyme-orb --set lens=-2 --set round=1 ~/Zyme` starts with those controls set so (it works with the other two as well; `--set orbit=20` starts it drifting, though a screenshot or the bench doesn't drift). `zyme-orb --help` lists the rest.
 
 ## Where things are kept
 

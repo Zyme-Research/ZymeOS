@@ -3,7 +3,11 @@
 // with the moment's title, the card's controls and, pinned at its foot,
 // the deck dock: the deck, which is the button, and the card dealt from it
 // face up beside it. A grid of pictures to take from covers the canvas
-// while it's open.
+// while it's open, and the Plinth ([358]) covers it once the Coda lands.
+// Before a session, and after "← setup", the opening page
+// ([356], Zyme Draw's Setup) covers the whole window, and the deck editor
+// ([357], Zyme Draw's `DeckEditor.jsx`) covers the opening page while it's
+// open.
 //
 // The window never names a card (Zyme Draw's own rule): it draws whatever
 // controls Rust hands it (`ControlRow`), the faces Rust picks, and sends
@@ -13,7 +17,7 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -38,6 +42,20 @@ export struct ControlRow {
 export struct Tile {
     image: image,
     badge: string,
+}
+
+// A card in the deck editor's pool, as Rust describes it.
+export struct PoolRow {
+    face: image,
+    name: string,
+    description: string,
+    copies: int,
+    // Searcher, Skim and Delay: the "deck card" tag.
+    deck-card: bool,
+    // A card Deck hasn't built: tagged, dimmed, never added.
+    unavailable: bool,
+    can-add: bool,
+    can-remove: bool,
 }
 
 // A small uppercase label, as every app's panels head their sections.
@@ -80,6 +98,9 @@ component CardBack inherits Rectangle {
 component CardFace inherits Rectangle {
     in property <image> face;
     in property <string> name;
+    // The name's size on a card with no face: smaller on the deck
+    // editor's icons.
+    in property <length> name-size: Theme.text-sm;
     border-width: Theme.hairline;
     border-color: Theme.line;
     border-radius: 6px;
@@ -92,12 +113,13 @@ component CardFace inherits Rectangle {
         image-fit: cover;
     }
     if root.face.width == 0: Text {
-        width: parent.width - 12px;
-        x: 6px;
+        // A small name runs nearer the edge.
+        x: root.name-size < Theme.text-sm ? 2px : 6px;
+        width: parent.width - 2 * self.x;
         height: parent.height;
         text: root.name;
         font-family: Theme.mono;
-        font-size: Theme.text-sm;
+        font-size: root.name-size;
         color: Theme.ink;
         wrap: word-wrap;
         horizontal-alignment: center;
@@ -317,6 +339,621 @@ component Grid inherits Rectangle {
     }
 }
 
+// The Plinth ([358]): once the Coda lands, the finished piece stands over
+// the canvas on a plain ground, as Zyme Draw's `Plinth.jsx` floats it in a
+// three.js room. Flat here (the author's ruling, 20 November 2026): the
+// piece face on, at the size Zyme Draw's camera opens on (the panel fitted
+// with a fifth more air), with no orbit, zoom or pan, and nothing under it
+// takes the pointer. Its caption is Zyme Draw's quiet line at the foot.
+component Plinth inherits Rectangle {
+    in property <image> piece;
+    in property <string> caption;
+
+    background: Theme.pasteboard;
+
+    // Nothing under the Plinth is worked: the canvas takes no press or wheel.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    ZPicture {
+        source: root.piece;
+        width: root.width / 1.2;
+        height: root.height / 1.2;
+    }
+    if root.caption != "": Text {
+        x: 0;
+        y: root.height - 14px - self.height;
+        width: root.width;
+        text: root.caption;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        letter-spacing: Theme.tracking-label;
+        color: Theme.muted;
+        horizontal-alignment: center;
+    }
+}
+
+// A link: Zyme Draw's underlined text button, here in the panel's mono,
+// muted until the pointer is over it.
+component Link inherits Text {
+    callback clicked();
+    font-family: Theme.mono;
+    font-size: Theme.text-xs;
+    color: touch.has-hover ? Theme.ink : Theme.muted;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// What Begin found wrong with a folder: Zyme Draw's monochrome error, a
+// rule on its left and the words at full strength.
+component FieldError inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 8px;
+    Rectangle {
+        width: 2px;
+        background: Theme.ink;
+    }
+    Text {
+        text: root.text;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+}
+
+// A folder on the opening page: its label, the path typed or browsed to,
+// Browse…, the hint under it and what's wrong with it.
+component FolderField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> hint;
+    in property <string> error;
+    // Browse… for this field is open, and whether any can be pressed.
+    in property <bool> browsing;
+    in property <bool> can-browse;
+    callback edited(string);
+    callback accepted();
+    callback left();
+    callback browse();
+
+    spacing: 6px;
+    Text {
+        text: root.label;
+        font-size: Theme.text-base;
+        color: Theme.ink;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        ZField {
+            horizontal-stretch: 1;
+            mono: true;
+            text <=> root.text;
+            placeholder: root.placeholder;
+            edited(text) => { root.edited(text); }
+            accepted => { root.accepted(); }
+            changed has-focus => {
+                if !self.has-focus {
+                    root.left();
+                }
+            }
+        }
+        ZButton {
+            text: root.browsing ? "Opening…" : "Browse…";
+            enabled: root.can-browse;
+            clicked => { root.browse(); }
+        }
+    }
+    Text {
+        text: root.hint;
+        font-size: Theme.text-xs;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if root.error != "": FieldError { text: root.error; }
+}
+
+// The opening page ([356]): Zyme Draw's Setup, the page Deck opens on and
+// a session comes back to. Its mark, the folders, the card faces, the deck
+// line and Begin session, in one panel at the middle; it scrolls when the
+// window is shorter than it.
+component OpeningPage inherits Rectangle {
+    in property <image> mark;
+    in-out property <string> input-text;
+    in-out property <string> output-text;
+    in-out property <string> faces-text;
+    in property <string> input-placeholder;
+    in property <string> output-placeholder;
+    in property <string> faces-placeholder;
+    in property <string> input-error;
+    in property <string> output-error;
+    // The field whose browser is open, or -1.
+    in property <int> picking;
+    in property <bool> can-begin;
+    in property <bool> sets-shown;
+    in property <string> set-label;
+    in property <bool> faces-empty;
+    in property <string> deck-line;
+    in property <string> notice;
+    callback edited(int, string);
+    callback browse(int);
+    callback faces-left();
+    callback open-sets(length, length);
+    callback begin();
+    callback guide();
+    callback deck-editor();
+
+    background: Theme.window-ground;
+
+    Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(self.height, sheet.preferred-height + 32px);
+
+        sheet := Rectangle {
+            width: min(560px, root.width - 32px);
+            x: (root.width - self.width) / 2;
+            y: max(16px, (root.height - self.preferred-height) / 2);
+            height: self.preferred-height;
+            border-width: Theme.hairline;
+            border-color: Theme.edge;
+            border-radius: Theme.corner;
+            background: Theme.pasteboard;
+
+            VerticalLayout {
+                padding: 32px;
+                spacing: 20px;
+
+                // Zyme Draw's ZYME mark, and its two lines under it.
+                VerticalLayout {
+                    spacing: 8px;
+                    Image {
+                        source: root.mark;
+                        height: 56px;
+                        image-fit: contain;
+                    }
+                    Text {
+                        text: "CHOOSE YOUR FOLDERS";
+                        font-size: Theme.text-xs;
+                        letter-spacing: 0.1 * Theme.text-xs;
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Link {
+                            text: "How Deck works: the guide";
+                            clicked => { root.guide(); }
+                        }
+                    }
+                }
+
+                FolderField {
+                    label: "Input folder";
+                    text <=> root.input-text;
+                    placeholder: root.input-placeholder;
+                    hint: "Where the source images live (read-only).";
+                    error: root.input-error;
+                    browsing: root.picking == 0;
+                    can-browse: root.picking == -1;
+                    edited(text) => { root.edited(0, text); }
+                    accepted => { root.begin(); }
+                    browse => { root.browse(0); }
+                }
+                FolderField {
+                    label: "Output folder";
+                    text <=> root.output-text;
+                    placeholder: root.output-placeholder;
+                    hint: "Where finished compositions will be saved.";
+                    error: root.output-error;
+                    browsing: root.picking == 1;
+                    can-browse: root.picking == -1;
+                    edited(text) => { root.edited(1, text); }
+                    accepted => { root.begin(); }
+                    browse => { root.browse(1); }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    FolderField {
+                        label: "Card faces (optional)";
+                        text <=> root.faces-text;
+                        placeholder: root.faces-placeholder;
+                        hint: "A folder of alternate deck designs: one subfolder per set, each holding PNGs named by card id. Leave empty for the built-in faces.";
+                        browsing: root.picking == 2;
+                        can-browse: root.picking == -1;
+                        edited(text) => { root.edited(2, text); }
+                        accepted => { root.faces-left(); }
+                        left => { root.faces-left(); }
+                        browse => { root.browse(2); }
+                    }
+                    if root.faces-empty: Text {
+                        text: "No sets in that folder yet. Add a subfolder of card PNGs.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.sets-shown: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "Active set";
+                            font-size: Theme.text-base;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        set := ZButton {
+                            horizontal-stretch: 1;
+                            text: root.set-label + "  ▾";
+                            clicked => { root.open-sets(self.absolute-position.x, self.absolute-position.y + self.height); }
+                        }
+                    }
+                }
+
+                // The deck line, and the door to the deck editor: Zyme
+                // Draw's 2 : 1 row, the name and the button.
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Deck";
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 2;
+                            text: root.deck-line;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        ZButton {
+                            horizontal-stretch: 1;
+                            height: 40px;
+                            text: "Deck editor";
+                            clicked => { root.deck-editor(); }
+                        }
+                    }
+                }
+
+                if root.notice != "": Text {
+                    text: root.notice;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                ZButton {
+                    height: 40px;
+                    text: "Begin session";
+                    primary: true;
+                    enabled: root.can-begin;
+                    clicked => { root.begin(); }
+                }
+
+                Text {
+                    text: "Paths support a leading ~ for your home directory. Folders must exist before continuing.";
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// A tag on a card in the pool: "deck card", "not on this machine".
+component Tag inherits Rectangle {
+    in property <string> text;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    border-radius: Theme.corner;
+    height: label.preferred-height + 2px;
+    width: label.preferred-width + 12px;
+    label := Text {
+        text: root.text.to-uppercase();
+        font-size: 9px;
+        letter-spacing: 0.1 * 9px;
+        color: Theme.muted;
+    }
+}
+
+// The deck editor ([357]): Zyme Draw's room off Setup where the next
+// session's deck is built under the cap. Its header, the running count
+// (held at the top while the pool scrolls under it), the starting points,
+// the pool with a stepper on each card, the saved decks and Use this deck,
+// in one panel at the middle, as the opening page is.
+component DeckEditorPage inherits Rectangle {
+    in property <[PoolRow]> rows;
+    in property <string> count-line;
+    in property <string> count-note;
+    in property <bool> legal;
+    in property <string> notice;
+    in property <[string]> saved;
+    in-out property <string> name;
+    in property <bool> can-save;
+    in property <string> error;
+    callback back();
+    callback guide();
+    callback house();
+    callback step(int, bool);
+    callback load(int);
+    callback delete(int);
+    callback name-edited(string);
+    callback save();
+    callback use();
+
+    background: Theme.window-ground;
+
+    pane := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-height: max(self.height, sheet.preferred-height + 32px);
+
+        sheet := Rectangle {
+            width: min(640px, root.width - 32px);
+            x: (root.width - self.width) / 2;
+            y: 16px;
+            height: self.preferred-height;
+            border-width: Theme.hairline;
+            border-color: Theme.edge;
+            border-radius: Theme.corner;
+            background: Theme.pasteboard;
+
+            VerticalLayout {
+                padding: 32px;
+                spacing: 20px;
+
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        Link {
+                            text: "← back";
+                            clicked => { root.back(); }
+                        }
+                        Rectangle { }
+                        Link {
+                            text: "guide";
+                            clicked => { root.guide(); }
+                        }
+                    }
+                    Text {
+                        text: "Deck editor";
+                        font-size: 20px;
+                        font-weight: 200;
+                        letter-spacing: 0.2 * 20px;
+                        color: Theme.ink;
+                    }
+                    Text {
+                        text: "Assemble the deck the next session deals from. Codas are never edited here; three are always shuffled in late.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Why a session was turned back to this room.
+                if root.notice != "": Rectangle {
+                    border-width: Theme.hairline;
+                    border-color: Theme.ink;
+                    border-radius: Theme.corner;
+                    background: Theme.wash;
+                    height: notice-text.preferred-height + 16px;
+                    notice-text := Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text: root.notice;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Where the count sits; it's drawn below, over the pool
+                // once that scrolls under it.
+                count-slot := Rectangle {
+                    height: 36px;
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Text {
+                        text: "Starting points";
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                    ZButton {
+                        text: "House deck";
+                        clicked => { root.house(); }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 12px;
+                    for row[index] in root.rows: Rectangle {
+                        border-width: Theme.hairline;
+                        border-color: Theme.line;
+                        border-radius: Theme.corner;
+                        background: Theme.wash;
+                        opacity: row.unavailable ? 0.6 : row.copies == 0 ? 0.45 : 1;
+                        height: line.preferred-height;
+                        line := HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 12px;
+                            CardFace {
+                                face: row.face;
+                                name: row.name;
+                                name-size: 7px;
+                                width: 48px;
+                                height: 67px;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: row.name;
+                                        font-size: Theme.text-md;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                    }
+                                    if row.deck-card: VerticalLayout {
+                                        alignment: center;
+                                        Tag { text: "deck card"; }
+                                    }
+                                    if row.unavailable: VerticalLayout {
+                                        alignment: center;
+                                        Tag { text: "not on this machine"; }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        ZButton {
+                                            width: 28px;
+                                            text: "−";
+                                            enabled: row.can-remove;
+                                            clicked => { root.step(index, false); }
+                                        }
+                                        Text {
+                                            min-width: 28px;
+                                            text: "×" + row.copies;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-base;
+                                            color: Theme.ink;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        ZButton {
+                                            width: 28px;
+                                            text: "+";
+                                            enabled: row.can-add;
+                                            clicked => { root.step(index, true); }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: row.description;
+                                    font-size: Theme.text-xs;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                if row.unavailable: Text {
+                                    text: "Not built in Deck yet, so it can't be dealt here.";
+                                    font-size: Theme.text-xs;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Saved decks (this machine)";
+                        font-size: Theme.text-base;
+                        color: Theme.ink;
+                    }
+                    if root.saved.length == 0: Text {
+                        text: "No saved decks yet.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                    }
+                    for deck[index] in root.saved: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: deck;
+                            font-size: Theme.text-md;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                        ZButton {
+                            text: "Load";
+                            clicked => { root.load(index); }
+                        }
+                        ZButton {
+                            text: "Delete";
+                            clicked => { root.delete(index); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ZField {
+                            horizontal-stretch: 1;
+                            text <=> root.name;
+                            placeholder: "name this deck to save it";
+                            edited(text) => { root.name-edited(text); }
+                        }
+                        ZButton {
+                            text: "Save deck";
+                            enabled: root.can-save;
+                            clicked => { root.save(); }
+                        }
+                    }
+                    if root.error != "": FieldError { text: root.error; }
+                }
+
+                ZButton {
+                    height: 40px;
+                    text: "Use this deck";
+                    primary: true;
+                    enabled: root.legal;
+                    clicked => { root.use(); }
+                }
+            }
+
+            // The running count: the cap made visible, held at the top of
+            // the window while the pool scrolls under it.
+            Rectangle {
+                x: count-slot.x;
+                y: max(count-slot.y, -pane.content-y - sheet.y);
+                width: count-slot.width;
+                height: count-slot.height;
+                background: Theme.pasteboard;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: root.count-line;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-md;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.count-note;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: Theme.hairline;
+                    background: root.legal ? Theme.line : Theme.ink;
+                }
+            }
+        }
+    }
+}
+
 export component App inherits AppWindow {
     title: "Deck";
     preferred-width: 1280px;
@@ -360,6 +997,15 @@ export component App inherits AppWindow {
     in property <int> grid-rows: 4;
     in property <[Tile]> tiles;
 
+    // The Plinth, over the canvas once the Coda has landed, and what the
+    // panel says beside it once the piece is written.
+    in property <bool> plinth-open;
+    in property <image> plinth-piece;
+    in property <string> plinth-caption;
+    in property <string> saved-path;
+    in property <image> saved-thumb;
+    callback open-output();
+
     callback deck-pressed();
     callback choice(int);
     callback tile-clicked(int);
@@ -368,6 +1014,58 @@ export component App inherits AppWindow {
     callback control-released(int);
     callback control-chosen(int, int);
     callback undo(bool);
+
+    // The opening page.
+    in property <bool> opening;
+    in-out property <string> input-text;
+    in-out property <string> output-text;
+    in-out property <string> faces-text;
+    in property <string> input-placeholder;
+    in property <string> output-placeholder;
+    in property <string> faces-placeholder;
+    in property <string> input-error;
+    in property <string> output-error;
+    in property <int> picking: -1;
+    in property <bool> can-begin;
+    in property <bool> sets-shown;
+    in property <[string]> set-labels;
+    in property <int> set-index;
+    in property <[ZMenuItem]> set-items;
+    in property <bool> faces-empty;
+    in property <string> deck-line;
+    // A field typed in (0 input, 1 output, 2 card faces), its Browse…, the
+    // card faces field left, a set chosen (0 the built-in faces).
+    callback opening-edited(int, string);
+    callback opening-browse(int);
+    callback faces-left();
+    callback set-chosen(int);
+    callback begin();
+    callback back-to-setup();
+    callback guide();
+
+    // The deck editor, over the opening page while it's open.
+    in property <bool> editor-open;
+    in property <[PoolRow]> editor-rows;
+    in property <string> editor-count;
+    in property <string> editor-count-note;
+    in property <bool> editor-legal;
+    in property <string> editor-notice;
+    in property <[string]> editor-saved;
+    in-out property <string> editor-name;
+    in property <bool> editor-can-save;
+    in property <string> editor-error;
+    // Its door on the opening page, then the room's controls: a pool row's
+    // − or + (true), a saved deck loaded or deleted by its place.
+    callback open-editor();
+    callback editor-back();
+    callback editor-guide();
+    callback editor-house();
+    callback editor-step(int, bool);
+    callback editor-load(int);
+    callback editor-delete(int);
+    callback editor-name-edited(string);
+    callback editor-save();
+    callback editor-use();
     // A key-down, to the dispatcher: true if something took it.
     callback dispatch(KeyPress) -> bool;
 
@@ -437,6 +1135,12 @@ export component App inherits AppWindow {
                     clicked(index) => { root.tile-clicked(index); keys.focus(); }
                     confirmed => { root.grid-confirmed(); keys.focus(); }
                 }
+                if root.plinth-open: Plinth {
+                    width: parent.width;
+                    height: parent.height;
+                    piece: root.plinth-piece;
+                    caption: root.plinth-caption;
+                }
             }
             VRule { }
 
@@ -448,6 +1152,12 @@ export component App inherits AppWindow {
                 spacing: 10px;
 
                 HorizontalLayout {
+                    spacing: 10px;
+                    // Zyme Draw's way back: the piece in progress is let go.
+                    Link {
+                        text: "← setup";
+                        clicked => { root.back-to-setup(); keys.focus(); }
+                    }
                     Label { text: "DECK"; }
                     Rectangle { }
                     Text {
@@ -487,6 +1197,34 @@ export component App inherits AppWindow {
                             slid(value) => { root.control-slid(index, value); }
                             released => { root.control-released(index); keys.focus(); }
                             chosen(option) => { root.control-chosen(index, option); keys.focus(); }
+                        }
+                        // The piece written: Zyme Draw's thumbnail, "Saved
+                        // to:", the path and Open output folder, in its order.
+                        if root.saved-path != "": VerticalLayout {
+                            spacing: 8px;
+                            ZPicture {
+                                source: root.saved-thumb;
+                                height: 200px;
+                            }
+                            Text {
+                                text: "Saved to:";
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                            }
+                            Text {
+                                text: root.saved-path;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: Theme.ink;
+                                wrap: char-wrap;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ZButton {
+                                    text: "Open output folder";
+                                    clicked => { root.open-output(); keys.focus(); }
+                                }
+                            }
                         }
                         for choice[index] in root.choices: ZButton {
                             text: choice;
@@ -593,5 +1331,67 @@ export component App inherits AppWindow {
                 }
             }
         }
+
+        if root.opening: OpeningPage {
+            width: parent.width;
+            height: parent.height;
+            mark: root.back-mark;
+            input-text <=> root.input-text;
+            output-text <=> root.output-text;
+            faces-text <=> root.faces-text;
+            input-placeholder: root.input-placeholder;
+            output-placeholder: root.output-placeholder;
+            faces-placeholder: root.faces-placeholder;
+            input-error: root.input-error;
+            output-error: root.output-error;
+            picking: root.picking;
+            can-begin: root.can-begin;
+            sets-shown: root.sets-shown;
+            set-label: root.set-labels[root.set-index];
+            faces-empty: root.faces-empty;
+            deck-line: root.deck-line;
+            notice: root.notice;
+            edited(field, text) => { root.opening-edited(field, text); }
+            browse(field) => { root.opening-browse(field); }
+            faces-left => { root.faces-left(); }
+            open-sets(x, y) => { set-menu.open(x, y); }
+            begin => { root.begin(); keys.focus(); }
+            guide => { root.guide(); }
+            deck-editor => { root.open-editor(); keys.focus(); }
+        }
+
+        if root.editor-open: DeckEditorPage {
+            width: parent.width;
+            height: parent.height;
+            rows: root.editor-rows;
+            count-line: root.editor-count;
+            count-note: root.editor-count-note;
+            legal: root.editor-legal;
+            notice: root.editor-notice;
+            saved: root.editor-saved;
+            name <=> root.editor-name;
+            can-save: root.editor-can-save;
+            error: root.editor-error;
+            back => { root.editor-back(); keys.focus(); }
+            guide => { root.editor-guide(); }
+            house => { root.editor-house(); }
+            step(index, more) => { root.editor-step(index, more); }
+            load(index) => { root.editor-load(index); }
+            delete(index) => { root.editor-delete(index); }
+            name-edited(text) => { root.editor-name-edited(text); }
+            save => { root.editor-save(); }
+            use => { root.editor-use(); keys.focus(); }
+        }
+    }
+
+    // The active set's list, over everything while it's open.
+    set-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.set-items;
+        chosen(id) => { root.set-chosen(id.to-float()); }
+        closed => { keys.focus(); }
     }
 }

@@ -207,3 +207,19 @@ fn select_copy_and_scroll_back() {
     );
     assert!(line_reads(&app, &view, "30"), "a notch up shows three lines more");
 }
+
+/// Renders the window on Qt in each look ([354]), to compare Original with
+/// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+/// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-terminal -- --ignored the_window_rendered_in_each_look`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_window_rendered_in_each_look() {
+    if std::env::var("ZYME_LOOK_SHOT").is_err() {
+        return;
+    }
+    zyme_app::init("zyme-terminal").expect("Qt");
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(800.0, 500.0));
+    show(&app, 80, 24, b"$ ls\r\nnotes.txt  pictures\r\n$ ");
+    zyme_app::testing::render_each_look(&app, "terminal");
+}

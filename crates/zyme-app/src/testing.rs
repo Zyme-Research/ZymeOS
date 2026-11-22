@@ -55,6 +55,7 @@ use i_slint_core::lengths::{LogicalRect, LogicalSize as Size};
 use i_slint_core::window::WindowInner;
 use slint::{Brush, ComponentHandle, LogicalSize};
 
+use crate::look::{self, Look};
 use crate::title_bar;
 
 /// How far past the window's edge still counts as inside: under a pixel,
@@ -139,35 +140,81 @@ pub fn outside_at_minimum(app: &impl ComponentHandle) -> Vec<Outside> {
 /// nothing outside itself ([`outside_at_minimum`]), both as it is and with
 /// Zyme's own title bar switched the other way ([`title_bar`], [317]), so
 /// the bar's height is counted in every app's minimum whichever way
-/// Settings has it. The window is left as it was, at its minimum size.
+/// Settings has it, and both ways again in the other look ([354]), whose
+/// bar, frame, rail and controls measure differently. The window is left
+/// as it was, at its minimum size.
 ///
 /// Call it on a window made on Slint's testing backend, once for each state
 /// that shows more (the module's example).
 #[track_caller]
 pub fn assert_fits_at_minimum(app: &(impl ComponentHandle + 'static)) {
     let bar = title_bar::shown(app);
-    assert_fits(app, bar);
-    title_bar::show(app, !bar);
-    assert_fits(app, !bar);
-    title_bar::show(app, bar);
+    let look = look::shown(app);
+    let other = if look.bevel() { Look::Original } else { Look::TightBevel };
+    for each in [look, other] {
+        look::show(app, each);
+        assert_fits(app, bar, each);
+        title_bar::show(app, !bar);
+        assert_fits(app, !bar, each);
+        title_bar::show(app, bar);
+    }
+    look::show(app, look);
     app.window().set_size(minimum_size(app));
+}
+
+/// Renders `window` on Qt in each look, to compare Original with what
+/// master drew before [354] and to look at Tight bevel: to
+/// `$ZYME_LOOK_SHOT/look-354-<name>-original.png` (no title bar of its
+/// own, as a window opens under Original), `-original-bar.png` (with
+/// [317]'s bar, Settings' OWN TITLE BARS switched on) and `-bevel.png`
+/// (Tight bevel, its frame and rail). Nothing without `$ZYME_LOOK_SHOT`.
+/// For an app's ignored render test, run by hand with
+/// `QT_QPA_PLATFORM=offscreen`, after `zyme_app::init` and with the window
+/// filled and sized; the window is shown, focused, and left in Original.
+pub fn render_each_look(window: &(impl ComponentHandle + 'static), name: &str) {
+    use slint::platform::WindowEvent;
+    let Ok(dir) = std::env::var("ZYME_LOOK_SHOT") else { return };
+    window.show().expect("show");
+    window.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
+    for (suffix, each, bar) in
+        [("original", Look::Original, false), ("original-bar", Look::Original, true), ("bevel", Look::TightBevel, true)]
+    {
+        look::show(window, each);
+        title_bar::show(window, bar);
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let shot = window.window().take_snapshot().expect("snapshot");
+        image::save_buffer(
+            format!("{dir}/look-354-{name}-{suffix}.png"),
+            shot.as_bytes(),
+            shot.width(),
+            shot.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("png");
+    }
+    look::show(window, Look::Original);
+    title_bar::show(window, false);
 }
 
 /// [`assert_fits_at_minimum`] as the window is now, with or without the bar.
 #[track_caller]
-fn assert_fits(app: &(impl ComponentHandle + 'static), bar: bool) {
+fn assert_fits(app: &(impl ComponentHandle + 'static), bar: bool, look: Look) {
     let with = if bar { ", with Zyme's title bar" } else { "" };
     let LogicalSize { width, height } = minimum_size(app);
     assert!(
         width >= 1.0 && height >= 1.0,
         "the window reports no minimum size{with} ({width} × {height}), so it can be dragged smaller than its \
-         contents: build its root from layouts, on AppWindow"
+         contents: build its root from layouts, on AppWindow (the {look:?} look)"
     );
     let outside: Vec<String> = outside_at_minimum(app).iter().map(|outside| format!("  {outside}")).collect();
     assert!(
         outside.is_empty(),
         "at its minimum size{with}, {width} × {height}, the window cuts off:\n{}\n\
-         Put each in the window's layouts, or in something that scrolls, so the minimum takes it in.",
+         Put each in the window's layouts, or in something that scrolls, so the minimum takes it in (the {look:?} \
+         look).",
         outside.join("\n")
     );
 }
@@ -249,6 +296,11 @@ fn named(item: &ItemRc, what: String) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
+
+    use i_slint_core::item_tree::ItemRc;
+    use i_slint_core::items::{ComplexText, SimpleText};
+    use i_slint_core::window::WindowInner;
     use slint::ComponentHandle;
 
     use slint::LogicalSize;
@@ -256,7 +308,7 @@ mod tests {
     use super::{assert_fits_at_minimum, minimum_size, outside_at_minimum};
 
     slint::slint! {
-        import { AppWindow } from "../ui/theme.slint";
+        import { AppWindow, SaveState } from "../ui/theme.slint";
 
         // Built from layouts, with everything a sound window may hold: rows
         // that scroll, a picture clipped to its frame, a hidden thing and a
@@ -326,16 +378,29 @@ mod tests {
         // A layout, something sized by default, and an overlay sized to
         // `parent` as a menu is.
         export component Overlaid inherits AppWindow {
+            out property <length> filler-x: filler.absolute-position.x;
             out property <length> filler-y: filler.absolute-position.y;
+            out property <length> filler-width: filler.width;
             out property <length> filler-height: filler.height;
             out property <length> overlay-y: overlay.absolute-position.y;
             out property <length> overlay-height: overlay.height;
             out property <length> app-height: root.bar-height;
+            out property <length> app-frame: root.frame-width;
             VerticalLayout {
                 Rectangle { min-width: 300px; min-height: 200px; background: #333; }
             }
             filler := Rectangle { }
             overlay := Rectangle { width: parent.width; height: parent.height; }
+        }
+
+        // The status rail's words, as an app sets them.
+        export component Railed inherits AppWindow {
+            in property <string> state <=> root.rail-state;
+            in property <string> place <=> root.rail-place;
+            in property <SaveState> save <=> root.rail-save;
+            VerticalLayout {
+                Rectangle { min-width: 300px; min-height: 200px; background: #333; }
+            }
         }
 
         // The same as NoLayout, not on AppWindow: nothing holds it.
@@ -420,8 +485,10 @@ mod tests {
 
     #[test]
     fn the_title_bar_sits_over_the_app_and_counts_in_the_minimum() {
+        // Original, the look a window has until told otherwise ([317]).
         let app = window(Overlaid::new);
         assert!(!crate::title_bar::shown(&app), "off until Settings says");
+        assert_eq!(crate::look::shown(&app), crate::look::Look::Original);
         let without = minimum_size(&app);
         assert_eq!((without.width, without.height), (300.0, 200.0));
         assert_eq!(app.get_app_height(), 0.0);
@@ -430,7 +497,7 @@ mod tests {
         assert!(crate::title_bar::shown(&app));
         let with = minimum_size(&app);
         assert_eq!((with.width, with.height), (300.0, 220.0), "the bar's 20px on top");
-        assert_eq!(app.get_app_height(), 20.0);
+        assert_eq!((app.get_app_height(), app.get_app_frame()), (20.0, 0.0));
         app.window().set_size(LogicalSize::new(400.0, 300.0));
         assert_eq!(app.get_filler_y(), 20.0, "the app's own elements start under the bar");
         assert_eq!(app.get_filler_height(), 280.0, "and fill what's left of the window");
@@ -444,6 +511,166 @@ mod tests {
         crate::title_bar::show(&app, false);
         assert_eq!(minimum_size(&app), without, "off again: as it was made");
         assert_eq!(app.get_overlay_y(), 0.0);
+    }
+
+    #[test]
+    fn the_title_bar_sits_over_the_app_and_counts_in_the_minimum_in_tight_bevel() {
+        let app = window(Overlaid::new);
+        crate::look::show(&app, crate::look::Look::TightBevel);
+        assert!(!crate::title_bar::shown(&app), "off until `theme::follow` turns it on");
+        let without = minimum_size(&app);
+        assert_eq!((without.width, without.height), (300.0, 200.0));
+        assert_eq!((app.get_app_height(), app.get_app_frame()), (0.0, 0.0));
+
+        crate::title_bar::show(&app, true);
+        assert!(crate::title_bar::shown(&app));
+        let with = minimum_size(&app);
+        assert_eq!(
+            (with.width, with.height),
+            (306.0, 240.0),
+            "the bar's 22px on top, 3px of frame each side, the status rail's 18px below"
+        );
+        assert_eq!((app.get_app_height(), app.get_app_frame()), (22.0, 3.0));
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(
+            (app.get_filler_x(), app.get_filler_y()),
+            (3.0, 22.0),
+            "the app's own elements start under the bar, inside the frame"
+        );
+        assert_eq!((app.get_filler_width(), app.get_filler_height()), (394.0, 260.0), "and fill the rest");
+        // `parent` is resolved where it's written, so in an app's own
+        // top-level element it's the whole window: sized so, the overlay is
+        // centred on the app's room, the bar's and the rail's height taller.
+        assert_eq!((app.get_overlay_y(), app.get_overlay_height()), (2.0, 300.0));
+        assert_fits_at_minimum(&app);
+        assert!(crate::title_bar::shown(&app), "left as it was");
+
+        app.window().set_maximized(true);
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(app.get_app_frame(), 0.0, "maximised: the bar and the rail, no frame");
+        assert_eq!(app.get_app_height(), 22.0);
+        assert_eq!((app.get_filler_x(), app.get_filler_width()), (0.0, 400.0));
+        assert_eq!(app.get_filler_height(), 260.0, "the rail stays while maximised");
+        app.window().set_maximized(false);
+
+        crate::title_bar::show(&app, false);
+        assert_eq!(minimum_size(&app), without, "off again: as it was made");
+        assert_eq!(app.get_overlay_y(), 0.0);
+    }
+
+    /// A window follows a change of look while it's open ([354]): its bar,
+    /// frame and rail, and its minimum, change at once, both ways.
+    #[test]
+    fn an_open_window_follows_the_look_both_ways() {
+        use crate::look::{self, Look};
+        let app = window(Railed::new);
+        crate::title_bar::show(&app, true);
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        let measure = |app: &Railed| {
+            let minimum = minimum_size(app);
+            (minimum.width, minimum.height)
+        };
+        app.set_state("Move".into());
+        assert_eq!(measure(&app), (300.0, 220.0), "Original: the 20px bar, no frame, no rail");
+        assert_eq!(texts(&app), [], "no rail");
+        look::show(&app, Look::TightBevel);
+        assert_eq!(look::shown(&app), Look::TightBevel);
+        assert_eq!(measure(&app), (306.0, 240.0), "Tight bevel: the 22px bar, the frame, the rail");
+        assert_eq!(texts(&app).len(), 1, "the rail, with the state");
+        look::show(&app, Look::Original);
+        assert_eq!(measure(&app), (300.0, 220.0), "and back");
+        assert_eq!(texts(&app), []);
+        assert_fits_at_minimum(&app);
+    }
+
+    /// `theme::follow_file` gives a window the look its settings keep, and
+    /// the shared tick hands it a new one while it's open.
+    #[test]
+    fn a_followed_window_takes_the_stored_look_and_its_changes() {
+        use crate::look::{self, Look};
+        let dir = std::env::temp_dir().join(format!("zyme-app-look-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"theme": {"look": "tight-bevel"}}"#).expect("write");
+        let app = window(Railed::new);
+        crate::theme::follow_file(&app, Some(file.clone()), |_, _| {});
+        assert_eq!(look::shown(&app), Look::TightBevel, "the stored look, before the window shows");
+        assert!(crate::title_bar::shown(&app), "and its title bar's default: on");
+        // Renamed in, as the store writes.
+        let renamed = dir.join("settings.json.new");
+        std::fs::write(&renamed, r#"{"theme": {"look": "original"}}"#).expect("write");
+        std::fs::rename(&renamed, &file).expect("rename");
+        crate::theme::tick();
+        assert_eq!(look::shown(&app), Look::Original, "followed while open");
+        assert!(crate::title_bar::shown(&app), "the bar it opened with stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_status_rail_shows_what_the_app_says() {
+        let app = window(Railed::new);
+        crate::look::show(&app, crate::look::Look::TightBevel);
+        crate::title_bar::show(&app, true);
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(texts(&app), [], "an app that sets nothing: an empty channel");
+        assert_eq!(dots(&app), 0);
+        app.set_state("Move · 1240 × 1680".into());
+        app.set_place("Unsaved".into());
+        app.set_save(SaveState::Unsaved);
+        let shown = texts(&app);
+        assert_eq!(
+            shown.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(),
+            ["MOVE · 1240 × 1680", "UNSAVED"],
+            "in caps, the state then the place"
+        );
+        assert!(shown.iter().all(|&(_, y)| y >= 282.0), "in the rail, under the app: {shown:?}");
+        assert_eq!(dots(&app), 1, "the dot before the state");
+        app.set_save(SaveState::Saved);
+        assert_eq!(dots(&app), 1, "a ring");
+        app.set_save(SaveState::None);
+        assert_eq!(dots(&app), 0, "no document, no dot");
+        assert_fits_at_minimum(&app);
+
+        app.window().set_fullscreen(true);
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(texts(&app), [], "full screen: no rail");
+    }
+
+    /// The texts the window shows below the bar (whose title is the only
+    /// other text), and where each one's top is.
+    fn texts(app: &Railed) -> Vec<(String, f32)> {
+        let root = ItemRc::new_root(WindowInner::from_pub(app.window()).component());
+        let mut found = Vec::new();
+        root.visit_descendants(|item| {
+            let text = match item.downcast::<ComplexText>() {
+                Some(text) => Some(text.as_pin_ref().text()),
+                None => item.downcast::<SimpleText>().map(|text| text.as_pin_ref().text()),
+            };
+            let y = item.map_to_window(item.geometry().origin).y;
+            if let Some(text) = text
+                && !text.is_empty()
+                && y > 100.0
+            {
+                found.push((text.to_string(), y));
+            }
+            ControlFlow::<()>::Continue(())
+        });
+        found
+    }
+
+    /// How many 5px save dots the rail draws.
+    fn dots(app: &Railed) -> usize {
+        let root = ItemRc::new_root(WindowInner::from_pub(app.window()).component());
+        let mut count = 0;
+        root.visit_descendants(|item| {
+            let size = item.geometry().size;
+            if (size.width, size.height) == (5.0, 5.0) && super::painted(item).is_some() {
+                count += 1;
+            }
+            ControlFlow::<()>::Continue(())
+        });
+        count
     }
 
     #[test]
@@ -471,5 +698,36 @@ mod tests {
     #[should_panic(expected = "the window reports no minimum size (0 × 0)")]
     fn a_window_with_no_minimum_fails() {
         assert_fits_at_minimum(&window(Bare::new));
+    }
+
+    /// Renders a framed window on Qt (`QT_QPA_PLATFORM=offscreen`), focused,
+    /// in each look, to `$ZYME_APP_SHOT-window-{original,bevel}.png`, to
+    /// look at the bar, the frame and the corner mark ([352], [354]); run
+    /// by hand, as the testing backend draws nothing:
+    /// `ZYME_APP_SHOT=/tmp/app cargo test -p zyme-app -- --ignored a_framed_window_rendered`.
+    #[test]
+    #[ignore = "renders on Qt, by hand"]
+    fn a_framed_window_rendered() {
+        use slint::platform::WindowEvent;
+        let Ok(prefix) = std::env::var("ZYME_APP_SHOT") else { return };
+        crate::init("zyme-app").expect("Qt");
+        let app = Sound::new().expect("window");
+        crate::title_bar::show(&app, true);
+        app.window().set_size(LogicalSize::new(480.0, 320.0));
+        app.show().expect("show");
+        app.window().dispatch_event(WindowEvent::WindowActiveChanged(true));
+        for (name, look) in [("original", crate::look::Look::Original), ("bevel", crate::look::Look::TightBevel)] {
+            crate::look::show(&app, look);
+            slint::platform::update_timers_and_animations();
+            let shot = app.window().take_snapshot().expect("snapshot");
+            image::save_buffer(
+                format!("{prefix}-window-{name}.png"),
+                shot.as_bytes(),
+                shot.width(),
+                shot.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .expect("png");
+        }
     }
 }

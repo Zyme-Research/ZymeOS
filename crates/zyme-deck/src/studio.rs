@@ -11,6 +11,18 @@
 //! piece to a single layer at full resolution (clearing the undo history,
 //! so undo never reaches past a commit) and deals the next card, until a
 //! Coda ends the piece and it's exported, stamped, to the output folder.
+//!
+//! Around the arc, the opening page ([356], `opening`): Deck starts on it,
+//! a session begins from it, and "← setup" goes back to it from anywhere
+//! in a session, the piece in progress abandoned, as Zyme Draw's does.
+//! Off the page, the deck editor ([357], `editor`): the deck it hands back
+//! is the one the next Begin session deals.
+//!
+//! At the end, the Plinth ([358]): once the Coda lands, the finished piece
+//! stands large over the canvas on a plain ground, flat where Zyme Draw's
+//! is a three.js room (the author's one departure, 20 November 2026). It
+//! only looks: C leafs back through the states each commit kept (`State`),
+//! then to the piece again, and nothing there exports or re-enters one.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +36,8 @@ use crate::card::graft::Graft;
 use crate::card::{self, Canvas, Card, Control, Ctx, Cutter, Gate, Input, Picture, Reply, TOOLS};
 use crate::cards;
 use crate::deck::{self, Action, Kind as CardKind, OPENING_GRID, Phase, Session};
+use crate::editor::{self, Chosen, Editor};
+use crate::opening::{Field, Opening};
 use crate::registry::{self, Kit};
 
 /// The canvas, fixed: Zyme Draw's master, 2400 × 3000 (the author, 19
@@ -45,6 +59,19 @@ const PIECE: &str = "piece";
 
 /// What the export is called: `deck-<stamp>.png`.
 const EXPORT: &str = "deck";
+
+/// The Plinth's finished piece, its longer side: sharp on the canvas area
+/// of a large screen, where Zyme Draw shows the master itself.
+const FACE: u32 = 1500;
+
+/// A kept state, its longer side. Zyme Draw keeps each as a full-size JPEG;
+/// Deck keeps it small and raw, so a session of twenty commits stays near
+/// 60 MB, and leafing to one is a little softer than the piece, as a JPEG is.
+const PLATE: u32 = 960;
+
+/// The Plinth's caption on the piece, when there are earlier states to leaf
+/// through: `uiText.json`'s `plinth.leafHint`.
+const LEAF_HINT: &str = "C: step through earlier states";
 
 /// The opening grid's shape: six across, four down.
 pub const OPENING_COLUMNS: usize = 6;
@@ -140,13 +167,17 @@ fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| name(path), |name| name.to_string_lossy().into_owned())
 }
 
+/// A copy of `pixels` no more than `side` on its longer side.
+fn plate(pixels: &RgbaImage, side: u32) -> RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let scale = (side as f32 / width.max(height) as f32).min(1.0);
+    let fit = |s: u32| ((s as f32 * scale).round() as u32).max(1);
+    imageops::thumbnail(pixels, fit(width), fit(height))
+}
+
 /// A picture as a grid shows it: no more than `THUMB` on its longer side.
 fn thumb(path: &Path) -> Option<RgbaImage> {
-    let pixels = piece::read(path).ok()?;
-    let (width, height) = pixels.dimensions();
-    let scale = (THUMB as f32 / width.max(height) as f32).min(1.0);
-    let side = |s: u32| ((s as f32 * scale).round() as u32).max(1);
-    Some(imageops::thumbnail(&pixels, side(width), side(height)))
+    piece::read(path).ok().map(|pixels| plate(&pixels, THUMB))
 }
 
 /// A picture taken, read and fitted to land, and cut out if the card cuts;
@@ -175,6 +206,29 @@ pub struct Panel {
     pub choices: Vec<String>,
     /// Undo and redo, while a card that works the canvas is in hand.
     pub undo: bool,
+    /// Where the finished piece was written, once it has been: Zyme Draw's
+    /// "Saved to:", its thumbnail and Open output folder go with it.
+    pub saved: Option<PathBuf>,
+}
+
+/// A state of the piece, kept at each commit that changed it (Zyme Draw's
+/// state cache): a small copy, and what had just committed.
+pub struct State {
+    pub plate: RgbaImage,
+    pub label: String,
+}
+
+/// The Plinth as the window shows it: the plate on it (the finished piece,
+/// or a state leafed back to) and its caption.
+pub struct PlinthView<'a> {
+    pub plate: &'a RgbaImage,
+    /// The finished piece, whichever plate is up: the panel's thumbnail.
+    pub finished: &'a RgbaImage,
+    pub caption: String,
+    /// Which plate: none for the piece, else the state's index. With
+    /// `version`, the window remakes its image only when one changes.
+    pub view: Option<usize>,
+    pub version: u64,
 }
 
 /// A card as the dock shows it.
@@ -246,6 +300,22 @@ pub struct Studio {
     /// The one-line notice: cleared by the next thing the user does.
     pub notice: String,
     deals: u64,
+    /// The opening page, while it shows: no session is under way.
+    pub opening: Option<Opening>,
+    /// Where the card faces come from: the opening page's active set, or
+    /// none for the built-in faces.
+    pub face_set: Option<PathBuf>,
+    /// The deck the next session is dealt from: the house deck until the
+    /// deck editor hands back another, for this run of Deck.
+    pub chosen: Chosen,
+    /// The deck editor, while it's open over the opening page.
+    pub editor: Option<Editor>,
+    /// The states kept at each commit, for the Plinth to leaf through.
+    states: Vec<State>,
+    /// The finished piece on the Plinth, made once the Coda lands.
+    finished: Option<RgbaImage>,
+    /// The state the Plinth shows: none for the finished piece.
+    leaf: Option<usize>,
 }
 
 impl Studio {
@@ -276,6 +346,13 @@ impl Studio {
             exported: None,
             notice: String::new(),
             deals: 0,
+            opening: None,
+            face_set: None,
+            chosen: Chosen::default(),
+            editor: None,
+            states: Vec::new(),
+            finished: None,
+            leaf: None,
         };
         studio.lay_ground();
         studio
@@ -512,7 +589,7 @@ impl Studio {
     /// The deck can be drawn now: the round's work is ready to commit, or
     /// there's nothing in hand and a card to deal.
     pub fn can_draw(&self) -> bool {
-        if self.grid.is_some() || self.reading || self.canvas.pressing() {
+        if self.opening.is_some() || self.grid.is_some() || self.reading || self.canvas.pressing() {
             return false;
         }
         match (self.session.phase(), &self.hand) {
@@ -532,8 +609,16 @@ impl Studio {
         self.notice.clear();
         if let Some(mut hand) = self.hand.take() {
             hand.commit(Ctx { canvas: &mut self.canvas, session: &self.session });
+            // A card that never touches the canvas is never flattened, and
+            // keeps no state: nothing changed (Zyme Draw's `skipBake`).
             if hand.touches() {
-                self.flatten();
+                let label = match (self.session.phase(), self.dealt) {
+                    (Phase::Placement, _) => "the opening".to_owned(),
+                    (Phase::StashReturn, _) => "the stash return".to_owned(),
+                    (_, Some(card)) => format!("after {}", card.name()),
+                    (_, None) => String::new(),
+                };
+                self.flatten(label);
             }
             let action = if self.session.phase() == Phase::Working { Action::Commit } else { Action::EndPlacement };
             self.session.apply(action);
@@ -544,9 +629,11 @@ impl Studio {
     }
 
     /// The piece flattened to one layer at full resolution, with no
-    /// history: what's committed can't be undone.
-    fn flatten(&mut self) {
+    /// history: what's committed can't be undone. A small copy is kept as
+    /// a state, under `label`.
+    fn flatten(&mut self, label: String) {
         let flat = zyme_format::flatten(&self.canvas.piece.doc);
+        self.states.push(State { plate: plate(&flat, PLATE), label });
         let mut doc = Document::new(SIZE.0, SIZE.1);
         doc.layers.push(Layer::new(PIECE, flat));
         card::reopen(&mut self.canvas, doc);
@@ -630,15 +717,28 @@ impl Studio {
                 self.session.apply(Action::AcceptCoda);
                 self.export()
             }
-            (Phase::Complete, 0) if !self.exporting => self.restart(),
+            (Phase::Complete, 0) => self.new_composition(),
             _ => None,
         }
     }
 
-    /// The finished piece written to the output folder, stamped.
+    /// Start a new composition (or Enter on the Plinth): the same deck,
+    /// shuffled again, back at the opening grid, as Zyme Draw's restart.
+    /// Not while the piece is still being written.
+    pub fn new_composition(&mut self) -> Option<Work> {
+        if self.session.phase() != Phase::Complete || self.exporting {
+            return None;
+        }
+        self.restart()
+    }
+
+    /// The finished piece onto the Plinth, and written to the output
+    /// folder, stamped.
     fn export(&mut self) -> Option<Work> {
         self.hand = None;
         self.sync_tool();
+        self.finished = Some(plate(&zyme_format::flatten(&self.canvas.piece.doc), FACE));
+        self.leaf = None;
         let Some(io) = &mut self.io else {
             self.exported = Some(Err("there's no home folder to write it to".to_owned()));
             return None;
@@ -657,18 +757,207 @@ impl Studio {
 
     /// A new composition: the same deck, shuffled again, on a fresh ground.
     fn restart(&mut self) -> Option<Work> {
+        self.reset();
+        self.start()
+    }
+
+    /// The session put away: the card in hand cleaned up, work asked for
+    /// dropped when it comes back, the deck shuffled again and the ground
+    /// laid fresh.
+    fn reset(&mut self) {
         if let Some(mut hand) = self.hand.take() {
             hand.cleanup(Ctx { canvas: &mut self.canvas, session: &self.session });
         }
         self.session.apply(Action::Restart);
+        self.ticket += 1;
+        self.grid = None;
         self.begun = false;
         self.dealt = None;
         self.reading = false;
         self.stash.clear();
         self.exported = None;
         self.exporting = false;
+        self.notice.clear();
+        self.states.clear();
+        self.finished = None;
+        self.leaf = None;
         self.lay_ground();
+    }
+
+    // The Plinth.
+
+    /// C on the Plinth: the piece, then each earlier state in order, then
+    /// the piece again. The last state kept is the piece itself, so it's
+    /// never leafed to; with no earlier one, C does nothing.
+    pub fn leaf(&mut self) -> bool {
+        if self.plinth().is_none() {
+            return false;
+        }
+        let past = self.states.len().saturating_sub(1);
+        if past < 1 {
+            return false;
+        }
+        self.leaf = match self.leaf {
+            None => Some(0),
+            Some(view) if view + 1 >= past => None,
+            Some(view) => Some(view + 1),
+        };
+        true
+    }
+
+    /// The Plinth, once the Coda has landed: what's on it, and its caption
+    /// (`uiText.json`'s `plinth`), only while there are earlier states to
+    /// leaf through.
+    pub fn plinth(&self) -> Option<PlinthView<'_>> {
+        if self.session.phase() != Phase::Complete {
+            return None;
+        }
+        let finished = self.finished.as_ref()?;
+        let total = self.states.len();
+        let (plate, caption) = match self.leaf.and_then(|view| self.states.get(view).map(|state| (view, state))) {
+            Some((view, state)) => (&state.plate, format!("state {} of {total} · {}", view + 1, state.label)),
+            None => (finished, if total > 1 { LEAF_HINT.to_owned() } else { String::new() }),
+        };
+        Some(PlinthView { plate, finished, caption, view: self.leaf, version: self.ticket })
+    }
+
+    /// The states kept so far, in order.
+    pub fn states(&self) -> &[State] {
+        &self.states
+    }
+
+    /// The folder the finished piece was written into, for Open output
+    /// folder.
+    pub fn saved_folder(&self) -> Option<PathBuf> {
+        match &self.exported {
+            Some(Ok(path)) => path.parent().map(Path::to_path_buf),
+            _ => None,
+        }
+    }
+
+    // The opening page.
+
+    /// Deck's own settings file, `deck.json` beside `io.json`.
+    pub fn settings_file(&self) -> Option<PathBuf> {
+        self.io.as_ref().and_then(|io| zyme_io::settings::beside(io.config().file(), SLUG))
+    }
+
+    /// "← setup": back to the opening page, from anywhere in a session or
+    /// at its end. The piece in progress is abandoned, with no confirm, as
+    /// Zyme Draw's link does; what was exported stays exported.
+    pub fn open_setup(&mut self) {
+        let notice = std::mem::take(&mut self.notice);
+        self.reset();
+        // A notice from before (Settings couldn't be read) stays on the page.
+        self.notice = notice;
+        let page = Opening::new(self.io.as_ref(), self.settings_file().as_deref());
+        self.face_set = page.set_folder();
+        self.opening = Some(page);
+        self.editor = None;
+        self.sync_tool();
+    }
+
+    /// Begin session: the folders checked and written, then the opening
+    /// grid dealt from them. Nothing happens while either is wrong; the
+    /// page says what under its field.
+    pub fn begin(&mut self) -> Option<Work> {
+        let page = self.opening.as_mut()?;
+        let Some(io) = &mut self.io else {
+            page.input_error = Some("No home folder: there are no pictures to deal.".to_owned());
+            return None;
+        };
+        if !page.begin(io, std::env::home_dir().as_deref()) {
+            return None;
+        }
+        // A deck holding a card Deck can't deal goes back to the editor,
+        // which says which, as Zyme Draw's session start turns one away.
+        let unbuilt = self.chosen.unbuilt();
+        if !unbuilt.is_empty() {
+            self.open_editor(unbuilt);
+            return None;
+        }
+        self.opening = None;
+        self.notice.clear();
+        // The deck chosen, dealt from this session's next seed; the house
+        // deck, chosen all along, is dealt as it always was.
+        let lines = self.chosen.lines();
+        if self.session.spec() != lines.as_slice() {
+            self.session.redeal(&lines);
+        }
         self.start()
+    }
+
+    // The deck editor.
+
+    /// Deck editor pressed (or a session turned back, `blocked` the cards
+    /// that did it): the room opens on the deck chosen now, the saved decks
+    /// read from Deck's settings file.
+    pub fn open_editor(&mut self, blocked: Vec<&'static str>) {
+        if self.opening.is_none() {
+            return;
+        }
+        let saved = editor::saved(self.settings_file().as_deref());
+        self.editor = Some(Editor::new(&self.chosen, saved, blocked));
+    }
+
+    /// "← back": the opening page again, the deck chosen as it was.
+    pub fn close_editor(&mut self) {
+        self.editor = None;
+    }
+
+    /// Use this deck: it's the one the next session deals, and the opening
+    /// page shows it. Nothing while it isn't legal.
+    pub fn use_deck(&mut self) {
+        let Some(chosen) = self.editor.as_ref().and_then(Editor::chosen) else { return };
+        self.chosen = chosen;
+        self.editor = None;
+    }
+
+    /// Save deck, or a saved deck deleted: the list written to Deck's
+    /// settings file.
+    pub fn save_deck(&mut self) {
+        let settings = self.settings_file();
+        if let Some(editor) = &mut self.editor {
+            editor.save(settings.as_deref());
+        }
+    }
+
+    pub fn delete_deck(&mut self, index: usize) {
+        let settings = self.settings_file();
+        if let Some(editor) = &mut self.editor {
+            editor.delete(index, settings.as_deref());
+        }
+    }
+
+    /// A field on the page typed in.
+    pub fn edit(&mut self, field: Field, text: String) {
+        if let Some(page) = &mut self.opening {
+            page.edit(field, text);
+        }
+    }
+
+    /// A folder browser closed on the page: its folder in the field.
+    pub fn picked(&mut self, chosen: Option<PathBuf>) {
+        let settings = self.settings_file();
+        let Some(page) = &mut self.opening else { return };
+        page.picked(chosen, settings.as_deref(), std::env::home_dir().as_deref());
+        self.face_set = page.set_folder();
+    }
+
+    /// The card faces field left: the folder taken, if it can be read.
+    pub fn commit_faces(&mut self) {
+        let settings = self.settings_file();
+        let Some(page) = &mut self.opening else { return };
+        page.commit_faces(settings.as_deref(), std::env::home_dir().as_deref());
+        self.face_set = page.set_folder();
+    }
+
+    /// The active set chosen (0 the built-in faces).
+    pub fn choose_set(&mut self, index: usize) {
+        let settings = self.settings_file();
+        let Some(page) = &mut self.opening else { return };
+        page.choose_set(index, settings.as_deref());
+        self.face_set = page.set_folder();
     }
 
     /// Undo or redo inside the card in hand: never past its commit.
@@ -689,6 +978,7 @@ impl Studio {
             controls: Vec::new(),
             choices: Vec::new(),
             undo: false,
+            saved: None,
         };
         let say = |text: &str| text.to_owned();
         match phase {
@@ -728,12 +1018,13 @@ impl Studio {
             }
             Phase::Complete => {
                 panel.title = say("FINISHED");
+                // Zyme Draw's FINISHED panel, beside the Plinth.
                 panel.hint = match &self.exported {
                     None if self.exporting => say("The piece is complete. Writing PNG to your output folder…"),
-                    None => say("The piece is complete."),
-                    Some(Ok(path)) => format!("The piece is complete. Saved to: {}", path.display()),
+                    None | Some(Ok(_)) => say("The piece is complete."),
                     Some(Err(e)) => format!("The piece is complete. Export failed: {e}"),
                 };
+                panel.saved = self.exported.as_ref().and_then(|result| result.as_ref().ok()).cloned();
                 if !self.exporting {
                     panel.choices = vec![say("Start a new composition")];
                 }

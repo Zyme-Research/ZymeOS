@@ -1,23 +1,27 @@
 [package]
 name = "zyme-orb"
-version = "0.2.0"
-description = "Zyme OS Orb: a folder's pictures as embossed voronoi cells under a lens, panned without end, in a wgpu window of its own (an experiment)"
+version = "0.9.0"
+description = "Zyme OS Orb: a folder's pictures as embossed voronoi cells under a lens, panned without end (an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-# An experiment ([306], apps/orb.md) and, as Gallery is, an accepted exception
-# to the portability rule: no Slint, no zyme-app. The window is its own winit
-# window drawn with wgpu, at the versions Gallery uses.
+# An experiment ([306], apps/orb.md). A Zyme window like every app's (Slint
+# on Qt through zyme-app, [363]); the wall is drawn with wgpu on a device of
+# its own, off-screen, and handed to Slint as a picture, as the brush
+# designer's mask is.
 [lints.rust]
-unsafe_code = "forbid"
+# Denied, not forbidden: the code Slint generates from ui/app.slint allows it
+# for itself, which a forbid refuses.
+unsafe_code = "deny"
 
 [lints.clippy]
 unwrap_used = "deny"
 
 [dependencies]
+slint.workspace = true
+zyme-app.workspace = true
 wgpu = { workspace = true, features = ["vulkan", "gles", "wgsl"] }
-winit = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
 pollster.workspace = true
 # Cropping a thumbnail to the square a texture layer holds (zyme-thumbs
@@ -32,12 +36,21 @@ zyme-filing.workspace = true
 zyme-io.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# The window driven headless in tests, and zyme-app's check that nothing is
+# cut off at the window's minimum size (`zyme_app::testing`).
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
 # The .desktop file is how the shell's start menu finds it, and how Files
-# knows to offer "Open in Orb". winit opens Wayland and xkbcommon, and wgpu
-# Vulkan and EGL, at run time, so $auto can't see them: named as Gallery
-# names them.
+# knows to offer "Open in Orb". Qt loads its Wayland plugin (qt6-wayland),
+# the winit fallback Wayland and xkbcommon, and wgpu Vulkan and EGL, at run
+# time (dlopen), so $auto can't see them.
 [package.metadata.deb]
-depends = "$auto, libwayland-client0, libwayland-cursor0, libxkbcommon0, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri"
+depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-orb", "usr/bin/", "755"],

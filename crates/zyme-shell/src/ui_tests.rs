@@ -2,6 +2,12 @@
 //! backend: what a drag or a band asks Rust for, and which folder a drag
 //! is over. Where things then go is `arrange`'s and `desktop`'s, tested
 //! there.
+//!
+//! The look ([354]): a surface is Original until told otherwise, as with
+//! nothing stored, and the tests that are master's run so, with master's
+//! numbers. Where Tight bevel ([352]) measures or arranges a thing
+//! differently, its own test beside master's (`…_in_tight_bevel`) sets the
+//! look first and checks the Tight bevel's numbers.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,7 +15,19 @@ use std::rc::Rc;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, VecModel};
 
-use crate::{AppEntry, BarPanel, Desktop, DesktopItem, ShellState, TaskItem, TaskbarPanel, Theme};
+use crate::{AppEntry, BarPanel, Desktop, DesktopItem, ShellState, TaskItem, TaskbarPanel, Theme, ThemeLook};
+
+/// The top bar's height and the taskbar's under Tight bevel ([352],
+/// `Metrics.bar`, `Metrics.taskbar`); Original's are 44px each.
+const BAR: f32 = 28.0;
+const TASKBAR: f32 = 40.0;
+const ORIGINAL_BAR: f32 = 44.0;
+
+/// Gives a surface the Tight bevel look, as the shell does when Settings
+/// stores it.
+fn tight_bevel(theme: &Theme<'_>) {
+    theme.set_look(ThemeLook::TightBevel);
+}
 
 fn icon(name: &str, col: i32, row: i32, selected: bool) -> DesktopItem {
     DesktopItem { name: name.into(), col, row, selected, ..Default::default() }
@@ -20,9 +38,14 @@ fn folder(name: &str, col: i32, row: i32) -> DesktopItem {
 }
 
 /// The middle of cell (col, row)'s tile, in the window: 24px in, 104px
-/// apart, under the 44px bar.
+/// apart, under the 44px bar (Original's).
 fn cell_centre(col: u8, row: u8) -> (f32, f32) {
-    (24.0 + f32::from(col) * 104.0 + 48.0, 44.0 + 24.0 + f32::from(row) * 104.0 + 48.0)
+    cell_centre_in(ORIGINAL_BAR, col, row)
+}
+
+/// The same under a bar `bar` tall.
+fn cell_centre_in(bar: f32, col: u8, row: u8) -> (f32, f32) {
+    (24.0 + f32::from(col) * 104.0 + 48.0, bar + 24.0 + f32::from(row) * 104.0 + 48.0)
 }
 
 fn send(ui: &Desktop, event: WindowEvent) {
@@ -117,6 +140,73 @@ fn drags_move_the_selection_by_cells_and_bands_select_cells() {
     press(&ui, 900.0, 600.0);
     drag_to(&ui, (900.0, 600.0), (20.0, 50.0));
     release(&ui, 20.0, 50.0);
+    assert_eq!(asked.borrow().band_begins, [false]);
+    assert_eq!(asked.borrow().bands.last(), Some(&(0, -1, 8, 5)));
+}
+
+#[test]
+fn drags_move_the_selection_by_cells_and_bands_select_cells_in_tight_bevel() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    // The launcher at (0,0), "a" selected at (0,1), "b" at (3,2).
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("a", 0, 1, true), icon("b", 3, 2, false)]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    state.set_desktop_selected(1);
+
+    let asked = Rc::new(RefCell::new(Asked::default()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_press(move |index, ctrl, shift| log.borrow_mut().presses.push((index, ctrl, shift)));
+    let log = Rc::clone(&asked);
+    state.on_desktop_drop(move |index, cols, rows, over_col, over_row, copy| {
+        log.borrow_mut().drops.push((index, cols, rows, over_col, over_row, copy));
+    });
+    let log = Rc::clone(&asked);
+    state.on_desktop_band_begin(move |keep| log.borrow_mut().band_begins.push(keep));
+    let log = Rc::clone(&asked);
+    state.on_desktop_band(move |c0, r0, c1, r1| log.borrow_mut().bands.push((c0, r0, c1, r1)));
+
+    // The icons start under the 28px bar, 24px in, 104px apart: "a" spans
+    // x 24..120, y 156..252 in the window.
+    let a = (72.0, BAR + 24.0 + 104.0 + 48.0);
+
+    // A click on the already-selected "a" selects only it, on release.
+    press(&ui, a.0, a.1);
+    assert!(asked.borrow().presses.is_empty(), "a selected icon waits for the release");
+    release(&ui, a.0, a.1);
+    assert_eq!(asked.borrow().presses, [(1, false, false)]);
+
+    // A Ctrl-click on it lets go of it, also on release, so Ctrl can be
+    // held before dragging a selection (to copy it) without dropping it.
+    send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+    press(&ui, a.0, a.1);
+    assert_eq!(asked.borrow().presses.len(), 1, "a selected icon waits for the release");
+    release(&ui, a.0, a.1);
+    send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    assert_eq!(asked.borrow().presses.last(), Some(&(1, true, false)));
+
+    // Dragged 210px right and a little down: two cells over, same row.
+    press(&ui, a.0, a.1);
+    drag_to(&ui, a, (a.0 + 210.0, a.1 + 30.0));
+    release(&ui, a.0 + 210.0, a.1 + 30.0);
+    // Let go over the tile in cell (2, 1), which Rust finds empty.
+    assert_eq!(asked.borrow().drops, [(1, 2, 0, 2, 1, false)]);
+    assert_eq!(asked.borrow().presses.len(), 2, "a drag isn't a click");
+
+    // An unselected icon is selected at once, and a drag that never
+    // started moves nothing.
+    press(&ui, 24.0 + 3.0 * 104.0 + 48.0, BAR + 24.0 + 2.0 * 104.0 + 48.0);
+    assert_eq!(asked.borrow().presses.last(), Some(&(2, false, false)));
+    release(&ui, 24.0 + 3.0 * 104.0 + 48.0, BAR + 24.0 + 2.0 * 104.0 + 48.0);
+    assert_eq!(asked.borrow().drops.len(), 1);
+
+    // A band from bare wallpaper up to the top left: the cells whose tiles
+    // it touches, from (0, -1) (above the first row's tiles) to (8, 5).
+    press(&ui, 900.0, 600.0);
+    drag_to(&ui, (900.0, 600.0), (20.0, BAR + 6.0));
+    release(&ui, 20.0, BAR + 6.0);
     assert_eq!(asked.borrow().band_begins, [false]);
     assert_eq!(asked.borrow().bands.last(), Some(&(0, -1, 8, 5)));
 }
@@ -289,6 +379,65 @@ fn the_trash_menu_empties_only_once_asked() {
     assert_eq!(*asked.borrow(), ["empty", "open"]);
 }
 
+#[test]
+fn the_trash_menu_empties_only_once_asked_in_tight_bevel() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let trash = DesktopItem { trash: true, full: true, ..icon("Trash", 0, 1, true) };
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), trash]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    state.set_desktop_selected(1);
+    state.set_desktop_trash_selected(true);
+    state.set_desktop_trash_full(true);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_empty_trash(move || log.borrow_mut().push("empty"));
+    let log = Rc::clone(&asked);
+    state.on_desktop_open_selected(move || log.borrow_mut().push("open"));
+    let key = |key: Key| {
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+    };
+    let right_click = |(x, y): (f32, f32)| {
+        let position = LogicalPosition::new(x, y);
+        send(&ui, WindowEvent::PointerMoved { position });
+        send(&ui, WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+        send(&ui, WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+    };
+
+    // The Trash's menu: Open, then Empty trash, which only asks.
+    right_click(cell_centre_in(BAR, 0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert!(asked.borrow().is_empty(), "asked first");
+    // The question's menu: Cancel lets it be.
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert!(asked.borrow().is_empty(), "cancelled");
+
+    // Asked again and confirmed: emptied.
+    right_click(cell_centre_in(BAR, 0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["empty"]);
+
+    // Nothing in it: Empty trash can't be chosen, so Down stays on Open.
+    state.set_desktop_trash_full(false);
+    right_click(cell_centre_in(BAR, 0, 1));
+    key(Key::DownArrow);
+    key(Key::DownArrow);
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["empty", "open"]);
+}
+
 /// The start menu's Power section: Sleep asks Rust at once; Power off and
 /// Restart ask first, in a sheet in the list's place; Esc and Cancel back
 /// out, and only the sheet's own button (or Enter) asks Rust, with the
@@ -363,6 +512,132 @@ fn sleep_goes_at_once_and_power_off_and_restart_ask_first() {
     assert_eq!(*asked.borrow(), ["reboot", "poweroff"]);
 }
 
+/// The start menu's Power foot ([352]): Sleep, Restart and Power off as
+/// keys in a row; Sleep asks Rust at once; Power off and Restart ask
+/// first, in a sheet in the list's place; Esc and Cancel back out, and
+/// only the sheet's own button (or Enter) asks Rust, with the item's id.
+#[test]
+fn sleep_goes_at_once_and_power_off_and_restart_ask_first_in_tight_bevel() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_power(move |id| log.borrow_mut().push(id.to_string()));
+    let shown =
+        |label: &str| ElementHandle::find_by_accessible_label(&ui, label).any(|element| element.size().width > 0.0);
+    let click = |label: &str| {
+        let found = ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|element| element.size().width > 0.0)
+            .unwrap_or_else(|| panic!("{label} shows"));
+        let (at, size) = (found.absolute_position(), found.size());
+        let (x, y) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+        press(&ui, x, y);
+        release(&ui, x, y);
+    };
+    let key = |key: Key| {
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+    };
+
+    // The window shape has no Power section: it's the session's alone.
+    state.set_start_open(true);
+    assert!(!shown("Power off"));
+    state.set_start_open(false);
+    state.set_power_shown(true);
+    state.set_start_open(true);
+    assert!(shown("Sleep") && shown("Power off") && shown("Restart"), "at the menu's bottom");
+    let left = |label: &str| {
+        ElementHandle::find_by_accessible_label(&ui, label)
+            .find(|element| element.size().width > 0.0)
+            .map_or(f32::MAX, |element| element.absolute_position().x)
+    };
+    assert!(left("Sleep") < left("Restart") && left("Restart") < left("Power off"), "Sleep first, Power off last");
+
+    // Sleep: no sheet, straight to Rust.
+    click("Sleep");
+    assert!(!shown("Sleep?") && shown("Power off"), "nothing asked");
+    assert_eq!(*asked.borrow(), ["suspend"]);
+    asked.borrow_mut().clear();
+
+    // Power off asks; Esc backs out to the menu, which stays open.
+    click("Power off");
+    assert!(shown("Power off? Open windows will close."));
+    assert!(!shown("Restart"), "the sheet takes the list's place");
+    key(Key::Escape);
+    assert!(!shown("Power off? Open windows will close."));
+    assert!(state.get_start_open() && shown("Restart"), "back to the menu");
+
+    // Restart asks; Cancel backs out.
+    click("Restart");
+    assert!(shown("Restart? Open windows will close."));
+    click("Cancel");
+    assert!(!shown("Restart? Open windows will close."));
+    assert!(asked.borrow().is_empty(), "nothing asked of Rust yet");
+
+    // Confirmed by the sheet's button, then by Enter.
+    click("Restart");
+    click("Restart");
+    click("Power off");
+    key(Key::Return);
+    assert_eq!(*asked.borrow(), ["reboot", "poweroff"]);
+}
+
+/// The foot's keys follow the last app in the keyboard's order ([352]):
+/// Down past it picks Sleep, then Restart, then Power off, the last stop;
+/// Enter presses the picked key as a click does; Up goes back out to the
+/// apps, where Enter launches again.
+#[test]
+fn the_foot_keys_are_the_last_stops_of_the_keyboard_order() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_results(ModelRc::new(VecModel::from(vec![app("zyme-z", "Zed", ""), app("zyme-files", "Files", "")])));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_power(move |id| log.borrow_mut().push(id.to_string()));
+    let log = Rc::clone(&asked);
+    state.on_launch(move |id| log.borrow_mut().push(id.to_string()));
+    let key = |key: Key, times: usize| {
+        for _ in 0..times {
+            send(&ui, WindowEvent::KeyPressed { text: key.into() });
+            send(&ui, WindowEvent::KeyReleased { text: key.into() });
+        }
+    };
+    state.set_power_shown(true);
+    state.set_start_open(true);
+
+    // Past the two apps, three keys, and no further than Power off.
+    key(Key::DownArrow, 6);
+    key(Key::Return, 1);
+    assert!(sheet_shown(&ui, "Power off? Open windows will close."), "Power off, the last stop, asks");
+    key(Key::Escape, 1);
+    key(Key::UpArrow, 1);
+    key(Key::Return, 1);
+    assert!(sheet_shown(&ui, "Restart? Open windows will close."), "Restart, the one before it");
+    key(Key::Escape, 1);
+    key(Key::UpArrow, 1);
+    key(Key::Return, 1);
+    assert_eq!(*asked.borrow(), ["suspend"], "Sleep goes at once");
+
+    // Up out of the foot: back on the last app.
+    key(Key::UpArrow, 1);
+    key(Key::Return, 1);
+    assert_eq!(*asked.borrow(), ["suspend", "zyme-files"]);
+}
+
+/// Whether a text (not a button) with this label shows: the confirm
+/// sheet's question.
+fn sheet_shown(component: &impl ComponentHandle, label: &str) -> bool {
+    i_slint_backend_testing::ElementHandle::find_by_accessible_label(component, label).any(|e| e.size().width > 0.0)
+}
+
 /// The top bar's workspace cells: 22px each, 3px apart, 16px in, centred in
 /// the 44px bar. A click on one asks Rust to switch to it, by its number.
 #[test]
@@ -391,9 +666,78 @@ fn a_workspace_cell_clicked_asks_for_that_workspace() {
     assert_eq!(asked.borrow().len(), 3);
 }
 
+/// The top bar's workspace cells ([352]): 22px each, 2px apart, in a
+/// channel 6px in with 2px padding, centred in the 28px bar. A click on
+/// one asks Rust to switch to it, by its number.
+#[test]
+fn a_workspace_cell_clicked_asks_for_that_workspace_in_tight_bevel() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_workspace(1);
+    state.set_occupied(ModelRc::new(VecModel::from(vec![true, false, true, false, false])));
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_switch_workspace(move |number| log.borrow_mut().push(number));
+
+    let cell = |number: u8| 6.0 + 2.0 + f32::from(number - 1) * 24.0 + 11.0;
+    let middle = BAR / 2.0;
+    for number in [3, 5, 1] {
+        press(&ui, cell(number), middle);
+        release(&ui, cell(number), middle);
+    }
+    assert_eq!(*asked.borrow(), [3, 5, 1]);
+
+    // Past the fifth cell there's none.
+    press(&ui, cell(6) + 4.0, middle);
+    release(&ui, cell(6) + 4.0, middle);
+    assert_eq!(asked.borrow().len(), 3);
+}
+
 /// The battery cell beside the clock ([200]): none without a battery; the
 /// level with no mark while discharging; an arrow while charging. The
 /// states themselves are read from sample sysfs trees in `battery.rs`.
+/// The look ([354]) switches an open shell at once, both ways: the bars'
+/// heights, the taskbar's cells and the frost's strips (`Metrics`), and a
+/// pin's mark, its glyph under Original even where the app has a Pebble
+/// icon, the icon under Tight bevel.
+#[test]
+fn the_shell_follows_a_change_of_look_while_open() {
+    use crate::Metrics;
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    let zed = AppEntry { glyph: "Zz".into(), icon: "z".into(), pinned: true, ..app("zyme-z", "Zed", "z") };
+    state.set_taskbar(ModelRc::new(VecModel::from(vec![TaskItem { app: zed, open: false, focused: false }])));
+    let cell = || {
+        let cell = ElementHandle::find_by_accessible_label(&ui, "Zed")
+            .find(|e| e.size().width > 0.0)
+            .expect("the pin's cell shows");
+        (cell.absolute_position().x, cell.absolute_position().y, cell.size().width, cell.size().height)
+    };
+    let glyph = || ElementHandle::find_by_accessible_label(&ui, "Zz").any(|e| e.size().width > 0.0);
+    let metrics = ui.global::<Metrics>();
+
+    assert_eq!((metrics.get_bar(), metrics.get_taskbar()), (44.0, 44.0), "Original: nothing stored");
+    assert_eq!(cell(), (52.0, 757.0, 44.0, 43.0), "after the 52px start button, the bar's height under its line");
+    assert!(glyph(), "Original draws the glyph, icon or no");
+
+    tight_bevel(&ui.global::<Theme>());
+    assert_eq!((metrics.get_bar(), metrics.get_taskbar()), (BAR, TASKBAR));
+    assert_eq!(cell(), (63.0, 765.0, 38.0, 30.0), "a 38 × 30px key after the start key and the rule");
+    assert!(!glyph(), "Tight bevel draws the Pebble icon");
+
+    ui.global::<Theme>().set_look(ThemeLook::Original);
+    assert_eq!(cell(), (52.0, 757.0, 44.0, 43.0), "and back");
+    assert!(glyph());
+}
+
 #[test]
 fn the_battery_shows_beside_the_clock_only_where_there_is_one() {
     use i_slint_backend_testing::ElementHandle;
@@ -526,7 +870,7 @@ fn docs_asked(state: &ShellState<'_>) -> Rc<RefCell<Vec<String>>> {
 }
 
 fn app(id: &str, name: &str, docs: &str) -> AppEntry {
-    AppEntry { id: id.into(), name: name.into(), glyph: "Ap".into(), docs: docs.into(), pinned: false }
+    AppEntry { id: id.into(), name: name.into(), glyph: "Ap".into(), icon: "".into(), docs: docs.into(), pinned: false }
 }
 
 /// A taskbar cell for an app with a window and no pin.
@@ -572,6 +916,53 @@ fn the_desktop_pieces_show_their_documentation() {
     send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
     assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
     right_click(ui.window(), 640.0, 778.0);
+    press(&ui, 900.0, 400.0);
+    release(&ui, 900.0, 400.0);
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
+    assert_eq!(asked.borrow().len(), pieces.len());
+}
+
+/// "Show documentation" ([264]): a right-click on the top bar, a workspace
+/// cell, the taskbar (a cell or its empty stretch) and the logo each offer
+/// that one item, labelled exactly so, and choosing it asks Rust for the
+/// piece's entry under `shell/`. Escape and a press elsewhere close it
+/// without asking.
+#[test]
+fn the_desktop_pieces_show_their_documentation_in_tight_bevel() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    state.set_taskbar(ModelRc::new(VecModel::from(vec![open_cell(app("zyme-z", "Zed", "z"))])));
+    let asked = docs_asked(&state);
+
+    // The start key is 44px from 5px in; Z's cell the 38px from 63px
+    // (past the key, the rule and a 6px gap each side).
+    let (top, foot) = (BAR / 2.0, 800.0 - TASKBAR / 2.0);
+    let pieces = [
+        ((640.0, top), "shell/top-bar"),
+        ((8.0 + 24.0 + 11.0, top), "shell/workspaces"),
+        ((640.0, foot), "shell/taskbar"),
+        ((63.0 + 19.0, foot), "shell/taskbar"),
+        ((5.0 + 22.0, foot), "shell/start-menu"),
+    ];
+    for ((x, y), entry) in pieces {
+        assert_eq!(shown_labels(&ui, "Show documentation").0, 0, "closed before {entry}");
+        right_click(ui.window(), x, y);
+        assert_eq!(shown_labels(&ui, "Show documentation").0, 1, "offered on {entry}");
+        assert!(click_label(&ui, "Show documentation"));
+        assert_eq!(asked.borrow().last().map(String::as_str), Some(entry));
+    }
+    assert_eq!(asked.borrow().len(), pieces.len());
+    assert!(!state.get_start_open(), "the logo's right-click doesn't open the menu");
+
+    // Escape closes it, as a press outside does, and nothing is asked.
+    right_click(ui.window(), 640.0, top);
+    send(&ui, WindowEvent::KeyPressed { text: Key::Escape.into() });
+    send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
+    assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
+    right_click(ui.window(), 640.0, foot);
     press(&ui, 900.0, 400.0);
     release(&ui, 900.0, 400.0);
     assert_eq!(shown_labels(&ui, "Show documentation").0, 0);
@@ -677,6 +1068,118 @@ fn a_start_menu_taller_than_the_screen_scrolls_and_keeps_power_in_view() {
     assert!(in_view("App 00"), "Up reached the first again");
 }
 
+/// The start menu on a short surface ([287]): more apps than fit, so the
+/// menu stops at the space between the bars, the list scrolls (the arrow
+/// keys carry the picked row into view) and POWER stays in view.
+#[test]
+fn a_start_menu_taller_than_the_screen_scrolls_and_keeps_power_in_view_in_tight_bevel() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 400.0));
+    let state = ui.global::<ShellState>();
+    let apps: Vec<AppEntry> = (0..30).map(|n| app(&format!("zyme-a{n}"), &format!("App {n:02}"), "")).collect();
+    state.set_results(ModelRc::new(VecModel::from(apps)));
+    state.set_power_shown(true);
+    state.set_start_open(true);
+
+    // The menu's own box: the bar above it, the taskbar below.
+    let (bar, taskbar) = (BAR, TASKBAR);
+    let find =
+        |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(|element| element.size().width > 0.0);
+    // Whole inside the menu: between the top bar and the taskbar's line.
+    let in_view = |label: &str| {
+        find(label).is_some_and(|e| {
+            let (y, h) = (e.absolute_position().y, e.size().height);
+            y >= bar && y + h <= 400.0 - taskbar + 0.5
+        })
+    };
+    assert!(in_view("Sleep") && in_view("Power off") && in_view("Restart"), "POWER is in view");
+    assert!(in_view("App 00"), "the list starts at the top");
+    assert!(!in_view("App 29"), "and doesn't all fit");
+
+    // The wheel scrolls the list; POWER doesn't move.
+    let power_at = find("Sleep").map(|e| e.absolute_position().y);
+    let at = LogicalPosition::new(100.0, 200.0);
+    send(&ui, WindowEvent::PointerMoved { position: at });
+    send(&ui, WindowEvent::PointerScrolled { position: at, delta_x: 0.0, delta_y: -2000.0 });
+    assert!(in_view("App 29"), "the wheel reached the last app");
+    assert_eq!(find("Sleep").map(|e| e.absolute_position().y), power_at, "POWER stays pinned");
+    send(&ui, WindowEvent::PointerScrolled { position: at, delta_x: 0.0, delta_y: 4000.0 });
+    assert!(in_view("App 00"), "and back to the first");
+
+    // Down carries the picked row into view, all the way to the last.
+    for n in 1..30 {
+        send(&ui, WindowEvent::KeyPressed { text: Key::DownArrow.into() });
+        send(&ui, WindowEvent::KeyReleased { text: Key::DownArrow.into() });
+        assert!(in_view(&format!("App {n:02}")), "Down {n}: the picked row is whole in view");
+    }
+    assert!(in_view("App 29"), "Down reached the last app");
+    assert!(in_view("Restart"), "POWER still shows");
+    for n in (0..29).rev() {
+        send(&ui, WindowEvent::KeyPressed { text: Key::UpArrow.into() });
+        send(&ui, WindowEvent::KeyReleased { text: Key::UpArrow.into() });
+        assert!(in_view(&format!("App {n:02}")), "Up to {n}: the picked row is whole in view");
+    }
+    assert!(in_view("App 00"), "Up reached the first again");
+}
+
+/// [351] Holding Down from the first app to the last, and Up back, leaves
+/// the picked row whole in view at every step, on the session's menu
+/// surface, for rows with Pebble icons and without, at several heights.
+#[test]
+fn the_picked_row_stays_in_view_at_every_step_on_the_menu_surface() {
+    use crate::MenuPanel;
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    // In both looks ([354]): [351]'s fix is the list's, not the look's.
+    // Where the list starts: under Original's 44px search row (its
+    // hairline inside it); under Tight bevel's search field (the body's top, 8px,
+    // 24px, 6px).
+    let looks = [(ThemeLook::Original, 44.0), (ThemeLook::TightBevel, 4.0 + 3.0 + 1.0 + 8.0 + 24.0 + 6.0)];
+    for ((icon, height), (look, top)) in [("", 300.0), ("terminal", 300.0), ("terminal", 333.0), ("files", 417.0)]
+        .into_iter()
+        .flat_map(|case| looks.map(|look| (case, look)))
+    {
+        let ui = MenuPanel::new().expect("the menu's surface");
+        ui.global::<Theme>().set_look(look);
+        ui.window().set_size(LogicalSize::new(1280.0, height));
+        let state = ui.global::<ShellState>();
+        let apps: Vec<AppEntry> = (0..30)
+            .map(|n| AppEntry { icon: icon.into(), ..app(&format!("zyme-a{n}"), &format!("App {n:02}"), "") })
+            .collect();
+        state.set_results(ModelRc::new(VecModel::from(apps)));
+        state.set_power_shown(true);
+        state.set_start_open(true);
+
+        let whole = |n: usize| {
+            let label = format!("App {n:02}");
+            let power = ElementHandle::find_by_accessible_label(&ui, "Sleep").find(|e| e.size().width > 0.0);
+            let floor = power.map_or(height, |e| e.absolute_position().y);
+            ElementHandle::find_by_accessible_label(&ui, &label).find(|e| e.size().width > 0.0).is_some_and(|e| {
+                let (y, h) = (e.absolute_position().y, e.size().height);
+                y >= top - 0.5 && y + h <= floor + 0.5
+            })
+        };
+        let step = |key: Key| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+            ui.window().dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+        };
+        assert!(whole(0), "{look:?} {icon:?}@{height}: the first row shows");
+        for n in 1..30 {
+            step(Key::DownArrow);
+            assert!(whole(n), "{look:?} {icon:?}@{height}: Down to {n}: the picked row is whole in view");
+        }
+        for n in (0..29).rev() {
+            step(Key::UpArrow);
+            assert!(whole(n), "{look:?} {icon:?}@{height}: Up to {n}: the picked row is whole in view");
+        }
+    }
+}
+
 /// The same in the session's shape: the menu's own surface, between the
 /// bars, holds the menu to its height.
 #[test]
@@ -727,6 +1230,40 @@ fn the_bars_own_surfaces_show_documentation_too() {
     taskbar.window().set_size(LogicalSize::new(1280.0, 80.0));
     let asked = docs_asked(&taskbar.global::<ShellState>());
     right_click(taskbar.window(), 26.0, 58.0);
+    let (count, top) = shown_labels(&taskbar, "Show documentation");
+    assert_eq!(count, 1);
+    assert!(top >= 36.0, "in the bar, not the headroom: {top}");
+    assert!(click_label(&taskbar, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["shell/start-menu"]);
+}
+
+/// In the session the bars are surfaces of their own, which get no keyboard
+/// and hear no press on another surface: the menu fits in the bar, and
+/// closes when the pointer leaves it. The taskbar's stays in the bar itself,
+/// below the headroom that takes no input.
+#[test]
+fn the_bars_own_surfaces_show_documentation_too_in_tight_bevel() {
+    i_slint_backend_testing::init_no_event_loop();
+    let bar = BarPanel::new().expect("the bar's surface");
+    tight_bevel(&bar.global::<Theme>());
+    bar.window().set_size(LogicalSize::new(1280.0, BAR));
+    let asked = docs_asked(&bar.global::<ShellState>());
+    right_click(bar.window(), 8.0 + 2.0 * 24.0 + 11.0, BAR / 2.0);
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 1, "fits in 28px");
+    assert!(click_label(&bar, "Show documentation"));
+    assert_eq!(*asked.borrow(), ["shell/workspaces"]);
+
+    right_click(bar.window(), 640.0, BAR / 2.0);
+    bar.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(660.0, 20.0) });
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 1);
+    bar.window().dispatch_event(WindowEvent::PointerExited);
+    assert_eq!(shown_labels(&bar, "Show documentation").0, 0, "the pointer left");
+
+    let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
+    tight_bevel(&taskbar.global::<Theme>());
+    taskbar.window().set_size(LogicalSize::new(1280.0, TASKBAR + 36.0));
+    let asked = docs_asked(&taskbar.global::<ShellState>());
+    right_click(taskbar.window(), 5.0 + 22.0, 36.0 + TASKBAR / 2.0);
     let (count, top) = shown_labels(&taskbar, "Show documentation");
     assert_eq!(count, 1);
     assert!(top >= 36.0, "in the bar, not the headroom: {top}");
@@ -821,6 +1358,55 @@ fn each_bar_draws_its_frost_under_its_ground_only_when_given_one() {
     assert_eq!(frosts(&taskbar), [(36.0, 1280.0, 44.0)], "in the bar, not the headroom above it");
 }
 
+/// The bars as frosted glass ([304]): given the wallpaper's blurred strips,
+/// each bar draws its own under its ground, at the bar's size; given none
+/// it draws the ground alone, as [243] has it. The same on the bars' own
+/// surfaces, where the taskbar's strip stays in the bar, below the headroom.
+#[test]
+fn each_bar_draws_its_frost_under_its_ground_only_when_given_one_in_tight_bevel() {
+    use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+
+    i_slint_backend_testing::init_no_event_loop();
+    let strip = |width, height| Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(width, height));
+
+    let ui = Desktop::new().expect("the desktop");
+    tight_bevel(&ui.global::<Theme>());
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    assert!(frosts(&ui).is_empty(), "none until Rust makes them");
+    state.set_bars_opacity(0.7);
+    assert!(frosts(&ui).is_empty(), "see-through alone is not frosted");
+
+    state.set_bar_frost(strip(1280, 28));
+    assert_eq!(frosts(&ui), [(0.0, 1280.0, BAR)], "the top bar's, the bar's size");
+    state.set_taskbar_frost(strip(1280, 40));
+    assert_eq!(frosts(&ui), [(0.0, 1280.0, BAR), (800.0 - TASKBAR, 1280.0, TASKBAR)], "and the taskbar's, at the foot");
+    // Made at another scale, it's drawn at the bar's size all the same.
+    state.set_bar_frost(strip(2560, 56));
+    assert_eq!(frosts(&ui)[0], (0.0, 1280.0, BAR));
+
+    state.set_bar_frost(Image::default());
+    state.set_taskbar_frost(Image::default());
+    assert!(frosts(&ui).is_empty(), "switched off: the ground alone again");
+
+    let bar = BarPanel::new().expect("the bar's surface");
+    tight_bevel(&bar.global::<Theme>());
+    bar.window().set_size(LogicalSize::new(1280.0, BAR));
+    assert!(frosts(&bar).is_empty());
+    bar.global::<ShellState>().set_bar_frost(strip(1280, 28));
+    bar.global::<ShellState>().set_taskbar_frost(strip(1280, 40));
+    assert_eq!(frosts(&bar), [(0.0, 1280.0, BAR)], "its own strip only");
+
+    // The taskbar's surface: the bar and 36px of headroom above it.
+    let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
+    tight_bevel(&taskbar.global::<Theme>());
+    taskbar.window().set_size(LogicalSize::new(1280.0, TASKBAR + 36.0));
+    taskbar.global::<ShellState>().set_bar_frost(strip(1280, 28));
+    assert!(frosts(&taskbar).is_empty(), "the top bar's is not the taskbar's");
+    taskbar.global::<ShellState>().set_taskbar_frost(strip(1280, 40));
+    assert_eq!(frosts(&taskbar), [(36.0, 1280.0, TASKBAR)], "in the bar, not the headroom above it");
+}
+
 /// The taskbar's pins ([307]), through the UI: pinned from the start
 /// menu's right-click, kept in a `settings.json` of the test's own, shown
 /// before the open windows' cells, started or raised by a click, unpinned
@@ -893,7 +1479,13 @@ mod pinning {
     impl Stand {
         /// The shell started: what's stored is shown.
         fn start(store: Store) -> Rc<Stand> {
+            Stand::start_in(store, ThemeLook::Original)
+        }
+
+        /// The same in `look` ([354]).
+        fn start_in(store: Store, look: ThemeLook) -> Rc<Stand> {
             let ui = Desktop::new().expect("the desktop");
+            ui.global::<Theme>().set_look(look);
             ui.window().set_size(LogicalSize::new(1280.0, 800.0));
             let stand = Rc::new(Stand {
                 ui,
@@ -1136,6 +1728,100 @@ mod pinning {
         assert_eq!(stand.started.borrow().len(), 1);
     }
 
+    /// The whole of it, in the window shape: nothing pinned by default; Z
+    /// pinned from the start menu shows after the logo; it survives a
+    /// restart of the shell; a click starts it; its window shows as the
+    /// pin, marked open; a click then raises that window instead of
+    /// starting a second; a second window gets an ordinary cell; the pin's
+    /// right-click unpins it, beside Show documentation; unpinned, it
+    /// leaves with its last window.
+    #[test]
+    fn an_app_pinned_from_the_start_menu_lives_on_the_taskbar_until_unpinned_in_tight_bevel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("life-bevel");
+        let bar_y = 800.0 - TASKBAR / 2.0;
+
+        {
+            let stand = Stand::start_in(scratch.store(), ThemeLook::TightBevel);
+            let ui = &stand.ui;
+            let state = ui.global::<ShellState>();
+            assert!(cells(ui, "Zed").is_empty() && cells(ui, "Files").is_empty(), "nothing is pinned by default");
+            assert!(!scratch.store().file().exists(), "and nothing is written until something is");
+
+            state.set_start_open(true);
+            let row = row_middle(ui, "Zed");
+            right_click(ui.window(), 100.0, row);
+            assert_eq!(shown_labels(ui, "Pin to taskbar").0, 1);
+            assert!(item_span(ui, "Pin to taskbar").1 <= item_span(ui, "Show documentation").0, "above it");
+            assert!(click_label(ui, "Pin to taskbar"));
+            assert_eq!(scratch.pins(), ["zyme-z"], "kept in settings.json");
+            assert!(state.get_start_open(), "the start menu stays open");
+            assert_eq!(cells(ui, "Zed"), [(63.0, 38.0, "Pinned, closed".to_owned())], "after the logo");
+
+            // Pinned, its item unpins.
+            right_click(ui.window(), 100.0, row);
+            assert_eq!(shown_labels(ui, "Pin to taskbar").0, 0);
+            assert_eq!(shown_labels(ui, "Unpin from taskbar").0, 1);
+            escape(ui.window());
+            assert_eq!(scratch.pins(), ["zyme-z"], "Escape chose nothing");
+        }
+
+        // The shell again, from the same file.
+        let stand = Stand::start_in(scratch.store(), ThemeLook::TightBevel);
+        let ui = &stand.ui;
+        let state = ui.global::<ShellState>();
+        let asked = docs_asked(&state);
+        let activated = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&activated);
+        state.on_activate(move |id| log.borrow_mut().push(id.to_string()));
+        assert_eq!(states(ui, "Zed"), ["Pinned, closed"], "the pin survives a restart");
+
+        // A click starts it, and its window shows as the pin.
+        click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert_eq!(*stand.started.borrow(), ["zyme-z"]);
+        assert_eq!(states(ui, "Zed"), ["Pinned, focused"], "one cell: the pin, open");
+
+        // Files opens beside it, after the pin, and takes the focus.
+        stand.open("zyme-files");
+        assert_eq!(states(ui, "Zed"), ["Pinned, open"]);
+        assert_eq!(cells(ui, "Files"), [(104.0, 38.0, "Not pinned, focused".to_owned())]);
+
+        // A click on the pin now raises Z's window; nothing more is started.
+        click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert_eq!(*stand.raised.borrow(), ["zyme-z"]);
+        assert_eq!(stand.started.borrow().len(), 1, "no second Z");
+        assert_eq!(states(ui, "Zed"), ["Pinned, focused"]);
+        assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
+
+        // A second window of Z gets an ordinary cell, after the others.
+        stand.open("zyme-z");
+        assert_eq!(states(ui, "Zed"), ["Pinned, open", "Not pinned, focused"]);
+        assert!(cell_middle(ui, "Zed", 1) > cell_middle(ui, "Files", 0));
+        click(ui.window(), cell_middle(ui, "Zed", 1), bar_y);
+        assert_eq!(*activated.borrow(), ["zyme-z"], "an ordinary cell asks for its app, as before");
+        click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert_eq!(states(ui, "Zed"), ["Pinned, focused", "Not pinned, open"], "the pin raises its own window");
+
+        // The pin's right-click: Unpin from taskbar, beside Show documentation.
+        right_click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert_eq!(shown_labels(ui, "Unpin from taskbar").0, 1);
+        assert!(item_span(ui, "Unpin from taskbar").1 <= item_span(ui, "Show documentation").0);
+        assert!(item_span(ui, "Show documentation").1 <= 800.0, "inside the window");
+        assert!(click_label(ui, "Show documentation"));
+        assert_eq!(*asked.borrow(), ["shell/taskbar"]);
+        assert_eq!(scratch.pins(), ["zyme-z"]);
+
+        right_click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert!(click_label(ui, "Unpin from taskbar"));
+        assert!(scratch.pins().is_empty(), "gone from settings.json");
+        assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
+        assert_eq!(states(ui, "Zed"), ["Not pinned, focused"], "its windows keep an ordinary cell");
+        assert!(cell_middle(ui, "Zed", 0) < cell_middle(ui, "Files", 0), "in the windows' order: Z opened first");
+        stand.close("zyme-z");
+        assert!(cells(ui, "Zed").is_empty(), "and it leaves with them");
+        assert_eq!(stand.started.borrow().len(), 1);
+    }
+
     /// A pin whose app isn't installed isn't shown and stays in the list,
     /// through pinning and unpinning the others; and the taskbar follows
     /// the file when someone else writes it.
@@ -1154,6 +1840,31 @@ mod pinning {
         stand.set_pinned("zyme-files", false);
         assert_eq!(scratch.pins(), ["zyme-gone", "zyme-z"], "the missing app's pin stays");
         assert_eq!(cells(ui, "Zed"), [(52.0, 44.0, "Pinned, closed".to_owned())]);
+
+        scratch.write(&["zyme-files"]);
+        stand.follow();
+        assert_eq!(states(ui, "Files"), ["Pinned, closed"], "followed live");
+        assert!(cells(ui, "Zed").is_empty());
+    }
+
+    /// A pin whose app isn't installed isn't shown and stays in the list,
+    /// through pinning and unpinning the others; and the taskbar follows
+    /// the file when someone else writes it.
+    #[test]
+    fn a_pin_for_an_app_that_is_not_installed_is_kept_and_not_shown_in_tight_bevel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new("gone-bevel");
+        scratch.write(&["zyme-gone", "zyme-files"]);
+        let stand = Stand::start_in(scratch.store(), ThemeLook::TightBevel);
+        let ui = &stand.ui;
+        assert_eq!(cells(ui, "Files"), [(63.0, 38.0, "Pinned, closed".to_owned())], "the first cell: Gone has none");
+
+        stand.set_pinned("zyme-z", true);
+        assert_eq!(scratch.pins(), ["zyme-gone", "zyme-files", "zyme-z"], "in the order pinned");
+        assert!(cell_middle(ui, "Zed", 0) > cell_middle(ui, "Files", 0));
+        stand.set_pinned("zyme-files", false);
+        assert_eq!(scratch.pins(), ["zyme-gone", "zyme-z"], "the missing app's pin stays");
+        assert_eq!(cells(ui, "Zed"), [(63.0, 38.0, "Pinned, closed".to_owned())]);
 
         scratch.write(&["zyme-files"]);
         stand.follow();
@@ -1275,6 +1986,108 @@ mod pinning {
         assert!(x >= 72.0 - 0.01 && x + width <= 1260.01, "the last cell, whole: {x} + {width}");
     }
 
+    /// Nothing is cut off when the pins and windows outgrow the bar: the
+    /// cells shrink together, never below the width two letters need, and
+    /// past that they scroll, by the wheel or the arrows at their ends,
+    /// until every one has been shown whole. The same in a narrow window
+    /// and on the session's own surface.
+    #[test]
+    fn a_crowded_taskbar_shrinks_its_cells_then_scrolls_them_in_tight_bevel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Desktop::new().expect("the desktop");
+        tight_bevel(&ui.global::<Theme>());
+        ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+        let state = ui.global::<ShellState>();
+        let arrows = |ui: &Desktop| shown_labels(ui, "Earlier apps").0 + shown_labels(ui, "More apps").0;
+
+        // Twenty fit as they are ([352]): 38px each, 3px apart, from 63px
+        // (past the start key, the rule and a gap each side).
+        state.set_taskbar(crowd(20));
+        assert_eq!(span(&ui, "App 000"), (63.0, 38.0));
+        assert_eq!(span(&ui, "App 019"), (63.0 + 19.0 * 41.0, 38.0));
+        assert_eq!(arrows(&ui), 0);
+
+        // Thirty-two don't: each takes a share of the room (1212px, to 5px
+        // short of the edge), gaps and all, every one in the bar.
+        state.set_taskbar(crowd(32));
+        let (first, width) = span(&ui, "App 000");
+        assert_eq!(first, 63.0);
+        assert!((width - (1215.0 / 32.0 - 3.0)).abs() < 0.01 && width >= 28.0, "{width}");
+        let (last, width) = span(&ui, "App 031");
+        assert!(last + width <= 1275.01, "the last cell ends inside the bar: {last} + {width}");
+        assert_eq!(arrows(&ui), 0, "nothing to scroll");
+
+        // The name over a cell at the bar's end stays inside the window.
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1268.0, 780.0) });
+        let tag = ElementHandle::find_by_accessible_label(&ui, "App 031")
+            .find(|e| e.size().width > 0.0 && e.accessible_role() != Some(AccessibleRole::Button))
+            .expect("the hovered cell's name");
+        assert!(tag.absolute_position().y < 800.0 - TASKBAR, "above the bar");
+        assert!(tag.absolute_position().x + tag.size().width <= 1280.0, "not past the window's edge");
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(640.0, 400.0) });
+
+        // A hundred: 28px each and no narrower, between two arrows, scrolling.
+        state.set_taskbar(crowd(100));
+        assert_eq!(arrows(&ui), 2);
+        // Shown whole between the arrows; a cell scrolled out of the bar
+        // isn't there to find at all.
+        let whole = |ui: &Desktop, name: &str, right: f32| {
+            cells(ui, name).first().is_some_and(|(x, width, _)| {
+                assert!((width - 28.0).abs() < 0.01, "{name} is {width} wide");
+                // Between the arrows: 20px keys, 3px from the cells.
+                *x >= 63.0 + 23.0 - 0.01 && x + width <= right - 5.0 - 23.0 + 0.01
+            })
+        };
+        assert!(whole(&ui, "App 000", 1280.0) && !whole(&ui, "App 099", 1280.0));
+
+        // The wheel over the bar reaches the last, and back.
+        let at = LogicalPosition::new(640.0, 780.0);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: at });
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: at, delta_x: 0.0, delta_y: -9000.0 });
+        assert!(whole(&ui, "App 099", 1280.0) && !whole(&ui, "App 000", 1280.0), "the wheel reached the last");
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: at, delta_x: 0.0, delta_y: 9000.0 });
+        assert!(whole(&ui, "App 000", 1280.0));
+
+        // The arrows step a screenful of whole cells: every cell is shown
+        // whole on some step, so none is ever out of reach.
+        let mut seen = [false; 100];
+        for _ in 0..10 {
+            for (n, seen) in seen.iter_mut().enumerate() {
+                *seen |= whole(&ui, &format!("App {n:03}"), 1280.0);
+            }
+            assert!(click_label(&ui, "More apps"));
+        }
+        assert!(seen.iter().all(|seen| *seen), "every cell was shown whole");
+        assert!(whole(&ui, "App 099", 1280.0), "the arrow reached the end");
+        for _ in 0..10 {
+            assert!(click_label(&ui, "Earlier apps"));
+        }
+        assert!(whole(&ui, "App 000", 1280.0), "and the start again");
+
+        // Fewer again: the arrows go and the cells are back.
+        state.set_taskbar(crowd(5));
+        assert_eq!(arrows(&ui), 0);
+        assert_eq!(span(&ui, "App 004"), (63.0 + 4.0 * 41.0, 38.0));
+
+        // A narrow window scrolls sooner.
+        state.set_taskbar(crowd(20));
+        ui.window().set_size(LogicalSize::new(400.0, 800.0));
+        assert_eq!(arrows(&ui), 2);
+        assert!(whole(&ui, "App 000", 400.0) && !whole(&ui, "App 019", 400.0));
+
+        // The session's own surface: the same bar.
+        let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
+        tight_bevel(&taskbar.global::<Theme>());
+        taskbar.window().set_size(LogicalSize::new(1280.0, TASKBAR + 36.0));
+        taskbar.global::<ShellState>().set_taskbar(crowd(100));
+        assert_eq!(shown_labels(&taskbar, "More apps").0, 1);
+        let at = LogicalPosition::new(640.0, 36.0 + TASKBAR / 2.0);
+        taskbar.window().dispatch_event(WindowEvent::PointerMoved { position: at });
+        taskbar.window().dispatch_event(WindowEvent::PointerScrolled { position: at, delta_x: 0.0, delta_y: -9000.0 });
+        let (x, width) = span(&taskbar, "App 099");
+        assert!(x >= 86.0 - 0.01 && x + width <= 1252.01, "the last cell, whole: {x} + {width}");
+    }
+
     /// In the session each piece is a surface of its own. The taskbar's:
     /// a pin and an ordinary cell ask Rust as in the window; a pin's menu
     /// (two items and a line, taller than the 44px bar) stands whole in
@@ -1354,4 +2167,219 @@ mod pinning {
         assert!(click_label(&menu, "Unpin from taskbar"));
         assert_eq!(took(&asked), ["pinned zyme-z false"]);
     }
+
+    /// In the session each piece is a surface of its own. The taskbar's:
+    /// a pin and an ordinary cell ask Rust as in the window; a pin's menu
+    /// (two items and a line, taller than the 40px bar) stands whole in
+    /// the surface, and Rust is told while it's open, so the headroom
+    /// takes input for that long. The start menu's: an app's right-click
+    /// pins and unpins, and leaves the menu open.
+    #[test]
+    fn the_sessions_surfaces_pin_and_unpin_too_in_tight_bevel() {
+        i_slint_backend_testing::init_no_event_loop();
+        let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
+        tight_bevel(&taskbar.global::<Theme>());
+        taskbar.window().set_size(LogicalSize::new(1280.0, TASKBAR + 36.0));
+        let state = taskbar.global::<ShellState>();
+        let pin = TaskItem { app: AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") }, open: false, focused: false };
+        state.set_taskbar(ModelRc::new(VecModel::from(vec![pin, open_cell(app("zyme-files", "Files", "files"))])));
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&asked);
+        state.on_pin_pressed(move |id| log.borrow_mut().push(format!("press {id}")));
+        let log = Rc::clone(&asked);
+        state.on_activate(move |id| log.borrow_mut().push(format!("activate {id}")));
+        let log = Rc::clone(&asked);
+        state.on_set_pinned(move |id, pinned| log.borrow_mut().push(format!("pinned {id} {pinned}")));
+        let log = Rc::clone(&asked);
+        state.on_taskbar_menu(move |open| log.borrow_mut().push(format!("menu {open}")));
+        let log = Rc::clone(&asked);
+        state.on_show_docs(move |entry| log.borrow_mut().push(format!("docs {entry}")));
+        let took = |asked: &Rc<RefCell<Vec<String>>>| std::mem::take(&mut *asked.borrow_mut());
+
+        // The bar is the surface's last 40px; the pin after the start key.
+        let (pin_x, files_x, bar_y) = (63.0 + 19.0, 104.0 + 19.0, 36.0 + TASKBAR / 2.0);
+        click(taskbar.window(), pin_x, bar_y);
+        click(taskbar.window(), files_x, bar_y);
+        assert_eq!(took(&asked), ["press zyme-z", "activate zyme-files"]);
+
+        // The pin's menu, whole inside the 76px surface.
+        right_click(taskbar.window(), pin_x, bar_y);
+        assert_eq!(took(&asked), ["menu true"], "the headroom takes input while it's open");
+        let (unpin, docs) = (item_span(&taskbar, "Unpin from taskbar"), item_span(&taskbar, "Show documentation"));
+        assert!(
+            unpin.0 >= 0.0 && unpin.1 <= docs.0 && docs.1 <= TASKBAR + 36.0,
+            "nothing cut off: {unpin:?}, {docs:?}"
+        );
+        assert!(click_label(&taskbar, "Unpin from taskbar"));
+        assert_eq!(took(&asked), ["menu false", "pinned zyme-z false"]);
+
+        right_click(taskbar.window(), pin_x, bar_y);
+        assert!(click_label(&taskbar, "Show documentation"));
+        assert_eq!(took(&asked), ["menu true", "menu false", "docs shell/taskbar"]);
+
+        // It closes when the pointer leaves the surface, and gives the
+        // headroom back.
+        right_click(taskbar.window(), pin_x, bar_y);
+        taskbar.window().dispatch_event(WindowEvent::PointerExited);
+        assert_eq!(shown_labels(&taskbar, "Unpin from taskbar").0, 0);
+        assert_eq!(took(&asked), ["menu true", "menu false"]);
+
+        // An ordinary cell's is the one item still, in the bar itself.
+        right_click(taskbar.window(), files_x, bar_y);
+        assert_eq!(shown_labels(&taskbar, "Unpin from taskbar").0 + shown_labels(&taskbar, "Pin to taskbar").0, 0);
+        assert!(item_span(&taskbar, "Show documentation").0 >= 36.0, "in the bar, not the headroom");
+        assert!(took(&asked).is_empty(), "the headroom is left alone");
+
+        // The start menu's surface.
+        let menu = MenuPanel::new().expect("the menu's surface");
+        tight_bevel(&menu.global::<Theme>());
+        menu.window().set_size(LogicalSize::new(1280.0, 600.0));
+        let state = menu.global::<ShellState>();
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&asked);
+        state.on_set_pinned(move |id, pinned| log.borrow_mut().push(format!("pinned {id} {pinned}")));
+        let log = Rc::clone(&asked);
+        state.on_set_start_open(move |open| log.borrow_mut().push(format!("start {open}")));
+        state.set_results(ModelRc::new(VecModel::from(vec![app("zyme-z", "Zed", "z")])));
+        state.set_start_open(true);
+        right_click(menu.window(), 100.0, row_middle(&menu, "Zed"));
+        assert!(click_label(&menu, "Pin to taskbar"));
+        assert_eq!(took(&asked), ["pinned zyme-z true"], "and the start menu isn't closed");
+
+        state.set_results(ModelRc::new(VecModel::from(vec![AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") }])));
+        right_click(menu.window(), 100.0, row_middle(&menu, "Zed"));
+        assert_eq!(shown_labels(&menu, "Pin to taskbar").0, 0);
+        assert!(click_label(&menu, "Unpin from taskbar"));
+        assert_eq!(took(&asked), ["pinned zyme-z false"]);
+    }
+}
+
+/// Renders the shell on Qt ([352], [354], `QT_QPA_PLATFORM=offscreen`) in
+/// both looks to `$ZYME_SHELL_SHOT-<look>-<name>.png` (`original`,
+/// `bevel`), to look at against the Tight bevel's "04 Shell" board
+/// (`core/tight-bevel.md` §3.5) and to set Original's beside master's: the
+/// bars with every kind of cell and a hovered pin (`closed`), the start
+/// menu with a picked row and a hovered one (`open`), the keyboard's last
+/// stop (`foot`) and a crowded taskbar (`crowded`). Run by hand, as the
+/// testing backend draws nothing:
+/// `ZYME_SHELL_SHOT=/tmp/shell cargo test -p zyme-shell -- --ignored the_shell_rendered`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_shell_rendered() {
+    let Ok(prefix) = std::env::var("ZYME_SHELL_SHOT") else { return };
+    zyme_app::init("zyme-shell").expect("Qt");
+    for (look, name) in [(ThemeLook::Original, "original"), (ThemeLook::TightBevel, "bevel")] {
+        render_shell(&format!("{prefix}-{name}"), look);
+    }
+}
+
+/// One look's renders for [`the_shell_rendered`]: the same data and the
+/// same pointer, over the cells each look lays out.
+fn render_shell(prefix: &str, look: ThemeLook) {
+    let ui = Desktop::new().expect("the desktop");
+    ui.global::<Theme>().set_look(look);
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    let with = |id: &str, name: &str, icon: &str| AppEntry { icon: icon.into(), ..app(id, name, "") };
+    let composter = AppEntry { glyph: "Co".into(), ..app("zyme-composter", "Composter", "") };
+    let results = vec![
+        with("zyme-z", "Z", "z"),
+        with("zyme-files", "Files", "files"),
+        with("zyme-terminal", "Terminal", "terminal"),
+        with("zyme-gallery", "Gallery", "gallery"),
+        composter.clone(),
+        with("zyme-settings", "Settings", "settings"),
+        with("zyme-write", "Write", "write"),
+    ];
+    state.set_results(ModelRc::new(VecModel::from(results)));
+    let pinned = |entry: AppEntry| AppEntry { pinned: true, ..entry };
+    let cell = |app: AppEntry, open: bool, focused: bool| TaskItem { app, open, focused };
+    // Bare pins, a running pin, the focused pin, a running glyph, a running app.
+    let cells = vec![
+        cell(pinned(with("zyme-z", "Z", "z")), false, false),
+        cell(pinned(with("zyme-files", "Files", "files")), true, false),
+        cell(pinned(with("zyme-terminal", "Terminal", "terminal")), true, true),
+        cell(pinned(with("zyme-write", "Write", "write")), false, false),
+        cell(composter, true, false),
+        cell(with("zyme-gallery", "Gallery", "gallery"), true, false),
+    ];
+    state.set_taskbar(ModelRc::new(VecModel::from(cells)));
+    state.set_workspace(2);
+    state.set_occupied(ModelRc::new(VecModel::from(vec![true, true, false, true, false])));
+    state.set_clock("Fri 20 Nov 14:05".into());
+    state.set_battery_shown(true);
+    state.set_battery_percent(57);
+    state.set_power_shown(true);
+    ui.show().expect("show");
+
+    let key = |key: Key, times: usize| {
+        for _ in 0..times {
+            send(&ui, WindowEvent::KeyPressed { text: key.into() });
+            send(&ui, WindowEvent::KeyReleased { text: key.into() });
+        }
+    };
+    let shot = |name: &str| {
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        slint::platform::update_timers_and_animations();
+        let shot = ui.window().take_snapshot().expect("snapshot");
+        image::save_buffer(
+            format!("{prefix}-{name}.png"),
+            shot.as_bytes(),
+            shot.width(),
+            shot.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("png");
+    };
+    // The fourth cell's middle, the taskbar's, and the menu's gap above it:
+    // Original's 44px cells after the 52px button, Tight bevel's 38px keys
+    // 3px apart after the start key and the rule.
+    let (write_x, taskbar, gap) = match look {
+        ThemeLook::Original => (52.0 + 3.0 * 44.0 + 22.0, 44.0, 0.0),
+        ThemeLook::TightBevel => (63.0 + 3.0 * 41.0 + 19.0, TASKBAR, 4.0),
+    };
+
+    // The pointer over the bare Write pin (the fourth cell).
+    send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(write_x, 800.0 - taskbar / 2.0) });
+    shot("closed");
+
+    state.set_start_open(true);
+    key(Key::DownArrow, 2);
+    send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(150.0, 800.0 - taskbar - gap - 160.0) });
+    shot("open");
+
+    key(Key::DownArrow, 10);
+    shot("foot");
+
+    state.set_start_open(false);
+    let crowd: Vec<TaskItem> = (0..100)
+        .map(|n| TaskItem {
+            app: AppEntry { pinned: n < 3, ..app(&format!("zyme-a{n}"), &format!("App {n:03}"), "") },
+            open: n % 2 == 0,
+            focused: n == 4,
+        })
+        .collect();
+    state.set_taskbar(ModelRc::new(VecModel::from(crowd)));
+    send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(640.0, 400.0) });
+    shot("crowded");
+
+    // The desktop's icons ([366]) on a wallpaper that isn't the ground, so
+    // Tight bevel's seams show it through: Files' launcher, the Trash empty
+    // and full, a folder and a selected one.
+    let launcher =
+        DesktopItem { launcher: true, icon: "files".into(), glyph: "Fi".into(), ..icon("Files", 0, 0, false) };
+    let trash = |full: bool, row: i32| DesktopItem { trash: true, full, ..icon("Trash", 0, row, false) };
+    let rows = vec![
+        launcher,
+        trash(false, 1),
+        trash(true, 2),
+        folder("Folder", 1, 0),
+        DesktopItem { selected: true, ..folder("Selected", 1, 1) },
+    ];
+    state.set_desktop(ModelRc::new(VecModel::from(rows)));
+    state.set_wallpaper_logo(false);
+    state.set_wallpaper_colour(slint::Color::from_rgb_u8(0x3a, 0x6e, 0xa5));
+    send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(1200.0, 400.0) });
+    shot("desktop");
 }

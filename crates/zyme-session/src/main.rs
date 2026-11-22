@@ -14,7 +14,9 @@
 //! `<config>/zyme/settings.json` (`zyme_settings::wayfire`). Wayfire starts
 //! `zyme-session --follow`, which makes that file again whenever either
 //! changes; Wayfire sees the new file and reloads it, so a setting applies
-//! without a restart. The follower also mounts flash drives and other
+//! without a restart. A change of mode, Floating or Tiled ([355]), also
+//! tiles or floats the windows already open, over Wayfire's IPC socket
+//! (`zyme_settings::tiling`). The follower also mounts flash drives and other
 //! removable drives as they arrive, quietly ([192]): Files lists them.
 //!
 //! Wayfire also starts `zyme-session --shell`, which runs `zyme-shell
@@ -29,6 +31,7 @@ use std::time::Duration;
 
 use zyme_filing::drives::{Arrivals, Watch};
 use zyme_settings::Store;
+use zyme_settings::tiling::Wayfire;
 use zyme_settings::wayfire::{self, Regenerate};
 
 /// The packaged config, the base the user's is made from. Debug builds use
@@ -107,11 +110,21 @@ fn wayland_socket() -> Option<PathBuf> {
 /// user's config again whenever `settings.json` or the base changes, until
 /// the session ends.
 ///
+/// A change of mode tiles or floats the open windows through Wayfire's
+/// socket (`$WAYFIRE_SOCKET`, which Wayfire's autostart hands it); without
+/// one only the file is made.
+///
 /// It also mounts drives as they're plugged in ([`automount`]), those
 /// there at the start included.
 fn follow() -> ExitCode {
     let mut follower = match (Store::open(), wayfire::user_config()) {
-        (Some(store), Some(out)) => Some(Regenerate::new(PathBuf::from(BASE), store, out)),
+        (Some(store), Some(out)) => {
+            let follower = Regenerate::new(PathBuf::from(BASE), store, out);
+            Some(match Wayfire::from_env() {
+                Some(windows) => follower.with_windows(Box::new(windows)),
+                None => follower,
+            })
+        }
         _ => {
             eprintln!("zyme-session: no config folder, nothing to follow but the drives");
             None

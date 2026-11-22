@@ -6,3 +6,4 @@ Exec=zyme-docs
 Terminal=false
 Categories=Utility;Documentation;
 X-Zyme-Glyph=Do
+X-Zyme-Icon=docs

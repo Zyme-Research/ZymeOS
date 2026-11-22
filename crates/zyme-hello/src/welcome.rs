@@ -19,8 +19,9 @@
 //! 1. **Theme:** the shipped themes, written as Settings writes them
 //!    (`zyme_settings::theme`). Every open window follows within a tick.
 //! 2. **Mode:** Floating or Tiled, written as `"mode"`
-//!    (`zyme_settings::mode`). Nothing reads it yet: [340] settles what a
-//!    mode sets, and the step says so.
+//!    (`zyme_settings::mode`), the area Settings ▸ Windows & keys writes
+//!    too. The session follows it at once ([355]): Tiled loads Wayfire's
+//!    tiling and tiles the windows open, Floating floats them again.
 //! 3. **Network** (Linux only, as Settings' page is): `zyme-settings --page
 //!    network`.
 //! 4. **Pull:** `zyme-files --show-pull`, Files on `~/Zyme` with the
@@ -245,16 +246,16 @@ impl Welcome {
             },
             Step::Mode => View {
                 title: "Floating or tiled",
-                body: "How windows sit on the screen.",
-                note: "For now Hello only remembers this choice: the session will switch between the two \
-                       in a later update.",
+                body: "How windows sit on the screen. In either, Super+Space opens the start menu and \
+                       Super+drag moves a window.",
+                note: "The windows open now follow at once. Change it any time in Settings ▸ Windows & keys.",
                 choices: Preset::ALL
                     .iter()
                     .map(|preset| Choice {
                         label: preset.label().to_owned(),
                         detail: match preset {
-                            Preset::Floating => "Windows float where you put them. Tap Super for the start menu.",
-                            Preset::Tiled => "Windows share the screen side by side. Super+Space opens the start menu.",
+                            Preset::Floating => "Windows float where you put them.",
+                            Preset::Tiled => "Each new window splits the screen with the ones open.",
                         }
                         .to_owned(),
                         active: self.mode.preset == Some(*preset),

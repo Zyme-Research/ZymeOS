@@ -5,7 +5,8 @@
 #   zbuild           build all packages and refresh the repo index
 #   zbuild image     (re)build the container image only
 #   zbuild serve     serve dist/repo on :8000 (the VM sees it at 10.0.2.2:8000)
-#   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE-ARCH.iso
+#   zbuild iso       build the packages, then the live ISO from build/live → dist/zyme-os-DATE-ARCH[-BRANCH].iso
+#   zbuild iso-name  print the path `zbuild iso` would write, and build nothing
 #   zbuild new SLUG [NAME] [GLYPH]
 #                    start a new app: crates/zyme-SLUG from build/template, on zyme-app
 #   zbuild check [--fix]
@@ -16,6 +17,7 @@
 #
 # ZARCH=arm64 builds for arm64 instead of amd64 (the default), in an arm64 container:
 # native on Apple Silicon, emulated by qemu-user on an x86 host (slow, see core/distro.md).
+# Off master the ISO's name ends in the branch's slug (ZISO_SLUG=name sets it, empty forces none).
 # ZBUILD_RELEASE=1 versions the crates' .debs VERSION-1, from Cargo.toml alone;
 # without it they are dev builds, VERSION~gitCOMMITS.SHA, so apt sees each one.
 
@@ -68,6 +70,25 @@ trim_target() {
   else
     echo "cargo-sweep isn't installed, so target/ wasn't trimmed: cargo install --locked cargo-sweep" >&2
   fi
+}
+
+# The path `zbuild iso` writes. On master it is zyme-os-DATE-ARCH.iso; on any other
+# branch the last path segment of the branch name is appended as a slug, so an
+# experiment's ISO sits beside the release one (burn/2026-11-19-tight-bevel gives
+# -tight-bevel: a leading date goes, the rest is lower-cased, anything outside
+# [a-z0-9-] becomes -, repeats collapse, the ends are trimmed). A detached HEAD or an
+# empty slug gives the plain name. ZISO_SLUG overrides the slug; empty forces none.
+iso_name() {
+  local slug branch
+  if [[ -v ZISO_SLUG ]]; then
+    slug="$ZISO_SLUG"
+  else
+    branch="$(git -C "$REPO" symbolic-ref --short -q HEAD || true)"
+    slug=""
+    [[ "$branch" == master ]] || slug="${branch##*/}"
+  fi
+  slug="$(sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//' <<<"$slug" | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-//; s/-$//')"
+  echo "$REPO/dist/zyme-os-$(date +%Y%m%d)-$ARCH${slug:+-$slug}.iso"
 }
 
 image() {
@@ -146,9 +167,12 @@ case "${1:-}" in
       -v "$WORK":/live:Z -w /live \
       -e ZARCH="$ARCH" \
       "$IMAGE" bash -euc 'lb clean && lb config && lb build'
-    ISO="$REPO/dist/zyme-os-$(date +%Y%m%d)-$ARCH.iso"
+    ISO="$(iso_name)"
     mv "$WORK/live-image-$ARCH.hybrid.iso" "$ISO"
     ls -lh "$ISO"
+    ;;
+  iso-name)
+    iso_name
     ;;
   new)
     # One name everywhere: crate, package, binary, .desktop file and app_id.
@@ -245,5 +269,5 @@ case "${1:-}" in
       bash -euc 'dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages'
     du -sh "$REPO/dist"
     ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

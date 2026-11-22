@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""gen-icons: write crates/zyme-app/ui/icons.slint from the Pebble icon SVGs,
+and the desktop's cut icons from theirs.
+
+    build/gen-icons           rewrite icons.slint and ui/icons/desktop/cut/
+    build/gen-icons --check   exit 1 if either is not what the SVGs give
+
+Python 3 standard library only. Inputs: ui/icons/{apps,tools}/*.svg, the logo
+(ui/icons/logo.svg, [352]: the name `logo`, after the tools), and the
+order and tool keys in crates/zyme-app/src/icons.rs (`APPS`, `TOOLS`). An
+icon's layers are its SVG's paths in order, each an `IconLayer`:
+
+  - ground: painted in `#1A1A1A` (the colour the icon sits on; the SVGs also
+    tag it `class="ground"`), else in the ink (`currentColor`);
+  - stroke: the stroke-width of a stroked path (fill="none"), else 0;
+  - evenodd: fill-rule="evenodd";
+  - a path both filled and stroked becomes two layers, the fill then the
+    stroke (Slint's `Path` takes one paint);
+  - a `<g transform="translate() rotate()">` is baked into the points (Slint's
+    `Path` takes no transform);
+  - a dashed stroke (Matte's and Select's rings) is written out as the dots
+    it draws: a circle of the stroke's radius at each dash's middle, every
+    dash + gap along the outline.
+
+The desktop's set ([366], ui/icons/desktop/*.svg: the folder, Files'
+launcher, the Trash empty and full) is drawn another way. Its seams
+(`#1A1A1A`) are holes through to the wallpaper, not a colour, and they cut
+through shapes drawn under them, which an `IconLayer`'s ground colour can't
+do. So each SVG is written out again as a mask (ui/icons/desktop/cut/
+<name>.svg): its ink white and its seams black, painted in its own order,
+over one rect of ink. Slint draws that as an `Image` coloured the ink
+(`ZDesktopIcon`), and where a seam was, nothing is drawn at all.
+"""
+import math
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "crates" / "zyme-app"
+OUT = APP / "ui" / "icons.slint"
+DESKTOP = APP / "ui" / "icons" / "desktop"
+CUT = DESKTOP / "cut"
+
+# The parts of icons.slint that are not drawn from the SVGs.
+HEAD = """\
+// The Pebble icons ([338], `core/tight-bevel.md` §3.4): Zyme's 18 apps and
+// the canvas apps' 9 tools, drawn from `icons/apps/*.svg` and
+// `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
+// (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
+//
+// Slint's `Image` takes one colour (`colorize`), and the icons have two: the
+// ink, and cut-outs that must be whatever the icon sits on. So each icon is
+// its SVG's paths as `Path` elements, in the SVG's order, each filled or
+// stroked in `ink` or in `ground` (the SVG's `class="ground"`). The `d`
+// strings are the SVGs' own, copied verbatim (`zyme_app::icons`' test
+// checks they stay so). The one change: Slint has no dashed stroke, so the
+// two dotted rings (Matte's, Select's: a 0.1 dash with round caps) are
+// written out as the dots they draw, at the dash's spacing.
+//
+// The desktop's folder, Files' launcher and the Trash (`ZDesktopIcon`,
+// [366], at the end) are images instead: their seams are holes.
+//
+// Generated from the SVGs by `build/gen-icons`; change an SVG, then run it.
+import { Theme } from "theme.slint";
+
+// One path of an icon: filled (`stroke` 0) or stroked `stroke` units wide
+// (round caps and joins), in the ink or the ground.
+struct IconLayer {
+    commands: string,
+    ground: bool,
+    stroke: float,
+    evenodd: bool,
+}
+
+export global ZIcons {
+    // Each icon's paths, bottom first, in `index`'s order.
+    out property <[[IconLayer]]> layers: [
+"""
+
+BETWEEN = """\
+    ];
+
+    // Where `name` (an SVG's base name: `z`, `brush-designer`, `move`) is
+    // in `layers`, or -1 for a name with no icon.
+"""
+
+KNOWN = """\
+    // Whether `name` has a drawn icon: the shell draws it in the app's
+    // glyph's place, the glyph otherwise.
+    pure public function known(name: string) -> bool {
+        return root.index(name) >= 0;
+    }
+
+"""
+
+TOOL_TAIL = """\
+}
+
+// One icon, `name` drawn square at the element's width (20px unless set:
+// the taskbar's and the start menu's size; 16px in a tool key). `ink` is
+// the drawing, `ground` the colour of what it sits on, for the cut-outs. A
+// name with no icon draws nothing; callers draw the glyph instead
+// (`ZIcons.known`).
+export component ZIcon inherits Rectangle {
+    in property <string> name;
+    in property <color> ink: Theme.ink;
+    in property <color> ground: Theme.ground;
+
+    width: 20px;
+    height: self.width;
+    accessible-role: none;
+
+    // One viewbox unit, for the strokes: a Path's stroke width is in
+    // pixels, not in its viewbox's units.
+    property <length> unit: self.width / 24;
+
+    for layer in ZIcons.layers[ZIcons.index(root.name)]: Path {
+        // A stroked path is fitted inside its stroke (Slint insets the
+        // viewbox by half the stroke), so it's made a stroke larger to land
+        // where the fills do.
+        x: -root.unit * layer.stroke / 2;
+        y: -root.unit * layer.stroke / 2;
+        width: root.width + root.unit * layer.stroke;
+        height: root.height + root.unit * layer.stroke;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: layer.commands;
+        fill: layer.stroke > 0 ? transparent : layer.ground ? root.ground : root.ink;
+        fill-rule: layer.evenodd ? FillRule.evenodd : FillRule.nonzero;
+        stroke: layer.stroke > 0 ? (layer.ground ? root.ground : root.ink) : transparent;
+        stroke-width: root.unit * layer.stroke;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+"""
+
+NUM = re.compile(r"-?\d*\.?\d+(?:e-?\d+)?")
+STEPS = 64  # polyline steps per Bezier, for walking a dashed outline
+
+
+def attrs(tag):
+    return dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+
+
+def fmt(x):
+    s = ("%.3f" % x).rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def steps(d):
+    """A path of absolute M, L and C steps and Z, as (command, [numbers])."""
+    return [(m.group(1), [float(n) for n in NUM.findall(m.group(2))])
+            for m in re.finditer(r"([MLCZ])([^MLCZ]*)", d)]
+
+
+def bake(d, transforms):
+    """`d` with the transforms ('translate', x, y) and ('rotate', degrees),
+    outermost first, applied to every point."""
+    out = []
+    for cmd, nums in steps(d):
+        if cmd == "Z":
+            out.append("Z")
+            continue
+        moved = []
+        for x, y in zip(nums[0::2], nums[1::2]):
+            for t in reversed(transforms):
+                if t[0] == "rotate":
+                    a = math.radians(t[1])
+                    x, y = x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+                else:
+                    x, y = x + t[1], y + t[2]
+            moved.append("%s %s" % (fmt(x), fmt(y)))
+        out.append(cmd + " ".join(moved))
+    return "".join(out)
+
+
+def parse_transform(text):
+    out = []
+    for name, args in re.findall(r"(\w+)\(([^)]*)\)", text):
+        n = [float(v) for v in NUM.findall(args)]
+        out.append(("translate", n[0], n[1]) if name == "translate" else ("rotate", n[0]))
+    return out
+
+
+def flatten(d):
+    """An M/C/Z outline as a dense polyline."""
+    pts, cur = [], None
+    for cmd, nums in steps(d):
+        if cmd == "M":
+            cur = (nums[0], nums[1])
+            pts.append(cur)
+        elif cmd == "C":
+            for i in range(0, len(nums), 6):
+                p0, p1, p2, p3 = cur, tuple(nums[i:i + 2]), tuple(nums[i + 2:i + 4]), tuple(nums[i + 4:i + 6])
+                for k in range(1, STEPS + 1):
+                    t = k / STEPS
+                    u = 1 - t
+                    pts.append(tuple(u ** 3 * p0[j] + 3 * u * u * t * p1[j]
+                                     + 3 * u * t * t * p2[j] + t ** 3 * p3[j] for j in (0, 1)))
+                cur = p3
+    return pts
+
+
+def dots(d, width, dash, gap):
+    """A circle of the stroke's radius at the middle of each dash."""
+    r = width / 2
+    rr, dia = fmt(r), fmt(2 * r)
+    out = []
+    walked, nxt = 0.0, dash / 2
+    pts = flatten(d)
+    for a, b in zip(pts, pts[1:]):
+        seg = math.dist(a, b)
+        while seg > 0 and nxt <= walked + seg:
+            f = (nxt - walked) / seg
+            cx, cy = a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+            out.append("M%.2f %.2fa%s %s 0 1 0 %s 0a%s %s 0 1 0 -%s 0Z"
+                       % (cx - r, cy, rr, rr, dia, rr, rr, dia))
+            nxt += dash + gap
+        walked += seg
+    return "".join(out)
+
+
+def layers(svg):
+    """An SVG's layers: (commands, ground, stroke, evenodd, dotted)."""
+    out, transforms = [], []
+    for tag in re.findall(r"<(?:/g|g\b[^>]*|path\b[^>]*)>", svg):
+        if tag.startswith("</g"):
+            transforms = []
+            continue
+        a = attrs(tag)
+        if tag.startswith("<g"):
+            transforms = parse_transform(a.get("transform", ""))
+            continue
+        d = bake(a["d"], transforms) if transforms else a["d"]
+        fill = a.get("fill", "currentColor")
+        stroke = a.get("stroke")
+        if "stroke-dasharray" in a:
+            dash, gap = [float(n) for n in a["stroke-dasharray"].split()]
+            out.append((dots(d, float(a["stroke-width"]), dash, gap), False, 0, False, True))
+            continue
+        if fill != "none":
+            out.append((d, fill == "#1A1A1A", 0, a.get("fill-rule") == "evenodd", False))
+        if stroke is not None:
+            out.append((d, stroke == "#1A1A1A", float(a["stroke-width"]), False, False))
+    return out
+
+
+def lists():
+    src = (APP / "src" / "icons.rs").read_text()
+    apps = re.search(r"APPS: \[&str; \d+\] = \[(.*?)\];", src, re.S).group(1)
+    tools = re.search(r"TOOLS: \[\(&str, &str\); \d+\] = \[(.*?)\];", src, re.S).group(1)
+    return re.findall(r'"([^"]+)"', apps), re.findall(r'\("([^"]+)", "([^"]+)"\)', tools)
+
+
+def render():
+    apps, tools = lists()
+    names = [("apps", n) for n in apps] + [("tools", n) for _, n in tools] + [(None, "logo")]
+    text = HEAD
+    for kind, name in names:
+        file = name + ".svg" if kind is None else kind + "/" + name + ".svg"
+        svg = (APP / "ui" / "icons" / file).read_text()
+        text += "        // %s\n        [\n" % file
+        for commands, ground, stroke, evenodd, dotted in layers(svg):
+            if dotted:
+                text += "            // dotted: drawn as dots, see the header\n"
+            text += '            { commands: "%s", ground: %s, stroke: %g, evenodd: %s },\n' % (
+                commands, str(ground).lower(), stroke, str(evenodd).lower())
+        text += "        ],\n"
+    text += BETWEEN + "    pure public function index(name: string) -> int {\n        return\n"
+    for i, (_, name) in enumerate(names):
+        text += '            %sname == "%s" ? %d\n' % (": " if i else "", name, i)
+    text += "            : -1;\n    }\n\n" + KNOWN
+    text += "    // A canvas tool's icon by its key (V move … P the mask brush), or \"\"\n"
+    text += "    // for a key with none: that tool keeps its letter.\n"
+    text += "    pure public function tool(key: string) -> string {\n        return\n"
+    for i, (key, name) in enumerate(tools):
+        text += '            %skey == "%s" ? "%s"\n' % (": " if i else "", key, name)
+    text += '            : "";\n    }\n' + TOOL_TAIL + desktop_tail()
+    return text
+
+
+def desktop_names():
+    return sorted(f.stem for f in DESKTOP.glob("*.svg"))
+
+
+def cut(name):
+    """The desktop SVG `name` as a mask over one rect of ink: its ink white,
+    its seams black, so a seam lets through what the icon sits on."""
+    svg = (DESKTOP / (name + ".svg")).read_text()
+    body = re.search(r"<svg\b[^>]*>\n?(.*)</svg>", svg, re.S).group(1)
+    for ink in ('"currentColor"', '"#E9E9E3"'):
+        body = body.replace(ink, '"#FFFFFF"')
+    body = body.replace('"#1A1A1A"', '"#000000"')
+    return (
+        '<svg width="48" height="48" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">\n'
+        "  <!-- Generated by build/gen-icons from ../%s.svg ([366]): its ink white and\n"
+        "       its seams black, a mask over the ink, so each seam is a hole. -->\n"
+        '  <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">\n'
+        "%s"
+        "  </mask>\n"
+        '  <rect width="24" height="24" fill="#FFFFFF" mask="url(#cut)" />\n'
+        "</svg>\n" % (name, "".join("  " + line + "\n" for line in body.splitlines()))
+    )
+
+
+def desktop_tail():
+    names = desktop_names()
+    text = """
+// The desktop's icons under Tight bevel ([366], `core/shell.md` §7): flat
+// ink at 48px, bare on the wallpaper. `name` is a base name in
+// `icons/desktop/`: `folder`, `folder-files` (Files' launcher), `trash`,
+// `trash-full`. Drawn from `icons/desktop/cut/`, where each seam is a hole,
+// so the wallpaper shows through it.
+export global ZDesktopIcons {
+    // Whether `name` is one of the desktop's icons.
+    pure public function known(name: string) -> bool {
+        return %s;
+    }
+}
+
+export component ZDesktopIcon inherits Image {
+    in property <string> name;
+    in property <color> ink: Theme.ink;
+
+    width: 48px;
+    height: self.width;
+    accessible-role: none;
+    colorize: root.ink;
+    source:
+""" % "\n            || ".join('name == "%s"' % n for n in names)
+    for i, n in enumerate(names):
+        text += '        %sroot.name == "%s" ? @image-url("icons/desktop/cut/%s.svg")\n' % (": " if i else "", n, n)
+    text += '        : @image-url("");\n}\n'
+    return text
+
+
+def main():
+    files = {OUT: render()}
+    files.update({CUT / (n + ".svg"): cut(n) for n in desktop_names()})
+    stray = set(CUT.glob("*.svg")) - set(files)
+    if "--check" in sys.argv:
+        same = all(f.exists() and f.read_text() == text for f, text in files.items())
+        sys.exit(0 if same and not stray else 1)
+    CUT.mkdir(exist_ok=True)
+    for f in stray:
+        f.unlink()
+    for f, text in files.items():
+        f.write_text(text)
+
+
+if __name__ == "__main__":
+    main()

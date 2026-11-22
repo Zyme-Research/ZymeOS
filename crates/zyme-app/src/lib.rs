@@ -6,7 +6,8 @@
 //! `Theme` (the tokens), `AppWindow` (the base every app window inherits) and the
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
 //! `ZSlider`, `ZField`, `ZMenu`, the right-click menu, `ZMenuBar`, and
-//! `ZFlyout`, a tool group's flyout; and in
+//! `ZFlyout`, a tool group's flyout, and `ZToolKey`, a canvas tool's key; in
+//! `@zyme/icons.slint` the Pebble icons (`ZIcon`; their names in [`icons`]); and in
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is
@@ -134,6 +135,8 @@ use slint::PlatformError;
 
 #[cfg(feature = "qt")]
 pub mod docs;
+pub mod icons;
+pub mod look;
 mod qt;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

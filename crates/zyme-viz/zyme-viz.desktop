@@ -7,4 +7,5 @@ Terminal=false
 Categories=Graphics;
 MimeType=application/x-zyme-board;
 X-Zyme-Glyph=Vi
+X-Zyme-Icon=viz
 X-Zyme-Output=true

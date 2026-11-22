@@ -217,6 +217,20 @@ impl Session {
         Session::new(&[], seed)
     }
 
+    /// The spec the session was dealt from, as it was handed in: which
+    /// designs and how many, never their order.
+    pub fn spec(&self) -> &[Line] {
+        &self.spec
+    }
+
+    /// A new session dealt from another spec (the deck editor's, [357]),
+    /// shuffled from this one's next seed, as `Restart` is: so a session
+    /// started from a seed replays with a custom deck too.
+    pub fn redeal(&mut self, spec: &[Line]) {
+        let seed = self.rng.u64(..);
+        *self = Session::new(spec, seed);
+    }
+
     /// Does what the user did, if the rules allow it now; false (and nothing
     /// changed) if they don't.
     pub fn apply(&mut self, action: Action) -> bool {

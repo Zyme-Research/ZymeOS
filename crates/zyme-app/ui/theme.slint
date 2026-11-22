@@ -7,8 +7,24 @@
 import "fonts/Inter-Regular.ttf";
 import "fonts/JetBrainsMono-Regular.ttf";
 import "fonts/JetBrainsMono-Medium.ttf";
+import { CornerMark } from "corner-mark.slint";
+
+// The two looks ([354], `core/tight-bevel.md`): Original, the flat desktop
+// language every Zyme window had first and still has by default, and Tight
+// bevel, the metal frame, raised keys, sunken channels, status rail and
+// Pebble icons ([335]–[338]). Settings ▸ Background & Themes' LOOK, from
+// settings.json's "theme" area (`zyme_app::look`).
+export enum ThemeLook { original, tight-bevel }
 
 export global Theme {
+    // The look ([354]): Original until Settings says Tight bevel. Every
+    // measure and shade the two disagree on is taken from `bevel` here and
+    // in the shared controls, so an app names no look of its own. An app's
+    // window gets it from `AppWindow` (which `zyme_app::look` tells), the
+    // shell sets its own.
+    in-out property <ThemeLook> look: ThemeLook.original;
+    out property <bool> bevel: look == ThemeLook.tight-bevel;
+
     // One root, its derivations, one alarm. Only the ground, the two inks
     // and the alarm are literals: every other colour is bound to them, so a
     // new ground moves the lot. A shade is its root with an Oklch lightness offset,
@@ -69,6 +85,58 @@ export global Theme {
     // pasteboard, Shotgun's void, Viz's board), #0e0e0e from these roots.
     out property <color> pasteboard: Colors.oklch(
         ground.to-oklch().lightness - 0.054, ground.to-oklch().chroma, ground.to-oklch().hue);
+    // The Tight bevel's work area ([336], `core/tight-bevel.md`): the
+    // canvas well `CanvasView` paints, a step lighter than the pasteboard,
+    // #111111 from these roots.
+    out property <color> well: Colors.oklch(
+        max(0, ground.to-oklch().lightness - 0.040), ground.to-oklch().chroma, ground.to-oklch().hue);
+
+    // The window's metal ([335], the Tight bevel frame, `core/title-bar.md`):
+    // the frame and the title bar, a vertical gradient from `metal-top`
+    // through `metal-middle` to `metal-bottom` (#323232, #242424, #212121
+    // from these roots; the theme's #323231 → #242423 → #212120 with Grey's
+    // no chroma). Ground shades, so a ground with a hue gives metal of that
+    // hue.
+    out property <color> metal-top: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.099), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> metal-middle: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.043), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> metal-bottom: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.030), ground.to-oklch().chroma, ground.to-oklch().hue);
+    // The ground, darkest: the outline round a window and its body (#0a0a0a),
+    // and the corner mark cut into the metal (#060606).
+    out property <color> outline: Colors.oklch(
+        max(0, ground.to-oklch().lightness - 0.073), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> etch: Colors.oklch(
+        max(0, ground.to-oklch().lightness - 0.096), ground.to-oklch().chroma, ground.to-oklch().hue);
+
+    // The controls' shades ([336], the Tight bevel controls,
+    // `core/tight-bevel.md`), ground shades as the metal is. A channel,
+    // sunk into the ground (fields, section headers, hints, tracks):
+    // #131313. A key, raised out of it (buttons): `key-top` to
+    // `key-bottom`, #3a3a3a to #2a2a2a; a chosen key (a segmented
+    // choice's, an `active` button's) starts from `key-high`, #4a4a4a.
+    out property <color> channel: Colors.oklch(
+        max(0, ground.to-oklch().lightness - 0.031), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> key-top: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.131), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> key-high: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.191), ground.to-oklch().chroma, ground.to-oklch().hue);
+    out property <color> key-bottom: Colors.oklch(
+        min(1, ground.to-oklch().lightness + 0.067), ground.to-oklch().chroma, ground.to-oklch().hue);
+    // A key's lit top edge (ink at 20%), and the shadow along a channel's
+    // top edge (the theme's black at 80%: the etch, the ground's darkest).
+    out property <color> lit: ink.with-alpha(0.2);
+    out property <color> inset: etch.with-alpha(0.8);
+    // Every control's corner: a squared rectangle, no slants, no pills;
+    // Original's are square.
+    out property <length> corner: bevel ? 3px : 0;
+    // A menu's, a sheet's and a panel's edge, and the rules inside one:
+    // Tight bevel's outline, Original's hairline. And the shadow a sheet
+    // casts, which only Tight bevel's do (menus cast one in both).
+    out property <color> edge: bevel ? outline : line;
+    out property <length> sheet-shadow: bevel ? 16px : 0;
+    out property <color> sheet-shadow-color: bevel ? scrim : transparent;
 
     out property <length> control: 30px;
     out property <length> rule: 3px;
@@ -95,9 +163,10 @@ export global Theme {
     }
 }
 
-// One of the title bar's three buttons ([317]): a flat ink glyph (SVG path
-// commands in a 10 × 10 box), washed under the pointer, never red, green or
-// yellow.
+// One of the title bar's three buttons ([317], restyled in [335]): a flat
+// glyph (SVG path commands in a 10 × 10 box), washed under the pointer,
+// never red, green or yellow. Original's glyph is ink; Tight bevel's is
+// muted until the pointer is over it.
 component TitleButton inherits Rectangle {
     in property <string> glyph;
     in property <string> name;
@@ -117,7 +186,7 @@ component TitleButton inherits Rectangle {
         viewbox-width: 10;
         viewbox-height: 10;
         commands: root.glyph;
-        stroke: Theme.ink;
+        stroke: touch.has-hover || !Theme.bevel ? Theme.ink : Theme.muted;
         stroke-width: 1px;
     }
     touch := TouchArea {
@@ -125,28 +194,159 @@ component TitleButton inherits Rectangle {
     }
 }
 
-// The title bar's sizes, which `zyme_app::title_bar` (Rust and its C++) uses
-// too: keep the two in step.
+// The title bar's and the frame's sizes, which `zyme_app::title_bar` (Rust
+// and its C++) uses too: keep the two in step. Each look has its own
+// ([354]): Original's bar is [317]'s, 20px with 28px buttons and a 1px
+// border; the rest (the frame, the rail, the grip) are Tight bevel's alone.
 export global TitleBar {
-    // The bar's height: what Wayfire's bar took above an app (`wayfire.ini`
-    // [decoration]: a 4px border over a 16px title), so an app sits where
-    // it sat.
-    out property <length> height: 20px;
+    // The bar's height: Original's is what Wayfire's bar took above an app
+    // (`wayfire.ini` [decoration]: a 4px border over a 16px title), so an
+    // app sits where it sat; Tight bevel's is 22px ([335]).
+    out property <length> height: Theme.bevel ? bevel-height : 20px;
+    out property <length> bevel-height: 22px;
+    // The metal round the app on the left, the right and the bottom, and
+    // the window's outer corner (Tight bevel's).
+    out property <length> frame: 3px;
+    out property <length> radius: 3px;
+    // Where the title starts, from the window's left edge: past the corner
+    // mark (24 × 22 at the window's top left).
+    out property <length> title-x: 25px;
+    out property <length> title-size: 10px;
     // Each button's width; the buttons are the bar's height.
-    out property <length> button: 28px;
+    out property <length> button: Theme.bevel ? 18px : 28px;
     // The invisible resize margin inside each edge (`title_bar::MARGIN`),
     // and how far along an edge a corner reaches from it
     // (`title_bar::CORNER`).
     out property <length> margin: 4px;
     out property <length> corner: 12px;
+    // The status rail ([337]): the frame below the app, in place of the
+    // 3px, its channel, and the resize grip at its right end, `grip-gap`
+    // after the channel and a frame's width from the window's edge.
+    out property <length> rail: 18px;
+    out property <length> channel: 12px;
+    out property <length> grip: 8px;
+    out property <length> grip-gap: 7px;
+    // The bottom-right resize square (`title_bar::GRIP_AREA`, [350]): the
+    // grip, the rail's height and the frame, measured from the window's
+    // outer corner. The channel, and so the rail's text, ends at its edge.
+    out property <length> grip-area: 18px;
+    out property <length> rail-text: 9px;
+    out property <length> dot: 5px;
 }
 
-// The bar a Zyme app draws for itself when Settings' switch says so ([317]):
-// the title, then minimise, maximise (restore while maximised) and close, in
-// Wayfire's `button_order`. Dragging it moves the window (`WindowMoveArea`,
-// which asks Qt to start the move); a double-click maximises and restores.
-// The focused window's bar is its ground, so it runs into the app beneath;
-// another's is washed, as Wayfire's `inactive_color` was.
+// Whether the window's document has changes not yet saved ([337]), for the
+// dot before the status rail's state text: `none` (no document, or nothing
+// to lose: no dot), `unsaved` (a filled ink dot) or `saved` (a hollow ring).
+export enum SaveState { none, unsaved, saved }
+
+// The status rail ([337], `core/tight-bevel.md`): 18px of the frame's metal
+// under the app, one sunken channel from the app's left edge to just before
+// the grip, holding the state text on the left (after the save dot, where
+// the app has a document) and the place text on the right, both 9px mono
+// caps in muted. The grip at the right end is a picture: three dots in a
+// corner triangle. Resizing stays the invisible margins' job.
+component StatusRail inherits Rectangle {
+    in property <string> state-text;
+    in property <string> place-text;
+    in property <SaveState> save;
+    // How far in the app starts from the window's left edge: the frame's
+    // width, or 0 while maximised.
+    in property <length> inset;
+
+    height: TitleBar.rail;
+    accessible-role: none;
+
+    // The channel, as `ZChannel` draws one (`@zyme/controls.slint`, which
+    // imports this file): darker than the ground, a 3px corner, a 1px
+    // shadow along its top.
+    Rectangle {
+        x: root.inset;
+        y: (root.height - TitleBar.channel) / 2;
+        width: max(0, root.width - root.inset - TitleBar.frame - TitleBar.grip - TitleBar.grip-gap);
+        height: TitleBar.channel;
+        background: Theme.channel;
+        border-radius: Theme.corner;
+        clip: true;
+
+        Rectangle {
+            x: Theme.corner - 1px;
+            y: 0;
+            width: max(0, parent.width - 2 * (Theme.corner - 1px));
+            height: Theme.hairline;
+            background: Theme.inset;
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            if root.save != SaveState.none: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: TitleBar.dot;
+                    height: TitleBar.dot;
+                    border-radius: TitleBar.dot / 2;
+                    background: root.save == SaveState.unsaved ? Theme.ink : transparent;
+                    border-width: root.save == SaveState.saved ? Theme.hairline : 0;
+                    border-color: Theme.muted;
+                }
+            }
+            Text {
+                text: root.state-text.to-uppercase();
+                color: Theme.muted;
+                font-family: Theme.mono;
+                font-size: TitleBar.rail-text;
+                letter-spacing: 0.08 * TitleBar.rail-text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0;
+            }
+            Text {
+                text: root.place-text.to-uppercase();
+                color: Theme.muted;
+                font-family: Theme.mono;
+                font-size: TitleBar.rail-text;
+                letter-spacing: 0.08 * TitleBar.rail-text;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0;
+                // A long place (a deep folder) leaves the state half.
+                max-width: (root.width - root.inset) / 2;
+            }
+        }
+    }
+
+    // The grip: three dots in the corner triangle of an 8px box, its foot
+    // on the channel's.
+    Rectangle {
+        x: root.width - TitleBar.frame - TitleBar.grip;
+        y: (root.height + TitleBar.channel) / 2 - TitleBar.grip;
+        width: TitleBar.grip;
+        height: TitleBar.grip;
+        for dot in [{ x: 6, y: 2.5 }, { x: 2.2, y: 6 }, { x: 6, y: 6 }]: Rectangle {
+            x: (dot.x - 0.9) * 1px;
+            y: (dot.y - 0.9) * 1px;
+            width: 1.8px;
+            height: 1.8px;
+            border-radius: 0.9px;
+            background: Theme.muted;
+        }
+    }
+}
+
+// The bar a Zyme app draws for itself ([317]): the title, then minimise,
+// maximise (restore while maximised) and close, in Wayfire's
+// `button_order`. Dragging it moves the window (`WindowMoveArea`, which asks
+// Qt to start the move); a double-click maximises and restores.
+//
+// Original's ([317]) has the title in 11px mono caps 10px in; the focused
+// window's bar is its ground, so it runs into the app beneath, another's
+// is washed, as Wayfire's `inactive_color` was. Tight bevel's ([335]) has
+// the corner mark cut into the metal at the window's top left and the
+// title in 10px mono caps from 25px in, and paints nothing of its own:
+// `AppWindow`'s metal shows through. Another window having the focus
+// quietens it: the title muted, the mark's lip fainter.
 component TitleBarRow inherits Rectangle {
     in property <string> title;
     in property <bool> active;
@@ -156,21 +356,30 @@ component TitleBarRow inherits Rectangle {
     callback close();
 
     height: TitleBar.height;
-    background: root.active ? transparent : Theme.wash;
+    background: root.active || Theme.bevel ? transparent : Theme.wash;
     accessible-role: none;
 
+    // The window menu's place; a press on it does nothing yet.
+    if Theme.bevel: CornerMark {
+        x: 0;
+        y: 0;
+        etch: Theme.etch;
+        lip: Theme.ink.with-alpha(root.active ? 0.1 : 0.05);
+    }
     WindowMoveArea {
         TouchArea {
             double-clicked => { root.maximise(); }
         }
         HorizontalLayout {
-            padding-left: 10px;
+            padding-left: Theme.bevel ? TitleBar.title-x : 10px;
+            // Tight bevel's last glyph ends 8px from the window's edge.
+            padding-right: Theme.bevel ? 4px : 0;
             Text {
                 text: root.title.to-uppercase();
                 color: root.active ? Theme.ink : Theme.muted;
                 font-family: Theme.mono;
-                font-size: Theme.text-xs;
-                letter-spacing: Theme.tracking-label;
+                font-size: Theme.bevel ? TitleBar.title-size : Theme.text-xs;
+                letter-spacing: Theme.bevel ? 0.08 * TitleBar.title-size : Theme.tracking-label;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -188,7 +397,7 @@ component TitleBarRow inherits Rectangle {
             }
             TitleButton {
                 name: "Close";
-                glyph: "M 1 1 L 9 9 M 9 1 L 1 9";
+                glyph: Theme.bevel ? "M 1.5 1.5 L 8.5 8.5 M 8.5 1.5 L 1.5 8.5" : "M 1 1 L 9 9 M 9 1 L 1 9";
                 clicked => { root.close(); }
             }
         }
@@ -211,25 +420,49 @@ component TitleBarRow inherits Rectangle {
 // itself replaces both, the layouts' and the floor's, so don't.
 // `zyme_app::testing::assert_fits_at_minimum` is the check.
 //
-// **The title bar** ([317], `core/title-bar.md`): while Settings ▸
-// Background & Themes' "Apps draw their own title bars" is on, the window is
+// **The look** ([354]): `zyme_app::look` tells the window which look it
+// has (a hidden touch area, as the title bar's switch is), and the window
+// hands it to its `Theme`, where every shared control reads it. It follows
+// Settings while the window is open.
+//
+// **The title bar and the frame** ([317], [335], `core/title-bar.md`): while
+// Settings ▸ Background & Themes' OWN TITLE BARS is on (its default is the
+// look's: off under Original, on under Tight bevel), the window is
 // frameless (`no-frame`, from `zyme_app::theme::follow` before the window
-// shows, never by an app) and draws `TitleBarRow` over the app, a 1px
-// border round it, and a resize margin inside each edge; off, none of it is
-// there and the app fills the window as it always did. The app's own
-// elements sit under the bar (`@children`, in a layout under it, so the bar
-// counts in the window's minimum). Their coordinates start under the bar:
-// something placed at a window coordinate (an `absolute-position`, as a
-// hover tip is) takes off `bar-height` first. `ZMenu` and the other
-// overlays in `@zyme/controls.slint` already work from their own place.
+// shows, never by an app) and draws its bar. Original's is [317]'s: the
+// 20px `TitleBarRow` over the app, a 1px border round it. Tight bevel's is
+// the frame round the app: the 22px `TitleBarRow` on top, 3px of metal left
+// and right, the 18px status rail below ([337]: `rail-state`,
+// `rail-place`, `rail-save`), a 3px outer corner. Both have a resize margin
+// inside each edge. Maximised the border, or the frame, goes (Tight bevel
+// keeps the bar and the rail); full screen all of it goes. Off, none of it
+// is there and the app fills the window as it always did. The app's own
+// elements sit inside (`@children`, in a layout, so the bar, the frame and
+// the rail count in the window's minimum). Their coordinates start under
+// the bar and inside the frame: something placed at a window coordinate
+// (an `absolute-position`, as a hover tip is) takes off `bar-height` and
+// `frame-width` first. `ZMenu` and the other overlays in
+// `@zyme/controls.slint` already work from their own place.
 export component AppWindow inherits Window {
-    background: Theme.window-ground;
+    // Framed in Tight bevel, the outer corners show what's behind the
+    // window; the ground is painted under the app instead.
+    background: root.framed && Theme.bevel ? transparent : Theme.window-ground;
     default-font-family: Theme.sans;
     default-font-size: Theme.text-base;
 
     // How far the app's own coordinates sit below the window's: the bar's
     // height while it's drawn, else 0.
     out property <length> bar-height: root.drawn ? TitleBar.height : 0;
+    // And how far right of it: Tight bevel's frame while it's drawn, else 0.
+    out property <length> frame-width: root.framed && Theme.bevel ? TitleBar.frame : 0;
+    // The status rail's words ([337]), which an app may set: the state on
+    // the left (what's in hand, or what the last thing done said), the
+    // place on the right (where it is, or the save word), and whether its
+    // document has unsaved changes (the dot before the state). Shown while
+    // Tight bevel's bar is; an app that sets nothing has an empty channel.
+    in property <string> rail-state;
+    in property <string> rail-place;
+    in property <SaveState> rail-save: SaveState.none;
     // On winit (the fallback where Qt can't start) Slint resizes a
     // frameless window from this margin itself; Qt ignores it.
     resize-border-width: root.framed ? TitleBar.margin : 0;
@@ -246,11 +479,27 @@ export component AppWindow inherits Window {
         height: 0;
         enabled: false;
     }
+    // And the look ([354]), the same way: `pressed` is Tight bevel. The
+    // window's second touch area: keep it second. `Theme` takes it from
+    // here, so every control in the window follows.
+    look := TouchArea {
+        width: 0;
+        height: 0;
+        enabled: false;
+    }
+    property <bool> bevel: look.pressed;
+    init => { Theme.look = root.bevel ? ThemeLook.tight-bevel : ThemeLook.original; }
+    changed bevel => { Theme.look = root.bevel ? ThemeLook.tight-bevel : ThemeLook.original; }
 
     // Whether this window draws its own bar: on, and not full screen.
     property <bool> drawn: state.pressed && !root.full-screen;
-    // The border and the resize margins: off while maximised, as Wayfire's.
+    // The frame and the resize margins: off while maximised, as Wayfire's
+    // border was.
     property <bool> framed: root.drawn && !root.maximized;
+    // Whether the window has the focus. Without it Tight bevel's metal is
+    // flat (its top as its middle) and has no lit edge.
+    property <bool> active: state.has-hover;
+    property <color> metal-top: root.active ? Theme.metal-top : Theme.metal-middle;
     // Frameless only while the bar is on, never by an app.
     no-frame: state.pressed;
 
@@ -259,10 +508,17 @@ export component AppWindow inherits Window {
         min-height: 160px;
     }
 
+    // Tight bevel's metal: the bar's and the frame's, one gradient down the
+    // window.
+    if root.drawn && Theme.bevel: Rectangle {
+        border-radius: root.framed ? TitleBar.radius : 0;
+        background: @linear-gradient(180deg, root.metal-top 0%, Theme.metal-middle 50%, Theme.metal-bottom 100%);
+    }
+
     VerticalLayout {
         if root.drawn: TitleBarRow {
             title: root.title;
-            active: state.has-hover;
+            active: root.active;
             maximized: root.maximized;
             minimise => {
                 // Set afresh: Wayland never says a window came back, so
@@ -273,16 +529,59 @@ export component AppWindow inherits Window {
             maximise => { root.maximized = !root.maximized; }
             close => { root.close(); }
         }
-        Rectangle {
-            @children
+        VerticalLayout {
+            padding-left: root.frame-width;
+            padding-right: root.frame-width;
+            Rectangle {
+                background: root.drawn && Theme.bevel ? Theme.window-ground : transparent;
+                @children
+            }
+        }
+        // Tight bevel's frame below the app: the status rail, kept while
+        // maximised as the bar is.
+        if root.drawn && Theme.bevel: StatusRail {
+            state-text: root.rail-state;
+            place-text: root.rail-place;
+            save: root.rail-save;
+            inset: root.frame-width;
         }
     }
 
-    // The border, over the app's edge pixel so the app keeps its
+    // Original's border, over the app's edge pixel so the app keeps its
     // coordinates across.
-    if root.framed: Rectangle {
+    if root.framed && !Theme.bevel: Rectangle {
         border-width: Theme.hairline;
         border-color: Theme.line;
+    }
+    // Tight bevel's frame's edges, the same way: the body's dark inset
+    // edge, the outline round the window, a lit edge along the top (focused
+    // only) and a dark one along the bottom.
+    if root.framed && Theme.bevel: Rectangle {
+        x: TitleBar.frame;
+        y: TitleBar.height;
+        width: root.width - 2 * TitleBar.frame;
+        height: root.height - TitleBar.height - TitleBar.rail;
+        border-width: Theme.hairline;
+        border-color: Theme.outline;
+    }
+    if root.framed && Theme.bevel && root.active: Rectangle {
+        x: TitleBar.title-x - 1px;
+        y: Theme.hairline;
+        width: root.width - self.x - TitleBar.radius;
+        height: Theme.hairline;
+        background: Theme.ink.with-alpha(0.2);
+    }
+    if root.framed && Theme.bevel: Rectangle {
+        x: TitleBar.radius;
+        y: root.height - 2 * Theme.hairline;
+        width: root.width - 2 * TitleBar.radius;
+        height: Theme.hairline;
+        background: Theme.outline.with-alpha(0.85);
+    }
+    if root.framed && Theme.bevel: Rectangle {
+        border-radius: TitleBar.radius;
+        border-width: Theme.hairline;
+        border-color: Theme.outline;
     }
 
     // The resize margins: only the cursors are Slint's. A press in one is
@@ -302,6 +601,9 @@ export component AppWindow inherits Window {
         TouchArea { y: parent.height - TitleBar.corner; width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nesw-resize; }
         TouchArea { x: parent.width - TitleBar.corner; y: parent.height - TitleBar.margin; width: TitleBar.corner; height: TitleBar.margin; mouse-cursor: nwse-resize; }
         TouchArea { x: parent.width - TitleBar.margin; y: parent.height - TitleBar.corner; width: TitleBar.margin; height: TitleBar.corner; mouse-cursor: nwse-resize; }
+        // Tight bevel's grip's square ([350]): the whole corner, above the
+        // rail.
+        if Theme.bevel: TouchArea { x: parent.width - TitleBar.grip-area; y: parent.height - TitleBar.grip-area; width: TitleBar.grip-area; height: TitleBar.grip-area; mouse-cursor: nwse-resize; }
     }
 }
 

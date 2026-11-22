@@ -1,16 +1,20 @@
 //! The Windows & keys page ([148], Linux only): the session's key binds in a
-//! table (the start menu, on Ctrl+Space and Super alone, closing a window,
-//! Alt+Tab, snapping, launching Files, the terminal and Z, and going to or
+//! table (the start menu, on Super+Space, closing a window,
+//! Alt+Tab, snapping, launching each app in the start menu but Hello
+//! ([361]), and going to or
 //! taking a window to each of the five workspaces), each changed by clicking
-//! it and pressing the new combo, with Restore defaults; and where new
-//! windows open. The page scrolls.
+//! it and pressing the new combo, with Restore defaults; the mode, Floating
+//! or Tiled ([355]); and where new windows open. The page scrolls.
 //!
 //! A combo another session bind has is refused and named; one that would
 //! take a key from typing (no Super, Ctrl or Alt) is refused; a bare Ctrl
 //! one (the keys apps use) is taken with a warning. Each change is written
 //! to `settings.json`'s `"keys"` area (`zyme_settings::keys`) at once, read
 //! afresh first; the session writes the binds where Wayfire reads them and
-//! Wayfire reloads.
+//! Wayfire reloads. The mode is written to the `"mode"` area
+//! (`zyme_settings::mode`), the one Hello's welcome writes: the session
+//! loads or unloads Wayfire's tiling and tiles or floats the open windows at
+//! once.
 
 use std::cell::RefCell;
 use std::io;
@@ -19,6 +23,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use zyme_settings::Store;
 use zyme_settings::keys::{AREA, BINDS, Keys, Placement, Pressed, bind, pressed};
+use zyme_settings::mode::{self, Mode, Preset};
 
 use crate::{App, BindRow};
 
@@ -27,6 +32,8 @@ use crate::{App, BindRow};
 pub struct Page {
     store: Option<Store>,
     pub keys: Keys,
+    /// Floating or Tiled, as stored.
+    pub mode: Preset,
     /// The bind waiting for a combo, by id.
     pub capturing: Option<&'static str>,
     /// Why a combo was refused, a warning about one taken, or a change that
@@ -38,8 +45,8 @@ impl Page {
     /// The binds as stored (the base's with no store, or one that can't be
     /// read).
     pub fn new(store: Option<Store>) -> Page {
-        let keys = store.as_ref().and_then(|store| store.read().ok()).map(|s| s.area(AREA)).unwrap_or_default();
-        Page { store, keys, ..Page::default() }
+        let settings = store.as_ref().and_then(|store| store.read().ok()).unwrap_or_default();
+        Page { keys: settings.area(AREA), mode: Mode::read(&settings).preset(), store, ..Page::default() }
     }
 
     /// Changes the stored area: read afresh, `change` applied, written back.
@@ -124,6 +131,33 @@ impl Page {
         self.edit(|keys| keys.placement = Some(placement))
     }
 
+    /// Floating or Tiled, by its word; another word changes nothing. Read
+    /// afresh and written back at once, as the binds are.
+    pub fn mode(&mut self, name: &str) -> io::Result<()> {
+        let Some(preset) = Preset::named(name) else { return Ok(()) };
+        let Some(store) = &self.store else {
+            self.mode = preset;
+            return Ok(());
+        };
+        let result = store.change(|settings| {
+            let mut stored = Mode::read(settings);
+            stored.preset = Some(preset);
+            if let Err(err) = settings.set_area(mode::AREA, &stored) {
+                eprintln!("zyme-settings: mode: {err}");
+            }
+        });
+        match result {
+            Ok(_) => {
+                self.mode = preset;
+                Ok(())
+            }
+            Err(err) => {
+                self.notice = format!("Couldn't save the mode: {err}");
+                Err(err)
+            }
+        }
+    }
+
     /// The table's rows.
     pub fn rows(&self) -> Vec<BindRow> {
         BINDS
@@ -145,6 +179,7 @@ pub fn show(app: &App, page: &Page) {
     app.set_keys_notice(page.notice.as_str().into());
     app.set_keys_changed(!page.keys.binds.is_empty());
     app.set_placement(page.keys.placement.unwrap_or_default().name().into());
+    app.set_mode(page.mode.name().into());
 }
 
 /// Wires the page's callbacks to `page`.
@@ -192,5 +227,9 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_keys_placement({
         let change = Rc::clone(&change);
         move |name| change(&|page| page.placement(&name))
+    });
+    app.on_keys_mode({
+        let change = Rc::clone(&change);
+        move |name| change(&|page| page.mode(&name))
     });
 }

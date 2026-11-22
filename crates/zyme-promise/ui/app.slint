@@ -46,7 +46,7 @@
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZToolKey, ZDocsMenu, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
@@ -121,49 +121,16 @@ component BarSlider inherits ZSlider {
     if !root.enabled: TouchArea { }
 }
 
-// A tool: its key large, its name small, as Z's tool bar has it.
-component ToolTile inherits Rectangle {
+// A tool (`ZToolKey`), as Z's tool bar has it: under Original its key
+// large and its name small; under Tight bevel its Pebble icon in a tool key
+// ([338]), the active one solid ink, its name and key in the hover tip.
+component ToolTile inherits ZToolKey {
     in property <ToolButton> tool;
-    out property <bool> hovered: touch.has-hover;
-    callback clicked();
-    // A right-click, at its point in the window ([265]).
-    callback menu(length, length);
 
-    height: 56px;
-    border-width: Theme.hairline;
-    border-color: root.tool.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
-    background: root.tool.active ? Theme.wash : transparent;
-    accessible-role: button;
+    key: root.tool.key;
+    name: root.tool.name;
+    active: root.tool.active;
     accessible-label: root.tool.name;
-    accessible-action-default => { root.clicked(); }
-
-    VerticalLayout {
-        padding: 6px;
-        Text {
-            text: root.tool.key;
-            font-family: Theme.mono;
-            font-size: 18px;
-            color: Theme.ink;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: root.tool.name;
-            font-family: Theme.mono;
-            font-size: Theme.text-xs;
-            color: Theme.muted;
-            horizontal-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
 }
 
 // One folder in the settings panel: its name, the path and Choose…, and a
@@ -771,9 +738,11 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 // The tools, as the TOOLBAR list arranges them.
                 VerticalLayout {
-                    width: 72px;
+                    // Tight bevel's tool keys ([338]); Original's tiles,
+                    // their names under their keys.
+                    width: Theme.bevel ? 40px : 72px;
                     padding: 8px;
-                    spacing: 4px;
+                    spacing: Theme.bevel ? 3px : 4px;
                     alignment: start;
                     for tool in root.tools: ToolTile {
                         tool: tool;

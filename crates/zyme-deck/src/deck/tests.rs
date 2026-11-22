@@ -313,6 +313,110 @@ fn restart_deals_the_same_spec_afresh() {
     assert!(session.grid().is_empty());
 }
 
+/// A session played to its end the same way every time: the pick, then
+/// deal and commit, Searcher taking the first card it may, Skim keeping,
+/// every Coda accepted. Its record.
+fn played(mut session: Session) -> Vec<Event> {
+    assert!(session.apply(Action::SetGrid(grid())));
+    assert!(session.apply(Action::ConfirmPick { placed: vec!["p1".into()], stashed: vec!["p2".into()] }));
+    for _ in 0..500 {
+        let acted = match session.phase() {
+            Phase::Complete => return session.history().to_vec(),
+            Phase::Placement | Phase::StashReturn => session.apply(Action::EndPlacement),
+            Phase::StashReturnNotice => session.apply(Action::AckStashReturn),
+            Phase::CodaChoice => session.apply(Action::AcceptCoda),
+            Phase::OpeningPick => unreachable!("the pick was confirmed"),
+            Phase::Working => match session.current().map(|card| card.id) {
+                None => session.apply(Action::Deal),
+                Some("searcher") => {
+                    let first = session.findable().first().map(|count| count.id.to_owned());
+                    first.is_some_and(|id| session.apply(Action::PickFromDeck(id))) || session.apply(Action::Commit)
+                }
+                Some("skim") if session.skim().is_none() => session.apply(Action::Skim),
+                Some("skim") if session.skim().is_some_and(|skim| skim.choice.is_none() && skim.card.is_some()) => {
+                    session.apply(Action::SkimKeep)
+                }
+                Some(_) => session.apply(Action::Commit),
+            },
+        };
+        assert!(acted, "stuck in {:?}", session.phase());
+    }
+    panic!("the session didn't end");
+}
+
+/// A deck built in the editor ([357]): twelve cards, none of the house
+/// deck's mix.
+fn custom() -> Vec<Line> {
+    let line = |id: &str, copies| Line { id: id.into(), copies };
+    vec![line("ghost", 3), line("blur", 3), line("dust", 2), line("hue", 1), line("skim", 2), line("delay", 1)]
+}
+
+#[test]
+fn a_custom_deck_deals_exactly_its_cards_and_plays_to_the_end() {
+    let session = Session::new(&custom(), 5);
+    assert_eq!(session.spec(), custom());
+    let mut dealt = ids(&session.deck);
+    dealt.sort_unstable();
+    let mut built: Vec<&str> = custom()
+        .iter()
+        .flat_map(|line| std::iter::repeat_n(cards::design(&line.id).unwrap().id, line.copies as usize))
+        .collect();
+    built.sort_unstable();
+    assert_eq!(dealt, built);
+    // Its order is as private as the house deck's: what remains is counts.
+    let ghost = session.remaining().into_iter().find(|count| count.id == "ghost").unwrap();
+    assert_eq!(ghost.count, 3);
+    for seed in 0..40 {
+        let record = played(Session::new(&custom(), seed));
+        assert_eq!(record.last(), Some(&Event::Coda), "seed {seed}");
+        let spent = record.iter().filter_map(|event| match event {
+            Event::Card(id) | Event::Searched(id) => Some(*id),
+            _ => None,
+        });
+        for id in spent {
+            assert!(
+                id == STASH_RETURN || custom().iter().any(|line| line.id == id),
+                "seed {seed}: {id} isn't in the deck"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_custom_deck_is_replayed_by_its_seed() {
+    assert_eq!(Session::new(&custom(), 21).deck, Session::new(&custom(), 21).deck);
+    assert_ne!(Session::new(&custom(), 21).deck, Session::new(&custom(), 22).deck);
+    assert_eq!(played(Session::new(&custom(), 21)), played(Session::new(&custom(), 21)));
+    // Redealt from a house session, as the window does when the deck
+    // editor's deck is chosen: the same seed, the same session again.
+    let redealt = || {
+        let mut session = Session::house(8);
+        session.redeal(&custom());
+        session
+    };
+    assert_eq!(redealt().spec(), custom());
+    assert_eq!(redealt().deck, redealt().deck);
+    assert_eq!(played(redealt()), played(redealt()));
+    // And Start a new composition deals the same custom deck again.
+    let mut again = redealt();
+    assert!(again.apply(Action::Restart));
+    assert_eq!(again.spec(), custom());
+    assert_eq!(again.deck.len(), 12);
+}
+
+#[test]
+fn an_illegal_spec_deals_only_what_the_rules_know() {
+    // The cap and the floor are the editor's (`editor`), not the rules':
+    // they run on any list, as Zyme Draw's reducer does. What they refuse
+    // is a card they don't know, and a line with no copies.
+    let line = |id: &str, copies| Line { id: id.into(), copies };
+    let over_cap = Session::new(&[line("blur", 30)], 3);
+    assert_eq!(over_cap.deck.len(), 30);
+    let unknown = Session::new(&[line("rack", 3), line("coda", 2), line("stashReturn", 1), line("hue", 0)], 3);
+    assert_eq!(unknown.deck.len(), 20, "nothing it knows: the house deck");
+    assert_eq!(played(unknown).last(), Some(&Event::Coda));
+}
+
 #[test]
 fn the_text_mode_plays_every_seed_to_the_end() {
     for seed in 0..500 {

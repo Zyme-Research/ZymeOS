@@ -18,17 +18,23 @@
 //! `[core] close_top_view`…) and `[place] mode` (`crate::keys`); `"theme"`,
 //! the title bars' colours and `[core] background_color` (`crate::theme`);
 //! `"title_bars"`, Wayfire's bar off for Zyme's apps while they draw their
-//! own (`[decoration] ignore_views`, `crate::title_bars`, [317]); and
+//! own (`[decoration] ignore_views`, `crate::title_bars`, [317]; on by
+//! default under the Tight bevel look, [354]); and
 //! `"wayfire"`, the raw passthrough, `{"<section>": {"<key>": value}}`, key
 //! by key. A new area adds its own in [`Overlay::from_settings`].
 //!
-//! One thing isn't an overlay of the settings alone: the Blur switch
+//! Two things aren't an overlay of the settings alone: the Blur switch
 //! (`"transparency"`'s `windows_blur`, [305]) adds Wayfire's `blur` plugin
-//! to the end of `[core] plugins`, a list whose other names are the base's,
-//! so [`generate`] reads the base's line to extend it. The plugin's options
-//! are the base's `[blur]` section, read only while it's loaded. Wayfire
-//! loads and unloads plugins as that line changes, so the switch applies
-//! live as everything else here does.
+//! to the end of `[core] plugins`, and Tiled mode (`"mode"`'s `preset`,
+//! [355]) adds `simple-tile`, to a list whose other names are the base's,
+//! so [`generate`] reads the base's line to extend it. Each plugin's options
+//! are the base's `[blur]` or `[simple-tile]` section, read only while it's
+//! loaded. Wayfire loads and unloads plugins as that line changes, so both
+//! apply live as everything else here does. A change of mode also tiles or
+//! floats the windows already open, which the plugin alone wouldn't
+//! ([`crate::tiling`]): the follower ([`Regenerate`]) floats them before
+//! writing the file that unloads the plugin, and tiles them after writing
+//! the one that loads it.
 //!
 //! The ini is handled by hand: Wayfire's format is `[section]` headers,
 //! `key = value` lines, `#` comments, and a trailing `\` continuing a value
@@ -44,8 +50,10 @@ use serde_json::Value;
 use crate::displays::Displays;
 use crate::input::Input;
 use crate::keys::Keys;
+use crate::mode::{Mode, Preset};
 use crate::store::{Follow, Settings, Stamp, Store};
 use crate::theme::Theme;
+use crate::tiling::Windows;
 use crate::title_bars::TitleBars;
 use crate::transparency::Transparency;
 
@@ -55,6 +63,10 @@ pub const PASSTHROUGH: &str = "wayfire";
 /// Wayfire's plugin that blurs what shows through a window ([305]); in
 /// trixie's `wayfire` package (0.9.0-5: `libblur.so`, `blur.xml`).
 pub const BLUR: &str = "blur";
+
+/// Wayfire's tiling plugin, loaded in Tiled mode ([355]); in trixie's
+/// `wayfire` package (0.9.0: `libsimple-tile.so`, `simple-tile.xml`).
+pub const SIMPLE_TILE: &str = "simple-tile";
 
 /// The first lines of the generated file.
 const HEADER: &str = "\
@@ -97,7 +109,7 @@ impl Overlay {
         Input::read(settings).contribute(&mut overlay);
         Keys::read(settings).contribute(&mut overlay);
         Theme::read(settings).contribute(&mut overlay);
-        TitleBars::read(settings).contribute(&mut overlay);
+        TitleBars::read(settings).contribute(Theme::read(settings).look(), &mut overlay);
         overlay.passthrough(settings);
         overlay
     }
@@ -361,11 +373,15 @@ fn push_keys<'a>(out: &mut String, keys: impl Iterator<Item = &'a (String, Strin
 }
 
 /// The whole generated file: the header, then the base with the settings
-/// laid over it, and the `blur` plugin loaded if the Blur switch is on.
+/// laid over it, the `blur` plugin loaded if the Blur switch is on and
+/// `simple-tile` if the mode is Tiled.
 pub fn generate(base: &str, settings: &Settings) -> String {
     let mut overlay = Overlay::from_settings(settings);
     if Transparency::read(settings).blur() {
         overlay.load_plugin(base, BLUR);
+    }
+    if Mode::read(settings).preset() == Preset::Tiled {
+        overlay.load_plugin(base, SIMPLE_TILE);
     }
     let mut out = String::from(HEADER);
     out.push_str(&apply(base, &overlay));
@@ -377,18 +393,19 @@ pub fn user_config() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("zyme").join("wayfire.ini"))
 }
 
-/// Makes `out` from `base` and the store, writing it (whole, renamed in)
-/// only if it differs from what's there, so Wayfire reloads only on a real
-/// change. A settings file that can't be read counts as the defaults, so a
-/// broken one never stops the session: the base still comes through.
-/// Returns whether it wrote.
-pub fn regenerate(base: &Path, store: &Store, out: &Path) -> io::Result<bool> {
-    let base = fs::read_to_string(base)?;
-    let settings = store.read().unwrap_or_else(|err| {
+/// The settings in `store`, or the defaults if they can't be read, so a
+/// broken file never stops the session: the base still comes through.
+fn read_or_defaults(store: &Store) -> Settings {
+    store.read().unwrap_or_else(|err| {
         eprintln!("zyme-settings: {err}; using the defaults");
         Settings::default()
-    });
-    let text = generate(&base, &settings);
+    })
+}
+
+/// Writes `text` to `out` (whole, renamed in) only if it differs from
+/// what's there, so Wayfire reloads only on a real change. Returns whether
+/// it wrote.
+fn write_if_changed(out: &Path, text: &str) -> io::Result<bool> {
     if fs::read_to_string(out).is_ok_and(|old| old == text) {
         return Ok(false);
     }
@@ -399,28 +416,76 @@ pub fn regenerate(base: &Path, store: &Store, out: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Makes `out` from `base` and the store, writing it only if it changed.
+/// A settings file that can't be read counts as the defaults. Returns
+/// whether it wrote.
+pub fn regenerate(base: &Path, store: &Store, out: &Path) -> io::Result<bool> {
+    let base = fs::read_to_string(base)?;
+    write_if_changed(out, &generate(&base, &read_or_defaults(store)))
+}
+
 /// Keeps `out` made from the base and the settings: what the session's
 /// follower runs (`zyme-session --follow`). Each [`Regenerate::tick`] costs
 /// two `stat`s when nothing changed.
+///
+/// Given the open [`Windows`] ([`Regenerate::with_windows`]), a change of
+/// mode also tiles or floats them, in the order that leaves none stuck: out
+/// of Tiled, floated while `simple-tile` is still loaded, then the file
+/// without it written; into Tiled, the file with it written, then tiled
+/// once Wayfire has loaded it. The first make (the session starting) moves
+/// nothing: Wayfire starts on that file, so windows opened after it tile or
+/// float as they open.
 #[derive(Debug)]
 pub struct Regenerate {
     base: PathBuf,
     base_stamp: Option<Stamp>,
     follow: Follow,
     out: PathBuf,
+    /// The mode of the file last made, `None` before the first.
+    made: Option<Preset>,
+    windows: Option<Box<dyn Windows>>,
 }
 
 impl Regenerate {
     /// Follows `store` and `base`, writing `out`. Makes nothing yet.
     pub fn new(base: PathBuf, store: Store, out: PathBuf) -> Regenerate {
-        Regenerate { base_stamp: Stamp::of(&base), base, follow: Follow::new(store), out }
+        Regenerate { base_stamp: Stamp::of(&base), base, follow: Follow::new(store), out, made: None, windows: None }
+    }
+
+    /// Tiles or floats `windows` as the mode changes.
+    pub fn with_windows(mut self, windows: Box<dyn Windows>) -> Regenerate {
+        self.windows = Some(windows);
+        self
     }
 
     /// Makes the file now, whatever changed. Returns whether it wrote.
+    /// Windows that won't tile or float (Wayfire refused, or the plugin
+    /// didn't load in time) are said in the log; the file is still made.
     pub fn now(&mut self) -> io::Result<bool> {
         self.base_stamp = Stamp::of(&self.base);
         self.follow.refresh();
-        regenerate(&self.base, self.follow.store(), &self.out)
+        let base = fs::read_to_string(&self.base)?;
+        let settings = read_or_defaults(self.follow.store());
+        let preset = Mode::read(&settings).preset();
+        let changed = self.made.replace(preset).is_some_and(|made| made != preset);
+        let windows = self.windows.as_mut().filter(|_| changed);
+        let report = |what: &str, result: io::Result<()>| {
+            if let Err(err) = result {
+                eprintln!("zyme-settings: the open windows didn't {what}: {err}");
+            }
+        };
+        match (preset, windows) {
+            (Preset::Floating, Some(windows)) => {
+                report("float", windows.float_all());
+                write_if_changed(&self.out, &generate(&base, &settings))
+            }
+            (Preset::Tiled, Some(windows)) => {
+                let wrote = write_if_changed(&self.out, &generate(&base, &settings))?;
+                report("tile", windows.tile_all());
+                Ok(wrote)
+            }
+            (_, None) => write_if_changed(&self.out, &generate(&base, &settings)),
+        }
     }
 
     /// Makes the file again if the settings or the base changed since the
@@ -538,6 +603,7 @@ mod tests {
             generate(BASE, &settings)
         };
         assert!(section(BASE, "decoration").contains("\nignore_views = none\n"), "the base: every window");
+        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{BASE}"), "nothing saved: the base");
         assert_eq!(switched(false), format!("{HEADER}{BASE}"), "off: the base, line for line");
         let on = switched(true);
         let line = format!("ignore_views = {}\n", crate::title_bars::ignore_views());
@@ -546,6 +612,30 @@ mod tests {
             section(&on, "workarounds").contains("\nforce_preferred_decoration_mode = true\n"),
             "every window is still told \"server\""
         );
+    }
+
+    /// Under Tight bevel ([354]) the switch's default is on: Zyme's apps
+    /// draw their frame, so Wayfire draws no bar on them until it's
+    /// switched off.
+    #[test]
+    fn under_tight_bevel_the_apps_draw_their_own_bars_until_switched_off() {
+        let bevel = |bars: Option<bool>| {
+            let mut settings = Settings::default();
+            let mut theme = Theme::default();
+            theme.set_look(crate::theme::Look::TightBevel);
+            settings.set_area(crate::theme::AREA, &theme).expect("serialise");
+            if let Some(on) = bars {
+                let mut title_bars = TitleBars::default();
+                title_bars.set_own(on);
+                settings.set_area(crate::title_bars::AREA, &title_bars).expect("serialise");
+            }
+            generate(BASE, &settings)
+        };
+        let line = format!("ignore_views = {}\n", crate::title_bars::ignore_views());
+        let on = format!("{HEADER}{}", BASE.replace("ignore_views = none\n", &line));
+        assert_eq!(bevel(None), on, "the look's default: Wayfire's bar off for the apps");
+        assert_eq!(bevel(Some(true)), on);
+        assert_eq!(bevel(Some(false)), format!("{HEADER}{BASE}"), "switched off: the base");
     }
 
     #[test]
@@ -592,6 +682,132 @@ mod tests {
         switch(false);
         assert!(follower.tick().expect("tick"), "off: and again");
         assert!(!loaded());
+    }
+
+    fn moded(preset: Option<Preset>) -> Settings {
+        let mut settings = Settings::default();
+        settings.set_area(crate::mode::AREA, &Mode { preset }).expect("serialise");
+        settings
+    }
+
+    #[test]
+    fn floating_is_the_base_and_tiled_loads_simple_tile() {
+        assert!(!plugins(BASE).contains(&SIMPLE_TILE), "the base never loads it");
+        let floating = format!("{HEADER}{BASE}");
+        assert_eq!(generate(BASE, &Settings::default()), floating, "nothing saved: Floating");
+        assert_eq!(generate(BASE, &moded(None)), floating);
+        assert_eq!(generate(BASE, &moded(Some(Preset::Floating))), floating, "Floating: the base, line for line");
+
+        let tiled = generate(BASE, &moded(Some(Preset::Tiled)));
+        let mut expected = plugins(BASE);
+        expected.push(SIMPLE_TILE);
+        assert_eq!(plugins(&tiled), expected, "Tiled: the base's plugins, then simple-tile");
+        let line = format!("plugins = {}\n", plugins(BASE).join(" "));
+        assert_eq!(tiled, format!("{HEADER}{}", BASE.replace(&line, &format!("plugins = {}\n", expected.join(" ")))));
+
+        // With the Blur switch on as well, both are loaded, once each.
+        let mut both = moded(Some(Preset::Tiled));
+        let transparency = Transparency { windows_blur: Some(true), ..Transparency::default() };
+        both.set_area(crate::transparency::AREA, &transparency).expect("serialise");
+        let mut expected = plugins(BASE);
+        expected.extend([BLUR, SIMPLE_TILE]);
+        assert_eq!(plugins(&generate(BASE, &both)), expected);
+    }
+
+    /// What the plugin is loaded with: simple-tile.xml's option names as
+    /// Wayfire 0.9.0 has them, its own keys bound to nothing (they'd take
+    /// launch keys), the room all the windows', no animation.
+    #[test]
+    fn simple_tile_takes_no_key_and_leaves_no_gap() {
+        let tile = section(BASE, "simple-tile");
+        for line in [
+            "tile_by_default = all",
+            "button_move = <super> BTN_LEFT",
+            "button_resize = <super> BTN_RIGHT",
+            "key_toggle = none",
+            "key_focus_left = none",
+            "key_focus_right = none",
+            "key_focus_above = none",
+            "key_focus_below = none",
+            "inner_gap_size = 0",
+            "outer_horiz_gap_size = 0",
+            "outer_vert_gap_size = 0",
+            "animation_duration = 0",
+        ] {
+            assert!(tile.contains(&format!("\n{line}\n")), "[simple-tile] has `{line}`");
+        }
+        // Super+drag moves a floating window in both modes.
+        assert!(section(BASE, "move").contains("\nactivate = <super> BTN_LEFT\n"));
+    }
+
+    /// What the follower did to the open windows, and whether the file
+    /// loaded simple-tile at that moment.
+    #[derive(Debug, Clone)]
+    struct Seen {
+        out: PathBuf,
+        log: std::rc::Rc<std::cell::RefCell<Vec<(&'static str, bool)>>>,
+    }
+
+    impl Seen {
+        fn note(&self, what: &'static str) {
+            let loaded = fs::read_to_string(&self.out).is_ok_and(|ini| plugins(&ini).contains(&SIMPLE_TILE));
+            self.log.borrow_mut().push((what, loaded));
+        }
+
+        fn take(&self) -> Vec<(&'static str, bool)> {
+            std::mem::take(&mut self.log.borrow_mut())
+        }
+    }
+
+    impl Windows for Seen {
+        fn float_all(&mut self) -> io::Result<()> {
+            self.note("float");
+            Ok(())
+        }
+
+        fn tile_all(&mut self) -> io::Result<()> {
+            self.note("tile");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_change_of_mode_floats_before_unloading_and_tiles_after_loading() {
+        let scratch = crate::store::tests::Scratch::new("mode-regenerate");
+        let base = scratch.0.join("base.ini");
+        fs::write(&base, BASE).expect("base");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        let out = scratch.0.join("zyme").join("wayfire.ini");
+        let seen = Seen { out: out.clone(), log: Default::default() };
+        let mut follower = Regenerate::new(base, store.clone(), out.clone()).with_windows(Box::new(seen.clone()));
+        let choose = |preset: Preset| {
+            store
+                .change(|settings| settings.set_area(crate::mode::AREA, &Mode { preset: Some(preset) }).expect("set"))
+                .expect("write settings");
+        };
+
+        // The session starting in Tiled moves nothing: Wayfire starts on
+        // the file, and windows tile as they open.
+        choose(Preset::Tiled);
+        assert!(follower.now().expect("first"));
+        assert_eq!(seen.take(), []);
+
+        choose(Preset::Floating);
+        assert!(follower.tick().expect("tick"));
+        assert_eq!(seen.take(), [("float", true)], "floated while the plugin was still loaded");
+        assert!(!plugins(&fs::read_to_string(&out).expect("read")).contains(&SIMPLE_TILE));
+
+        choose(Preset::Tiled);
+        assert!(follower.tick().expect("tick"));
+        assert_eq!(seen.take(), [("tile", true)], "tiled once the file loads it");
+
+        // Anything else changing moves no window.
+        store.change(|s| s.set(PASSTHROUGH, "core", json!({"zyme_test": "on"}))).expect("write settings");
+        assert!(follower.tick().expect("tick"));
+        assert_eq!(seen.take(), []);
+        choose(Preset::Tiled);
+        assert!(!follower.tick().expect("tick"), "the same mode again: nothing");
+        assert_eq!(seen.take(), []);
     }
 
     #[test]

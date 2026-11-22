@@ -5,3 +5,4 @@ Exec=zyme-nodes
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=No
+X-Zyme-Icon=nodes

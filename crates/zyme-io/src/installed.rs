@@ -16,11 +16,18 @@
 //! `X-Zyme-Wants-RAM=8` say what it runs slowly without, `X-Zyme-Needs-GPU`
 //! and `X-Zyme-Needs-RAM` what it won't run without. RAM is in GB. An app
 //! that declares nothing needs nothing.
+//!
+//! An app with a drawn icon names it the same way ([`ICON_KEY`],
+//! `X-Zyme-Icon=z`), which the shell reads.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The key an app names its drawn icon with ([338]): a Pebble icon's name
+/// (`z`, `brush-designer`), beside its `X-Zyme-Glyph`. The shell draws the
+/// icon where `zyme_app::icons` knows the name, and the glyph otherwise.
+pub const ICON_KEY: &str = "X-Zyme-Icon";
 /// The key an app declares an input folder with.
 pub const INPUT_KEY: &str = "X-Zyme-Input";
 /// The key an app declares an output folder with.
@@ -268,6 +275,39 @@ mod tests {
         assert_eq!(needs("z"), Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0) });
         assert_eq!(needs("promise"), Needs { gpu: Lean::No, wants_ram: Some(4.0), needs_ram: Some(2.0) });
         assert_eq!(needs("hello"), Needs::default());
+    }
+
+    /// The 18 apps with a Pebble icon ([338], Deck's [353]) name it by their
+    /// slug.
+    #[test]
+    fn the_apps_with_an_icon_name_it() {
+        let icon = |slug: &str| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../zyme-{slug}/zyme-{slug}.desktop"));
+            let text = fs::read_to_string(&path).unwrap_or_else(|_| panic!("{} reads", path.display()));
+            desktop_entry(&text).into_iter().find(|&(key, _)| key == ICON_KEY).map(|(_, value)| value.to_owned())
+        };
+        for slug in [
+            "z",
+            "files",
+            "brush-designer",
+            "terminal",
+            "deck",
+            "docs",
+            "gallery",
+            "hello",
+            "impress",
+            "look",
+            "matte",
+            "nodes",
+            "orb",
+            "promise",
+            "settings",
+            "shotgun",
+            "viz",
+            "write",
+        ] {
+            assert_eq!(icon(slug).as_deref(), Some(slug));
+        }
     }
 
     #[test]

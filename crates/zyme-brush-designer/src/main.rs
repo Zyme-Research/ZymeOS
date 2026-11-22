@@ -54,6 +54,9 @@ struct Designer {
     library: Vec<PathBuf>,
     /// Where Import draws a picture from.
     importer: Importer,
+    /// The recipe as last opened, saved or started afresh: the status
+    /// rail's unsaved or saved ([337]) is whether `recipe` still is it.
+    clean: Recipe,
 }
 
 impl Designer {
@@ -65,9 +68,16 @@ impl Designer {
 
     fn reset(&mut self) {
         self.recipe = Recipe::new();
+        self.clean = self.recipe.clone();
         self.bundle = None;
         self.opened_as = None;
         self.derived_from = None;
+    }
+
+    /// Whether there's work Save hasn't written: the recipe changed since
+    /// it was opened, saved or started, or its bundle deleted while open.
+    fn changed(&self) -> bool {
+        self.recipe != self.clean || self.bundle.as_deref().is_some_and(|bundle| !bundle.exists())
     }
 
     fn open(&mut self, dir: &Path) -> Result<String, String> {
@@ -75,6 +85,7 @@ impl Designer {
         let recipe = fs::read_to_string(dir.join(RECIPE))
             .map_err(|_| format!("{} has no recipe, so it can't be edited here", brush.manifest.name))?;
         self.recipe = serde_json::from_str(&recipe).map_err(|e| format!("recipe: {e}"))?;
+        self.clean = self.recipe.clone();
         self.bundle = Some(dir.to_owned());
         self.opened_as = Some(brush.manifest.name.clone());
         self.derived_from = brush.manifest.derived_from;
@@ -174,6 +185,7 @@ impl Designer {
             fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
         }
 
+        self.clean = recipe.clone();
         self.recipe = recipe;
         self.bundle = Some(target.to_owned());
         self.opened_as = Some(name.to_owned());
@@ -231,6 +243,9 @@ fn show(app: &App, designer: &mut Designer, structure: bool) {
     let recipe = &designer.recipe;
     app.set_mask(preview(&designer.mask, recipe.width, recipe.height));
     app.set_size_label(format!("{} × {}", recipe.width, recipe.height).into());
+    app.set_steps(i32::try_from(recipe.steps.len()).unwrap_or(i32::MAX));
+    app.set_changed(designer.changed());
+    app.set_saved_name(designer.bundle.as_ref().and(designer.opened_as.as_deref()).unwrap_or_default().into());
     if let Some(warning) = warnings.into_iter().next() {
         app.set_status(warning.into());
     }
@@ -305,6 +320,7 @@ fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
         derived_from: existing.and_then(|manifest| manifest.derived_from),
         library: Vec::new(),
         importer: Importer::none(),
+        clean: Recipe::new(),
     };
     if let Some(warning) = designer.render().into_iter().next() {
         return Err(warning);
@@ -355,6 +371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         derived_from: None,
         library: Vec::new(),
         importer,
+        clean: Recipe::new(),
     }));
     show(&app, &mut designer.borrow_mut(), true);
     if let Some(why) = joined {
@@ -473,6 +490,24 @@ mod tests {
     use super::*;
     use recipe::{Mode, NoiseKind};
 
+    /// Renders the window on Qt in each look ([354]), to compare Original with
+    /// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+    /// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-brush-designer -- --ignored the_window_rendered_in_each_look`.
+    #[test]
+    #[ignore = "renders on Qt, by hand"]
+    fn the_window_rendered_in_each_look() {
+        if std::env::var("ZYME_LOOK_SHOT").is_err() {
+            return;
+        }
+        zyme_app::init("zyme-brush-designer").expect("Qt");
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        app.set_size_label("512 × 512".into());
+        app.set_status("Opened Torn edge".into());
+        app.set_brush_name("Torn edge".into());
+        zyme_app::testing::render_each_look(&app, "brush-designer");
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zyme-brush-designer-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("scratch dir");
@@ -512,6 +547,7 @@ mod tests {
             derived_from: None,
             library: Vec::new(),
             importer: Importer::none(),
+            clean: Recipe::new(),
         };
         assert!(designer.render().is_empty(), "no warnings");
         assert_eq!(designer.mask.len(), 512 * 512);
@@ -552,6 +588,7 @@ mod tests {
             derived_from: None,
             library: Vec::new(),
             importer: Importer::none(),
+            clean: Recipe::new(),
         };
         assert!(designer.render().is_empty());
         let (w, h) = (512, 512);
@@ -633,6 +670,7 @@ mod tests {
             derived_from: None,
             library: Vec::new(),
             importer: Importer::none(),
+            clean: Recipe::new(),
         };
         assert_eq!(designer.open(&torn).expect("open"), "Torn edge");
         designer.recipe.steps.extend(Op::new("blur"));
@@ -656,6 +694,7 @@ mod tests {
             derived_from: None,
             library: Vec::new(),
             importer: Importer::none(),
+            clean: Recipe::new(),
         }
     }
 
@@ -970,5 +1009,87 @@ mod tests {
         zyme_app::testing::assert_fits_at_minimum(&app);
         app.set_brushes(ModelRc::default());
         zyme_app::testing::assert_fits_at_minimum(&app);
+    }
+
+    /// The status rail ([337]) says the brush's name, its steps and its
+    /// size, with saved or unsaved on the right; what the last thing done
+    /// said takes their place.
+    #[test]
+    fn the_status_rail_says_the_brush_steps_and_size() {
+        use i_slint_backend_testing::ElementHandle;
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+        zyme_app::title_bar::show(&app, true);
+        app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        let shows = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0)
+        };
+        app.set_size_label("512 × 512".into());
+        assert!(shows("UNTITLED · 0 STEPS · 512 × 512"), "a new brush");
+        assert!(!shows("SAVED") && !shows("UNSAVED"), "nothing to save yet");
+
+        app.set_steps(1);
+        app.set_changed(true);
+        assert!(shows("UNTITLED · 1 STEP · 512 × 512"));
+        assert!(shows("UNSAVED"));
+
+        app.set_brush_name("Torn edge".into());
+        app.set_saved_name("Torn edge".into());
+        app.set_changed(false);
+        assert!(shows("TORN EDGE · 1 STEP · 512 × 512"));
+        assert!(shows("SAVED") && !shows("UNSAVED"));
+        app.set_brush_name("Torn soft".into());
+        assert!(shows("UNSAVED"), "a new name not yet saved");
+
+        app.set_status("saved /home/user/brushes/torn-soft.zb".into());
+        assert!(shows("SAVED /HOME/USER/BRUSHES/TORN-SOFT.ZB"));
+        assert!(!shows("TORN SOFT · 1 STEP · 512 × 512"), "in their place");
+    }
+
+    /// Under Original ([354]) there is no rail: the status and the size
+    /// are on the line under the mask, as they always were, and follow a
+    /// change of look at once.
+    #[test]
+    fn under_original_the_status_line_says_what_the_rail_would() {
+        use i_slint_backend_testing::ElementHandle;
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
+        let shows = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0)
+        };
+        app.set_size_label("512 × 512".into());
+        app.set_status("saved /home/user/brushes/torn-soft.zb".into());
+        assert!(shows("saved /home/user/brushes/torn-soft.zb") && shows("512 × 512"), "the line, as written");
+        assert!(!shows("SAVED /HOME/USER/BRUSHES/TORN-SOFT.ZB"), "no rail");
+        zyme_app::title_bar::show(&app, true);
+        zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+        assert!(shows("SAVED /HOME/USER/BRUSHES/TORN-SOFT.ZB"), "Tight bevel: on the rail");
+        assert!(!shows("512 × 512"), "and the line gone");
+        zyme_app::look::show(&app, zyme_app::look::Look::Original);
+        assert!(shows("512 × 512"), "back");
+    }
+
+    /// Changed is the recipe since it was started, opened or saved, or
+    /// its bundle gone from under it.
+    #[test]
+    fn a_brush_is_changed_until_saved() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut designer = fresh(renderer);
+        designer.reset();
+        assert!(!designer.changed(), "a new brush, untouched");
+        designer.recipe.steps.extend(Op::new("blur"));
+        assert!(designer.changed());
+        assert!(designer.render().is_empty());
+        let dir = scratch("changed");
+        let saved = designer.save("Changed", &dir).expect("save");
+        assert!(!designer.changed(), "saved");
+        fs::remove_dir_all(&saved).expect("deleted while open");
+        assert!(designer.changed(), "deleted while open: unsaved work");
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

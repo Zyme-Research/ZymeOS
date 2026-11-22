@@ -26,6 +26,17 @@
 //! follows it at once, and its plain background, which is the ground until
 //! a colour is chosen ([`background`](crate::background)); and the Wayfire
 //! config `zyme-session` makes, whose title bars take it.
+//!
+//! **The look** ([354]) sits beside the colours, as `"look"`: how every
+//! Zyme window and the shell are drawn, [`Look::Original`] (absent, the
+//! default, the flat desktop language) or [`Look::TightBevel`] (the metal
+//! frame, keys and channels, the status rail and the Pebble icons). Written
+//! only once chosen. `zyme_app::look` reads it for the apps, the shell
+//! follows it at once, and [`crate::title_bars`] takes its default from it.
+//!
+//! ```json
+//! "theme": { "ground": "#1a1a1a", "look": "tight-bevel" }
+//! ```
 
 use serde::{Deserialize, Serialize};
 
@@ -97,6 +108,43 @@ pub fn ink(ground: Rgb) -> Rgb {
     if is_light(ground) { DARK_INK } else { INK }
 }
 
+/// One of the two looks ([354]), as `zyme_app::look::Look` has them (this
+/// crate's library half links no UI toolkit, so it can't name that one).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The flat desktop language: the default.
+    #[default]
+    Original,
+    /// The metal frame, keys, channels, rail and Pebble icons.
+    TightBevel,
+}
+
+impl Look {
+    /// Both, in the order Settings offers them.
+    pub const ALL: [Look; 2] = [Look::Original, Look::TightBevel];
+
+    /// The look's word in `settings.json`: `zyme_app::look::Look::key`'s.
+    pub fn key(self) -> &'static str {
+        match self {
+            Look::Original => "original",
+            Look::TightBevel => "tight-bevel",
+        }
+    }
+
+    /// Its name in Settings.
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Original => "Original",
+            Look::TightBevel => "Tight bevel",
+        }
+    }
+
+    /// Whether it's Tight bevel.
+    pub fn bevel(self) -> bool {
+        self == Look::TightBevel
+    }
+}
+
 /// The area as stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -107,6 +155,10 @@ pub struct Theme {
     /// `None` until one is picked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<String>,
+    /// The look's word ([354]); `None` until one is chosen, and anything
+    /// but `"tight-bevel"` is Original.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
 }
 
 impl Theme {
@@ -122,6 +174,16 @@ impl Theme {
     /// The ground as stored, if it's a colour.
     fn stored(&self) -> Option<Rgb> {
         self.ground.as_deref().and_then(parse_hex)
+    }
+
+    /// The look: Original until Tight bevel is chosen.
+    pub fn look(&self) -> Look {
+        if self.look.as_deref() == Some(Look::TightBevel.key()) { Look::TightBevel } else { Look::Original }
+    }
+
+    /// Chooses the look; written, even Original, once chosen.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = Some(look.key().to_owned());
     }
 
     /// Makes `scheme` the theme.
@@ -274,6 +336,39 @@ mod tests {
         // Text that isn't a colour changes nothing.
         write(&|theme| assert!(!theme.choose_hex("rust")));
         assert_eq!(read().custom(), [0x8a, 0x3b, 0x2e]);
+    }
+
+    #[test]
+    fn the_look_is_original_until_chosen() {
+        let scratch = Scratch::new("theme-look");
+        let store = Store::at(scratch.0.join("zyme").join(crate::store::FILE));
+        assert_eq!(Theme::read(&Settings::default()).look(), Look::Original, "nothing saved");
+        for hand in
+            [r#"{"theme": {"look": "bevel"}}"#, r#"{"theme": {"look": 1}}"#, r#"{"theme": {"look": "original"}}"#]
+        {
+            let settings = Settings::from_json(hand.as_bytes()).expect("parse");
+            assert_eq!(Theme::read(&settings).look(), Look::Original, "{hand}");
+        }
+        // Choosing a colour writes no look.
+        let mut theme = Theme::default();
+        theme.choose(&RESEARCH_BLUE);
+        store.change(|s| s.set_area(AREA, &theme).expect("serialise")).expect("write");
+        assert_eq!(store.read().expect("read").get(AREA, "look"), None, "not written until chosen");
+        // Each way, beside the colour, which it leaves alone.
+        for look in [Look::TightBevel, Look::Original] {
+            store
+                .change(|s| {
+                    let mut theme: Theme = s.area(AREA);
+                    theme.set_look(look);
+                    s.set_area(AREA, &theme).expect("serialise");
+                })
+                .expect("write");
+            let stored = store.read().expect("read");
+            assert_eq!(stored.get(AREA, "look"), Some(&json!(look.key())));
+            assert_eq!(stored.get(AREA, "ground"), Some(&json!("#0047ab")));
+            assert_eq!(Theme::read(&stored).look(), look);
+        }
+        assert_eq!(Look::ALL.map(Look::name), ["Original", "Tight bevel"]);
     }
 
     #[test]

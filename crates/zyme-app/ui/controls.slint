@@ -1,30 +1,161 @@
-// Controls in the desktop language: hairlines, ink, mono values, no fills
-// beyond the wash. Apps import them as "@zyme/controls.slint".
+// Controls in the desktop language, in either look ([354], `Theme.look`).
+// Original: hairlines, ink, mono values, no fills beyond the wash. Tight
+// bevel ([336], `core/tight-bevel.md`): squared rectangles with a 3px
+// corner, no slants and no pills; buttons are raised keys; fields, section
+// headers, hints and tracks are sunken channels; selection is a 1px ink
+// outline, never a fill. Each control draws the look its window has, and
+// follows a change at once; an app names neither. Every shade is
+// `Theme`'s, derived from the ground. Apps import them as
+// "@zyme/controls.slint".
 import { Theme } from "theme.slint";
 import { KeyRow } from "canvas.slint";
+import { ZIcon, ZIcons } from "icons.slint";
 
-// A text button: hairline border, wash on hover. `active` marks the current choice.
+// A sunken channel ([336]): darker than the ground, a 3px corner, and a
+// 1px shadow along its top edge. Fields, section headers, hint strips and
+// a segmented choice's well are one; an app's own hint strip or status
+// channel can be one too, with its text inside. Tight bevel's: under
+// Original it has no shadow, and an app shows one only in Tight bevel.
+export component ZChannel inherits Rectangle {
+    background: Theme.channel;
+    border-radius: Theme.corner;
+
+    if Theme.bevel: Rectangle {
+        x: Theme.corner - 1px;
+        y: 0;
+        width: max(0, parent.width - 2 * (Theme.corner - 1px));
+        height: Theme.hairline;
+        background: Theme.inset;
+    }
+    @children
+}
+
+// A section header ([336]): under Tight bevel its name in 9px mono caps,
+// ink, on a 14px channel as wide as the name, at the left of a row as wide
+// as its column; under Original the name as written, a muted 11px label
+// across its column, as the sheets' headings always were.
+export component ZSectionHeader inherits Rectangle {
+    in property <string> text;
+
+    height: Theme.bevel ? 14px : plain.preferred-height;
+    min-width: Theme.bevel ? name.preferred-width + 16px : plain.min-width;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    plain := Text {
+        visible: !Theme.bevel;
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Theme.text-xs;
+        letter-spacing: Theme.tracking-label;
+        color: Theme.muted;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    ZChannel {
+        visible: Theme.bevel;
+        x: 0;
+        width: name.preferred-width + 16px;
+        name := Text {
+            x: 8px;
+            text: root.text.to-uppercase();
+            font-family: Theme.mono;
+            font-size: 9px;
+            letter-spacing: 0.08 * 9px;
+            color: Theme.ink;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+// A raised key ([336]): a vertical gradient from `top` to the key's
+// bottom shade, a 1px lit top edge, a 1px outline and a 3px corner
+// (`radius`; the shell's workspace cells take 2px, [352]). Buttons are
+// one; the shell's taskbar cells, start key and foot keys are too.
+export component ZKey inherits Rectangle {
+    in property <color> top: Theme.key-top;
+    in property <color> bottom: Theme.key-bottom;
+    in property <color> edge: Theme.outline;
+    in property <bool> lit: true;
+    in property <length> radius: Theme.corner;
+
+    border-radius: root.radius;
+    background: @linear-gradient(180deg, root.top 0%, root.bottom 100%);
+
+    if root.lit: Rectangle {
+        x: root.radius;
+        y: Theme.hairline;
+        width: max(0, parent.width - 2 * root.radius);
+        height: Theme.hairline;
+        background: Theme.lit;
+    }
+    Rectangle {
+        border-radius: root.radius;
+        border-width: Theme.hairline;
+        border-color: root.edge;
+    }
+}
+
+// A text button. Original: a hairline border, washed under the pointer,
+// its text in 12px mono; `active` marks the current choice, ringed in ink
+// and washed, and `primary` is drawn as active, as the sheets' leading
+// buttons always were. Tight bevel, a raised key ([336]): its text in 10px
+// mono caps, ink; `active` is a brighter key ringed in ink; `primary` is
+// the one action a window or sheet leads with: solid ink, dark text. The
+// key stands 22px tall in the 30px a button takes, so a row of them sits
+// as it always did.
 export component ZButton inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    in property <bool> primary;
     in property <bool> enabled: true;
     // The pointer is over it, for an app that names the button's key on hover.
     out property <bool> hovered: touch.has-hover;
     callback clicked();
 
+    // How far the key stands in from the top and bottom: 4px at the 30px
+    // a button takes, less in a shorter one, so the key is 22px or more.
+    property <length> inset: clamp((root.height - 22px) / 2, 0, 4px);
+    property <bool> lifted: touch.has-hover && root.enabled;
+
+    // Original's ring and wash, on the button itself.
+    property <bool> chosen: root.active || root.primary;
+
     height: Theme.control;
     min-width: label.preferred-width + 20px;
-    border-width: Theme.hairline;
-    border-color: root.active ? Theme.ink : Theme.line;
-    background: root.active || (touch.has-hover && root.enabled) ? Theme.wash : transparent;
+    border-width: Theme.bevel ? 0 : Theme.hairline;
+    border-color: Theme.bevel ? transparent : root.chosen ? Theme.ink : Theme.line;
+    background: !Theme.bevel && (root.chosen || root.lifted) ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    if Theme.bevel && root.primary: Rectangle {
+        y: root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: Theme.corner;
+        background: root.enabled ? Theme.ink : Theme.muted;
+        opacity: root.lifted ? 0.9 : 1;
+    }
+    if Theme.bevel && !root.primary: ZKey {
+        y: root.inset;
+        height: root.height - 2 * root.inset;
+        top: root.active || root.lifted ? Theme.key-high : Theme.key-top;
+        edge: root.active ? Theme.ink : Theme.outline;
+    }
 
     label := Text {
-        text: root.text;
+        text: Theme.bevel ? root.text.to-uppercase() : root.text;
         font-family: Theme.mono;
-        font-size: Theme.text-sm;
-        color: root.enabled ? Theme.ink : Theme.muted;
+        font-size: Theme.bevel ? 10px : Theme.text-sm;
+        letter-spacing: Theme.bevel ? 1px : 0;
+        color: Theme.bevel && root.primary ? Theme.channel : root.enabled ? Theme.ink : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
+        accessible-role: none;
     }
 
     touch := TouchArea {
@@ -34,7 +165,58 @@ export component ZButton inherits Rectangle {
     }
 }
 
-// A labelled value along a hairline track. Drag or click the track to set it.
+// A segmented choice ([336]): a channel holding the options, the chosen
+// one (`current`) a raised key with ink text, the others muted. A press
+// on one reports `chosen` with its index; the app sets `current`.
+export component ZSegmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback chosen(int);
+
+    height: Theme.control;
+    min-width: segments.preferred-width;
+
+    // As wide as its options, at the left.
+    ZChannel {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: segments.preferred-width;
+        height: 22px;
+        segments := HorizontalLayout {
+            padding: 2px;
+            for option[index] in root.options: Rectangle {
+                min-width: option-text.preferred-width + 20px;
+                accessible-role: button;
+                accessible-label: option;
+                accessible-checkable: true;
+                accessible-checked: index == root.current;
+                accessible-action-default => { root.chosen(index); }
+
+                if index == root.current: ZKey {
+                    top: Theme.key-high;
+                }
+                option-text := Text {
+                    text: option;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: index == root.current || option-touch.has-hover ? Theme.ink : Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                option-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.chosen(index); }
+                }
+            }
+        }
+    }
+}
+
+// A labelled value along a track. Original: a hairline track, the stretch
+// from `origin` to the value in ink, a 3 × 14px ink knob. Tight bevel
+// ([336]): a 4px square channel, the stretch faintly inked, a 3 × 10px ink
+// knob. Drag or click the track to set it.
 export component ZSlider inherits Rectangle {
     in property <string> label;
     in-out property <float> value;
@@ -84,23 +266,30 @@ export component ZSlider inherits Rectangle {
             property <float> fraction: (root.value - root.minimum) / max(root.maximum - root.minimum, 0.000001);
             property <float> from: (clamp(root.origin, root.minimum, root.maximum) - root.minimum) / max(root.maximum - root.minimum, 0.000001);
 
+            // Tight bevel's track stays square: a channel's colour and its
+            // top shadow, no corner. Original's is a hairline.
             Rectangle {
                 y: (parent.height - self.height) / 2;
-                height: Theme.hairline;
-                background: Theme.line;
+                height: Theme.bevel ? 4px : Theme.hairline;
+                background: Theme.bevel ? Theme.channel : Theme.line;
+                if Theme.bevel: Rectangle {
+                    y: 0;
+                    height: Theme.hairline;
+                    background: Theme.inset;
+                }
             }
             Rectangle {
                 x: parent.width * min(parent.from, parent.fraction);
-                y: (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2 + (Theme.bevel ? Theme.hairline : 0);
                 width: parent.width * abs(parent.fraction - parent.from);
-                height: Theme.hairline;
-                background: Theme.ink;
+                height: Theme.bevel ? 3px : Theme.hairline;
+                background: Theme.bevel ? Theme.line : Theme.ink;
             }
             Rectangle {
                 x: parent.width * parent.fraction - self.width / 2;
                 y: (parent.height - self.height) / 2;
-                width: Theme.rule;
-                height: 14px;
+                width: Theme.bevel ? 3px : Theme.rule;
+                height: Theme.bevel ? 10px : 14px;
                 background: Theme.ink;
             }
 
@@ -201,13 +390,26 @@ export component ZJogStrip inherits Rectangle {
             property <length> offset: self.shift - floor(self.shift / root.period) * root.period;
             clip: true;
 
+            // Tight bevel's track ([336]): a 4px square channel, as the
+            // slider's, the ticks across it, every fourth standing 10px
+            // tall. Original's is the ticks alone, every fourth 12px tall.
+            if Theme.bevel: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 4px;
+                background: Theme.channel;
+                Rectangle {
+                    y: 0;
+                    height: Theme.hairline;
+                    background: Theme.inset;
+                }
+            }
             for i in ceil(self.width / root.spacing) + 8: Rectangle {
                 property <bool> tall: mod(i, 4) == 0;
                 x: (i - 4) * root.spacing + strip.offset;
                 y: (strip.height - self.height) / 2;
                 width: Theme.hairline;
-                height: self.tall ? 12px : 6px;
-                background: root.held ? Theme.ink : Theme.line;
+                height: Theme.bevel ? (self.tall ? 10px : 4px) : (self.tall ? 12px : 6px);
+                background: root.held ? Theme.ink : self.tall && Theme.bevel ? Theme.muted : Theme.line;
             }
 
             TouchArea {
@@ -249,9 +451,12 @@ export component ZJogStrip inherits Rectangle {
     }
 }
 
-// A single line of text over a hairline. Text longer than the field scrolls
-// with the caret, as a line edit's does, so the arrow keys, Home and End
-// reach both ends of it ([239]).
+// A single line of text. Original: over a hairline, inked while the caret
+// is in it. Tight bevel ([336]): in a sunken channel 22px tall in the 30px
+// a field takes, ringed in ink while the caret is in it. The placeholder
+// is muted. Text longer than the field scrolls with the caret, as a line
+// edit's does, so the arrow keys, Home and End reach both ends of it
+// ([239]).
 export component ZField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
@@ -262,7 +467,7 @@ export component ZField inherits Rectangle {
     // than the field, so some of it is out of sight: a page can then show
     // the whole of it, as Settings' Pull server does under its field.
     out property <bool> has-hover: hover.has-hover;
-    out property <bool> overflows: input.preferred-width > root.width;
+    out property <bool> overflows: input.preferred-width > text-box.width;
     callback edited(string);
     callback accepted(string);
 
@@ -279,9 +484,24 @@ export component ZField inherits Rectangle {
         input.set-selection-offsets(start, end);
     }
 
+    // How far the channel stands in from the top and bottom, as a
+    // button's key does, and the text from its sides.
+    property <length> inset: clamp((root.height - 22px) / 2, 0, 4px);
+    property <length> pad: Theme.bevel ? 6px : 0;
+
     height: Theme.control;
-    // The text scrolled out of sight is cut at the field's edges.
-    clip: true;
+
+    if Theme.bevel: ZChannel {
+        y: root.inset;
+        height: root.height - 2 * root.inset;
+    }
+    if Theme.bevel && input.has-focus: Rectangle {
+        y: root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: Theme.corner;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+    }
 
     // Holds the text and only watches the pointer: presses and drags go on
     // to the text inside it.
@@ -289,52 +509,60 @@ export component ZField inherits Rectangle {
         width: root.width;
         height: root.height;
 
-        Text {
-            x: 0;
-            visible: input.text == "";
-            text: root.placeholder;
-            font-family: root.mono ? Theme.mono : Theme.sans;
-            font-size: Theme.text-base;
-            color: Theme.muted;
-            height: parent.height;
-            vertical-alignment: center;
-        }
+        // The text scrolled out of sight is cut at the channel's sides
+        // (the field's, under Original).
+        text-box := Rectangle {
+            x: root.pad;
+            width: max(0, root.width - 2 * root.pad);
+            clip: true;
 
-        input := TextInput {
-            // How far the text is scrolled left to keep the caret in sight:
-            // moved only when the caret would leave the field, and held
-            // between 0 (the start showing) and the end flush right.
-            property <length> scrolled;
-            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.scrolled));
-            width: max(parent.width - self.text-cursor-width, self.preferred-width);
-            height: parent.height;
-            font-family: root.mono ? Theme.mono : Theme.sans;
-            font-size: Theme.text-base;
-            color: Theme.ink;
-            // Selected text inverts, rather than taking the platform's hue.
-            selection-background-color: Theme.ink;
-            selection-foreground-color: Theme.ground;
-            vertical-alignment: center;
-            single-line: true;
-            cursor-position-changed(at) => {
-                if at.x + self.scrolled < 0 {
-                    self.scrolled = -at.x;
-                } else if at.x + self.scrolled > parent.width - self.text-cursor-width {
-                    self.scrolled = parent.width - self.text-cursor-width - at.x;
-                }
+            Text {
+                x: 0;
+                visible: input.text == "";
+                text: root.placeholder;
+                font-family: root.mono ? Theme.mono : Theme.sans;
+                font-size: Theme.text-base;
+                color: Theme.muted;
+                height: parent.height;
+                vertical-alignment: center;
             }
-            edited => { root.edited(self.text); }
-            accepted => { root.accepted(self.text); }
+
+            input := TextInput {
+                // How far the text is scrolled left to keep the caret in sight:
+                // moved only when the caret would leave the field, and held
+                // between 0 (the start showing) and the end flush right.
+                property <length> scrolled;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.scrolled));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: parent.height;
+                font-family: root.mono ? Theme.mono : Theme.sans;
+                font-size: Theme.text-base;
+                color: Theme.ink;
+                // Selected text inverts, rather than taking the platform's hue.
+                selection-background-color: Theme.ink;
+                selection-foreground-color: Theme.ground;
+                vertical-alignment: center;
+                single-line: true;
+                cursor-position-changed(at) => {
+                    if at.x + self.scrolled < 0 {
+                        self.scrolled = -at.x;
+                    } else if at.x + self.scrolled > parent.width - self.text-cursor-width {
+                        self.scrolled = parent.width - self.text-cursor-width - at.x;
+                    }
+                }
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
         }
     }
 
-    Rectangle {
+    // Original's hairline under the text.
+    if !Theme.bevel: Rectangle {
         y: parent.height - self.height;
         height: Theme.hairline;
         background: input.has-focus ? Theme.ink : Theme.line;
     }
 }
-
 
 // A line of a submenu: what a ZMenuItem is, less a submenu of its own.
 // Submenus go one level deep: a Slint struct can't hold itself.
@@ -520,7 +748,12 @@ component MenuLine inherits Rectangle {
     // The line's text sets the menu's width.
     min-width: line.preferred-width;
     height: root.separator ? 9px : root.row-height;
-    background: root.highlighted ? Theme.wash : transparent;
+    // Highlighted: washed under Original; a 1px ink outline, never a
+    // fill, under Tight bevel ([336]).
+    background: root.highlighted && !Theme.bevel ? Theme.wash : transparent;
+    border-radius: Theme.corner;
+    border-width: root.highlighted && Theme.bevel ? Theme.hairline : 0;
+    border-color: Theme.ink;
 
     line := HorizontalLayout {
         padding-left: 10px;
@@ -554,7 +787,7 @@ component MenuLine inherits Rectangle {
         x: 0;
         width: parent.width;
         height: Theme.hairline;
-        background: Theme.line;
+        background: Theme.edge;
     }
 
     // A line for assistive technology (and the tests); a separator isn't one.
@@ -594,7 +827,8 @@ component MenuPanel inherits Rectangle {
     height: rows.preferred-height;
     background: Theme.ground;
     border-width: Theme.hairline;
-    border-color: Theme.line;
+    border-color: Theme.edge;
+    border-radius: Theme.corner;
     drop-shadow-blur: 16px;
     drop-shadow-color: Theme.scrim;
 
@@ -653,7 +887,8 @@ component MenuPanel inherits Rectangle {
                 height: sub-rows.preferred-height;
                 background: Theme.ground;
                 border-width: Theme.hairline;
-                border-color: Theme.line;
+                border-color: Theme.edge;
+                border-radius: Theme.corner;
                 drop-shadow-blur: 16px;
                 drop-shadow-color: Theme.scrim;
 
@@ -980,7 +1215,13 @@ export component ZMenuBar inherits Rectangle {
             property <length> at-x: self.absolute-position.x - root.absolute-position.x;
             property <length> at-y: self.absolute-position.y - root.absolute-position.y;
             min-width: title.preferred-width + 20px;
-            background: index == root.open-menu || touch.has-hover ? Theme.wash : transparent;
+            // Open or under the pointer, washed under Original; under Tight
+            // bevel, open is a 1px ink outline and under the pointer a
+            // hairline one.
+            background: !Theme.bevel && (index == root.open-menu || touch.has-hover) ? Theme.wash : transparent;
+            border-radius: Theme.corner;
+            border-width: Theme.bevel && (index == root.open-menu || touch.has-hover) ? Theme.hairline : 0;
+            border-color: index == root.open-menu ? Theme.ink : Theme.line;
             accessible-role: button;
             accessible-label: menu.title;
             accessible-expandable: true;
@@ -1058,7 +1299,10 @@ component FlyoutLine inherits Rectangle {
 
     min-width: line.preferred-width;
     height: 30px;
-    background: root.highlighted ? Theme.wash : transparent;
+    background: root.highlighted && !Theme.bevel ? Theme.wash : transparent;
+    border-radius: Theme.corner;
+    border-width: root.highlighted && Theme.bevel ? Theme.hairline : 0;
+    border-color: Theme.ink;
     accessible-role: button;
     accessible-label: root.item.name;
     accessible-action-default => { root.clicked(); }
@@ -1199,7 +1443,8 @@ export component ZFlyout inherits Rectangle {
             height: rows.preferred-height;
             background: Theme.ground;
             border-width: Theme.hairline;
-            border-color: Theme.line;
+            border-color: Theme.edge;
+            border-radius: Theme.corner;
             drop-shadow-blur: 16px;
             drop-shadow-color: Theme.scrim;
 
@@ -1248,22 +1493,21 @@ export component ZKeysSheet inherits TouchArea {
         height: sheet.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         sheet := VerticalLayout {
             padding: 16px;
             spacing: 6px;
 
-            Text {
+            ZSectionHeader {
                 text: "KEYS";
-                font-size: Theme.text-xs;
-                letter-spacing: Theme.tracking-label;
-                color: Theme.muted;
-                vertical-alignment: center;
             }
             Rectangle {
                 height: Theme.hairline;
-                background: Theme.line;
+                background: Theme.edge;
             }
             for row in root.rows: HorizontalLayout {
                 spacing: 12px;
@@ -1283,7 +1527,7 @@ export component ZKeysSheet inherits TouchArea {
             }
             Rectangle {
                 height: Theme.hairline;
-                background: Theme.line;
+                background: Theme.edge;
             }
             Text {
                 text: root.note;
@@ -1320,7 +1564,10 @@ export component ZCloseSheet inherits TouchArea {
         height: closing-sheet.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -1343,16 +1590,12 @@ export component ZCloseSheet inherits TouchArea {
                 padding: 16px;
                 spacing: 8px;
 
-                Text {
+                ZSectionHeader {
                     text: root.heading;
-                    font-size: Theme.text-xs;
-                    letter-spacing: Theme.tracking-label;
-                    color: Theme.muted;
-                    vertical-alignment: center;
                 }
                 Rectangle {
                     height: Theme.hairline;
-                    background: Theme.line;
+                    background: Theme.edge;
                 }
                 Text {
                     text: root.line;
@@ -1362,7 +1605,7 @@ export component ZCloseSheet inherits TouchArea {
                 }
                 Rectangle {
                     height: Theme.hairline;
-                    background: Theme.line;
+                    background: Theme.edge;
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -1380,7 +1623,7 @@ export component ZCloseSheet inherits TouchArea {
                     }
                     ZButton {
                         text: "Save";
-                        active: true;
+                        primary: true;
                         clicked => {
                             root.cancel();
                             root.save();
@@ -1426,6 +1669,7 @@ export component ZToolbarList inherits VerticalLayout {
         for row[index] in root.rows: Rectangle {
             property <length> pitch: 26px + 2px;
             height: 26px;
+            border-radius: Theme.corner;
             border-width: Theme.hairline;
             border-color: tool-row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
             opacity: root.drag-row == index ? 0.5 : 1;
@@ -1556,7 +1800,10 @@ export component ZBrushesMenu inherits TouchArea {
         height: tips-menu.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -1564,12 +1811,8 @@ export component ZBrushesMenu inherits TouchArea {
             padding: 16px;
             spacing: 8px;
 
-            Text {
+            ZSectionHeader {
                 text: "BRUSHES";
-                font-size: Theme.text-xs;
-                letter-spacing: Theme.tracking-label;
-                color: Theme.muted;
-                vertical-alignment: center;
             }
             Flickable {
                 height: min(root.tips.length * 41px, max(41px, root.list-limit));
@@ -1577,13 +1820,21 @@ export component ZBrushesMenu inherits TouchArea {
                 for tip[index] in root.tips: Rectangle {
                     y: index * 41px;
                     height: 41px;
-                    background: tip.active ? Theme.wash : tip-touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
-                    Rectangle {
-                        x: 0;
+                    // Chosen, washed under Original, its mask ringed in
+                    // ink; under Tight bevel a 1px ink outline, and under
+                    // the pointer a hairline one, never a fill ([336]).
+                    background: Theme.bevel ? transparent : tip.active ? Theme.wash : tip-touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                    border-radius: Theme.corner;
+                    border-width: Theme.bevel && (tip.active || tip-touch.has-hover) ? Theme.hairline : 0;
+                    border-color: tip.active ? Theme.ink : Theme.line;
+                    // The mask in a hairline square, or in a channel.
+                    ZChannel {
+                        x: Theme.bevel ? 2px : 0;
                         y: 2px;
                         width: 37px;
                         height: 37px;
-                        border-width: Theme.hairline;
+                        background: Theme.bevel ? Theme.channel : transparent;
+                        border-width: Theme.bevel ? 0 : Theme.hairline;
                         border-color: tip.active ? Theme.ink : Theme.line;
                         Image {
                             x: 4px;
@@ -1595,8 +1846,8 @@ export component ZBrushesMenu inherits TouchArea {
                         }
                     }
                     Text {
-                        x: 37px + 10px;
-                        width: parent.width - self.x;
+                        x: (Theme.bevel ? 2px : 0) + 37px + 10px;
+                        width: parent.width - self.x - (Theme.bevel ? 4px : 0);
                         text: tip.name;
                         font-size: Theme.text-sm;
                         color: Theme.ink;
@@ -1610,7 +1861,7 @@ export component ZBrushesMenu inherits TouchArea {
             }
             Rectangle {
                 height: Theme.hairline;
-                background: Theme.line;
+                background: Theme.edge;
             }
             ZButton {
                 text: "Open Brush Designer";
@@ -1642,7 +1893,7 @@ export global ZBrush {
 // A rule across a panel's column.
 component PanelRule inherits Rectangle {
     height: Theme.hairline;
-    background: Theme.line;
+    background: Theme.edge;
 }
 
 // A slider in the brush settings panel: whole numbers, its label's column
@@ -1680,7 +1931,10 @@ export component ZBrushSettings inherits TouchArea {
         height: brush-panel.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -1688,12 +1942,8 @@ export component ZBrushSettings inherits TouchArea {
             padding: 16px;
             spacing: 8px;
 
-            Text {
+            ZSectionHeader {
                 text: "BRUSH SETTINGS";
-                font-size: Theme.text-xs;
-                letter-spacing: Theme.tracking-label;
-                color: Theme.muted;
-                vertical-alignment: center;
             }
             BrushSlider {
                 label: "Flow";
@@ -1813,11 +2063,33 @@ export component ZCombineButton inherits Rectangle {
 
     width: Theme.control;
     height: Theme.control;
-    border-width: Theme.hairline;
-    border-color: root.active ? Theme.ink : Theme.line;
-    background: root.active || touch.has-hover ? Theme.wash : transparent;
+    // Original: a hairline square, ringed in ink and washed while active,
+    // washed under the pointer, the mark in ink.
+    border-width: Theme.bevel ? 0 : Theme.hairline;
+    border-color: Theme.bevel ? transparent : root.active ? Theme.ink : Theme.line;
+    background: !Theme.bevel && (root.active || touch.has-hover) ? Theme.wash : transparent;
     accessible-role: button;
     accessible-label: ["New selection", "Add to selection", "Subtract from selection", "Intersect with selection"][root.how];
+
+    // Tight bevel: a tool key ([336]), 24 × 22 in the 30 × 30 it takes: at
+    // rest a sunken channel, the mark in ink at 70%; active, solid ink with
+    // the mark in the ground's colour.
+    property <color> mark: !Theme.bevel ? Theme.ink : root.active ? Theme.ground : Theme.ink.with-alpha(touch.has-hover ? 1 : 0.7);
+
+    if Theme.bevel && !root.active: ZChannel {
+        x: 3px;
+        y: 4px;
+        width: 24px;
+        height: 22px;
+    }
+    if Theme.bevel && root.active: Rectangle {
+        x: 3px;
+        y: 4px;
+        width: 24px;
+        height: 22px;
+        border-radius: Theme.corner;
+        background: Theme.ink;
+    }
 
     Path {
         x: 7px;
@@ -1827,7 +2099,7 @@ export component ZCombineButton inherits Rectangle {
         viewbox-width: 16;
         viewbox-height: 16;
         commands: root.fills[root.how];
-        fill: Theme.ink;
+        fill: root.mark;
     }
     if root.lines[root.how] != "": Path {
         x: 7px;
@@ -1837,13 +2109,106 @@ export component ZCombineButton inherits Rectangle {
         viewbox-width: 16;
         viewbox-height: 16;
         commands: root.lines[root.how];
-        stroke: Theme.ink;
+        stroke: root.mark;
         stroke-width: 1px;
     }
 
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// A canvas tool on Z's and Promise's tool bars. Under Original a 56px tile
+// as wide as its column: its key large, its name small, ringed in ink and
+// washed while active, ringed in a hairline under the pointer. Under Tight
+// bevel ([338]) a 24 × 22 tool key ([336]) holding the tool's Pebble icon
+// at 16px, found by its `key` (V move … P the mask brush, `ZIcons.tool`).
+// At rest a sunken channel, the icon in ink at 70% (100% under the
+// pointer); active, solid ink with the icon in the ground's colour. The
+// icon's cut-outs take what it sits on: the channel, or the ink. A tool
+// with no drawn icon shows its key letter instead. The key and the name
+// stay in the app's hover tip and its keys sheet.
+export component ZToolKey inherits Rectangle {
+    // The tool's key letter (`V`), which picks its icon.
+    in property <string> key;
+    // Its name, which Original's tile shows under the key.
+    in property <string> name;
+    in property <bool> active;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    // A right-click, at its point in the window.
+    callback menu(length, length);
+
+    property <string> icon: ZIcons.tool(root.key);
+    property <color> mark: root.active ? Theme.ground : Theme.ink.mix(Theme.channel, touch.has-hover ? 1 : 0.7);
+
+    // Tight bevel's key is 24px wide; Original's tile takes its column's
+    // width.
+    min-width: Theme.bevel ? 24px : 0;
+    max-width: Theme.bevel ? 24px : 100000px;
+    height: Theme.bevel ? 22px : 56px;
+    border-width: Theme.bevel ? 0 : Theme.hairline;
+    border-color: Theme.bevel ? transparent : root.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    background: !Theme.bevel && root.active ? Theme.wash : transparent;
+    accessible-role: button;
+    accessible-action-default => { root.clicked(); }
+
+    if !Theme.bevel: VerticalLayout {
+        padding: 6px;
+        Text {
+            text: root.key;
+            font-family: Theme.mono;
+            font-size: 18px;
+            color: Theme.ink;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.name;
+            font-family: Theme.mono;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+    if Theme.bevel && !root.active: ZChannel {
+        width: parent.width;
+        height: parent.height;
+    }
+    if Theme.bevel && root.active: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.corner;
+        background: Theme.ink;
+    }
+    if Theme.bevel && root.icon != "": ZIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        name: root.icon;
+        ink: root.mark;
+        ground: root.active ? Theme.ink : Theme.channel;
+    }
+    if Theme.bevel && root.icon == "": Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.key;
+        font-family: Theme.mono;
+        font-size: Theme.text-sm;
+        font-weight: 500;
+        color: root.mark;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -1868,7 +2233,10 @@ export component ZFeatherSheet inherits TouchArea {
         height: feather-sheet.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -1891,16 +2259,12 @@ export component ZFeatherSheet inherits TouchArea {
                 padding: 16px;
                 spacing: 8px;
 
-                Text {
+                ZSectionHeader {
                     text: "FEATHER SELECTION";
-                    font-size: Theme.text-xs;
-                    letter-spacing: Theme.tracking-label;
-                    color: Theme.muted;
-                    vertical-alignment: center;
                 }
                 Rectangle {
                     height: Theme.hairline;
-                    background: Theme.line;
+                    background: Theme.edge;
                 }
                 ZSlider {
                     label: "Radius (px)";
@@ -1913,7 +2277,7 @@ export component ZFeatherSheet inherits TouchArea {
                 }
                 Rectangle {
                     height: Theme.hairline;
-                    background: Theme.line;
+                    background: Theme.edge;
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -1924,7 +2288,7 @@ export component ZFeatherSheet inherits TouchArea {
                     }
                     ZButton {
                         text: "Feather";
-                        active: true;
+                        primary: true;
                         clicked => {
                             root.feather();
                             root.cancel();
@@ -1953,7 +2317,7 @@ component SheetLabel inherits Text {
 
 component SheetRule inherits Rectangle {
     height: Theme.hairline;
-    background: Theme.line;
+    background: Theme.edge;
 }
 
 // The size sheet: New's (width × height) or, `anchored`, Canvas size's
@@ -1988,7 +2352,10 @@ export component ZSizeSheet inherits TouchArea {
         height: size-sheet.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -2006,7 +2373,7 @@ export component ZSizeSheet inherits TouchArea {
                 spacing: 8px;
                 init => { width-field.focus-input(); }
 
-                SheetLabel {
+                ZSectionHeader {
                     text: root.anchored ? "CANVAS SIZE · NOW " + root.size-label : "NEW PIECE";
                 }
                 SheetRule { }
@@ -2089,12 +2456,14 @@ export component ZSizeSheet inherits TouchArea {
                         for row in 3: HorizontalLayout {
                             spacing: 2px;
                             alignment: start;
-                            for column in 3: Rectangle {
+                            // Each a channel, the anchor solid ink as an
+                            // active tool key is ([336]).
+                            for column in 3: ZChannel {
                                 width: 22px;
                                 height: 22px;
                                 border-width: Theme.hairline;
-                                border-color: root.anchor == row * 3 + column ? Theme.ink : Theme.line;
-                                background: root.anchor == row * 3 + column ? Theme.ink : anchor-touch.has-hover ? Theme.wash : transparent;
+                                border-color: root.anchor == row * 3 + column ? Theme.ink : anchor-touch.has-hover || !Theme.bevel ? Theme.line : transparent;
+                                background: root.anchor == row * 3 + column ? Theme.ink : Theme.bevel ? Theme.channel : anchor-touch.has-hover ? Theme.wash : transparent;
                                 anchor-touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
@@ -2129,7 +2498,7 @@ export component ZSizeSheet inherits TouchArea {
                     }
                     ZButton {
                         text: root.anchored ? "Resize" : "Make";
-                        active: true;
+                        primary: true;
                         clicked => { root.make(); }
                     }
                 }
@@ -2169,7 +2538,10 @@ export component ZShapesMenu inherits TouchArea {
         height: picker.preferred-height;
         background: Theme.ground;
         border-width: Theme.hairline;
-        border-color: Theme.line;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
 
         TouchArea { }
 
@@ -2177,7 +2549,7 @@ export component ZShapesMenu inherits TouchArea {
             padding: 16px;
             spacing: 8px;
 
-            SheetLabel {
+            ZSectionHeader {
                 text: "SHAPES";
             }
             Rectangle {
@@ -2187,9 +2559,10 @@ export component ZShapesMenu inherits TouchArea {
                     y: floor(index / 6) * 41px;
                     width: 37px;
                     height: 37px;
+                    border-radius: Theme.corner;
                     border-width: Theme.hairline;
                     border-color: tile.active ? Theme.ink : tile-touch.has-hover ? Theme.line : transparent;
-                    background: tile.active ? Theme.wash : transparent;
+                    background: tile.active && !Theme.bevel ? Theme.wash : transparent;
                     Image {
                         x: 4px;
                         y: 4px;
@@ -2211,7 +2584,7 @@ export component ZShapesMenu inherits TouchArea {
                 wrap: word-wrap;
             }
             SheetRule { }
-            SheetLabel {
+            ZSectionHeader {
                 text: "NEW SHAPE FROM";
             }
             HorizontalLayout {
@@ -2326,12 +2699,32 @@ export component ZColourSwatch inherits Rectangle {
 
     width: 26px;
     height: 26px;
-    background: root.colour;
-    border-width: root.current ? 2px : Theme.hairline;
-    border-color: root.current || touch.has-hover ? Theme.ink : Theme.line;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(root.absolute-position.x, root.absolute-position.y + root.height); }
+
+    // Original: the colour itself, in a hairline, the one chosen in a 2px
+    // ink border. Tight bevel: the colour in a 3px corner and the outline;
+    // the one chosen stands in a 1px ink ring a pixel out from it ([336]).
+    background: Theme.bevel ? transparent : root.colour;
+    border-width: Theme.bevel ? 0 : root.current ? 2px : Theme.hairline;
+    border-color: Theme.bevel ? transparent : root.current || touch.has-hover ? Theme.ink : Theme.line;
+    property <length> gap: root.current ? 2px : 0;
+    if Theme.bevel: Rectangle {
+        x: root.gap;
+        y: root.gap;
+        width: root.width - 2 * root.gap;
+        height: root.height - 2 * root.gap;
+        border-radius: root.current ? 2px : Theme.corner;
+        background: root.colour;
+        border-width: Theme.hairline;
+        border-color: touch.has-hover && !root.current ? Theme.ink : Theme.outline;
+    }
+    if Theme.bevel && root.current: Rectangle {
+        border-radius: Theme.corner;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+    }
 
     if root.opens: Path {
         x: root.width - 9px;
@@ -2458,7 +2851,10 @@ export component ZColourPicker inherits Rectangle {
             height: column.preferred-height;
             background: Theme.ground;
             border-width: Theme.hairline;
-            border-color: Theme.line;
+            border-color: Theme.edge;
+            border-radius: Theme.corner;
+            drop-shadow-blur: Theme.sheet-shadow;
+            drop-shadow-color: Theme.sheet-shadow-color;
 
             // Presses on the panel stay on it.
             TouchArea { }
@@ -2560,8 +2956,9 @@ export component ZColourPicker inherits Rectangle {
                         height: 26px;
                         y: 2px;
                         background: root.picked;
+                        border-radius: Theme.corner;
                         border-width: Theme.hairline;
-                        border-color: Theme.line;
+                        border-color: Theme.edge;
                     }
                     field := ZField {
                         width: 96px;

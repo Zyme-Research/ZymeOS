@@ -1,5 +1,6 @@
-//! The Background page ([147], on every platform): the theme first ([219]),
-//! Grey, Research blue or Custom, a colour of the person's own from
+//! The Background page ([147], on every platform): the look first ([354]),
+//! Original or Tight bevel, how every Zyme window and the shell are drawn;
+//! then the theme ([219]), Grey, Research blue or Custom, a colour of the person's own from
 //! `@zyme`'s colour picker ([229]), the ground every Zyme window, the shell
 //! and the title bars take; then a plain colour from a swatch or the
 //! picker (the theme's ground until one is chosen), or a
@@ -20,8 +21,8 @@
 //! `zyme_settings::theme`, `zyme_settings::transparency`,
 //! `zyme_settings::title_bars`), read
 //! afresh so a hand edit isn't lost; `zyme-shell` follows the file and
-//! redraws, every app follows the theme and the windows' opacity, and
-//! Settings' own window takes both at once. Choosing
+//! redraws, every app follows the look, the theme and the windows'
+//! opacity, and Settings' own window takes them at once. Choosing
 //! the theme's own ground as the colour leaves the colour unchosen, so it
 //! keeps following the theme. The thumbnails are made off
 //! the UI thread by `zyme-thumbs`, the cache Files and the desktop share.
@@ -36,7 +37,7 @@ use std::sync::mpsc;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use zyme_settings::Store;
 use zyme_settings::background::{AREA, Background, Fit, Kind, LogoLook, LogoSize, Rgb, hex, parse_hex};
-use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, THEMES, Theme};
+use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, Look, THEMES, Theme};
 use zyme_settings::title_bars::{self, TitleBars};
 use zyme_settings::transparency::{self, Transparency};
 
@@ -133,6 +134,20 @@ impl Page {
         if index > CUSTOM_INDEX {
             return Ok(());
         }
+        if self.store.is_none() {
+            choose(&mut self.theme);
+        } else if let Some(theme) = self.write(theme::AREA, "theme", choose)? {
+            self.theme = theme;
+        }
+        Ok(())
+    }
+
+    /// The look ([354]), by its word (`"tight-bevel"`); any other word is
+    /// Original. Written beside the theme's colours, where every app, the
+    /// shell and the session's `wayfire.ini` follow it.
+    pub fn look(&mut self, key: &str) -> io::Result<()> {
+        let look = Look::ALL.into_iter().find(|look| look.key() == key).unwrap_or_default();
+        let choose = |theme: &mut Theme| theme.set_look(look);
         if self.store.is_none() {
             choose(&mut self.theme);
         } else if let Some(theme) = self.write(theme::AREA, "theme", choose)? {
@@ -343,8 +358,14 @@ pub fn recent_rows(page: &Page, thumbs: &Thumbs) -> Vec<RecentPicture> {
 /// Puts the page's state into the window.
 pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     let ground = page.ground();
-    // Settings' own window takes the theme at once.
+    // Settings' own window takes the theme at once, and the look.
     app.global::<crate::Theme>().set_ground(colour(ground));
+    let look = page.theme.look();
+    zyme_app::look::show(
+        app,
+        if look.bevel() { zyme_app::look::Look::TightBevel } else { zyme_app::look::Look::Original },
+    );
+    app.set_look(look.key().into());
     app.set_themes(ModelRc::new(VecModel::from(themes(page))));
     app.set_theme_custom(colour(page.theme.custom()));
     let shown = page.background.hex(ground);
@@ -366,7 +387,7 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     app.set_transparency_windows(f32::from(page.transparency.windows()));
     app.set_transparency_blur_shown(BLUR_HERE);
     app.set_transparency_blur(page.transparency.blur());
-    app.set_title_bars_own(page.title_bars.own());
+    app.set_title_bars_own(page.title_bars.own(look));
     // And its windows' opacity at once, where a window can be see-through.
     if zyme_app::transparency::SEE_THROUGH {
         app.global::<crate::Theme>().set_windows_opacity(page.transparency.windows_alpha());
@@ -441,6 +462,10 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
     app.on_theme_chosen({
         let change = Rc::clone(&change);
         move |index| change(&|page| page.theme(usize::try_from(index).unwrap_or(usize::MAX)))
+    });
+    app.on_look_chosen({
+        let change = Rc::clone(&change);
+        move |key| change(&|page| page.look(&key))
     });
     app.on_theme_colour_chosen({
         let change = Rc::clone(&change);

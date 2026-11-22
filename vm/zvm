@@ -86,7 +86,7 @@ boot() {
 # The ISO to boot: $1, or the newest that isn't an arm64 one (zyme-os-DATE-amd64.iso,
 # or zyme-os-DATE.iso from before arm64 builds existed). This VM is x86.
 live_iso() {
-  LIVE_ISO="${1:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64\.iso$' | sort | tail -1 || true)}"
+  LIVE_ISO="${1:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64[-.]' | sort | tail -1 || true)}"
   [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
 }
 

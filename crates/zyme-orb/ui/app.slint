@@ -1,0 +1,423 @@
+// Orb ([306], [363]): the wall, drawn by wgpu off-screen and shown here as a
+// picture, with the panel of live controls and presets over its top-left
+// corner and the right-click menu, both in the design system's type and
+// widgets. Everything the pointer and the keys do is decided in Rust
+// (`src/orb.rs`); this file only says what was done and shows the result.
+import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+import { ZChannel, ZField, ZMenu, ZSectionHeader, ZSlider } from "@zyme/controls.slint";
+
+// One of the eight controls, as a slider's row.
+export struct ControlRow {
+    label: string,
+    value: float,
+    minimum: float,
+    maximum: float,
+    integer: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+// The row the keys act on: a wash under Original, a 1px ink outline under
+// Tight bevel (selection is never a fill there).
+component Chosen inherits Rectangle {
+    in property <bool> chosen;
+    border-radius: Theme.corner;
+    background: root.chosen && !Theme.bevel ? Theme.wash : transparent;
+    border-width: root.chosen && Theme.bevel ? Theme.hairline : 0;
+    border-color: Theme.ink;
+}
+
+// The panel Tab opens: the eight controls as sliders, the Folder row as a
+// field, the presets as rows, and what the keys do.
+component Panel inherits Rectangle {
+    in-out property <[ControlRow]> controls;
+    in property <[string]> presets;
+    in property <int> selected;
+    in property <string> folder;
+    in property <bool> typing;
+    in property <bool> refused;
+    in property <bool> naming;
+    callback control-changed(int, float);
+    callback control-released();
+    callback row-pressed(int);
+    callback preset-pressed(int);
+    callback folder-began();
+    callback folder-accepted(string);
+    callback folder-edited();
+    callback folder-left();
+    callback name-accepted(string);
+    callback name-left();
+    callback pressed();
+
+    property <string> hint: root.naming ? "Enter save   Esc cancel"
+        : root.typing ? "Enter take the folder   Esc cancel"
+        : "S save as a preset   R reset   O orbit\nEnter recall or set the folder   Delete remove\nTab close";
+
+    // Typing starts from a key (Enter on the row) as well as a click.
+    changed typing => {
+        if root.typing {
+            folder-field.focus-input();
+        } else {
+            folder-field.text = root.folder;
+        }
+    }
+    changed folder => { folder-field.text = root.folder; }
+
+    width: 324px;
+    background: Theme.ground;
+    border-radius: Theme.corner;
+    border-width: Theme.hairline;
+    border-color: Theme.edge;
+    drop-shadow-blur: Theme.sheet-shadow;
+    drop-shadow-color: Theme.sheet-shadow-color;
+
+    // The panel takes every press over it, so none reaches the wall; one on
+    // nothing in particular leaves a path or a name as it was.
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pressed();
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+
+        ZSectionHeader { text: "Look"; }
+
+        for row[index] in root.controls: Rectangle {
+            height: Theme.control;
+            Chosen { chosen: index == root.selected; }
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.row-pressed(index);
+                    }
+                }
+            }
+            ZSlider {
+                x: 6px;
+                width: parent.width - 12px;
+                label: row.label;
+                value <=> row.value;
+                minimum: row.minimum;
+                maximum: row.maximum;
+                integer: row.integer;
+                changed(value) => { root.control-changed(index, value); }
+                released => { root.control-released(); }
+            }
+        }
+
+        Rectangle {
+            height: Theme.control;
+            Chosen { chosen: root.selected == root.controls.length; }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 10px;
+                Label { width: 76px; text: "folder"; }
+                folder-field := ZField {
+                    mono: true;
+                    placeholder: "none";
+                    accessible-role: text-input;
+                    accessible-label: "Folder";
+                    init => { self.text = root.folder; }
+                    changed has-focus => {
+                        if self.has-focus && !root.typing {
+                            root.folder-began();
+                        } else if !self.has-focus && root.typing {
+                            root.folder-left();
+                        }
+                    }
+                    edited => { root.folder-edited(); }
+                    accepted(text) => { root.folder-accepted(text); }
+                }
+            }
+        }
+        if root.refused: HorizontalLayout {
+            padding-left: 92px;
+            Text {
+                text: "Not a readable folder";
+                font-size: Theme.text-xs;
+                color: Theme.ink;
+            }
+        }
+
+        Rectangle { height: 8px; }
+        ZSectionHeader { text: root.presets.length == 0 ? "Presets: none yet" : "Presets"; }
+
+        for name[index] in root.presets: Rectangle {
+            height: Theme.control;
+            Chosen { chosen: root.selected == root.controls.length + 1 + index || preset.has-hover; }
+            preset := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.preset-pressed(index);
+                    }
+                }
+            }
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: parent.height;
+                text: name;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.naming: HorizontalLayout {
+            height: Theme.control;
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 10px;
+            Label { width: 76px; text: "name"; }
+            ZField {
+                placeholder: "a name for this look";
+                accessible-role: text-input;
+                accessible-label: "Preset name";
+                init => { self.focus-input(); }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.name-left();
+                    }
+                }
+                accepted(text) => { root.name-accepted(text); }
+            }
+        }
+
+        Rectangle { height: 6px; }
+        // What the keys do: muted lines under Original, a hint channel
+        // (Tight bevel's, as the spec has hints) under Tight bevel.
+        if !Theme.bevel: Label {
+            text: root.hint;
+            wrap: word-wrap;
+        }
+        if Theme.bevel: ZChannel {
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                Label {
+                    text: root.hint;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+export component App inherits AppWindow {
+    title: "Orb";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    forward-focus: keys;
+
+    // The wall, as wgpu last drew it, at the wall's size in physical pixels.
+    in property <image> wall;
+    in-out property <[ControlRow]> controls;
+    in property <[string]> presets;
+    in property <bool> panel-open;
+    in property <int> selected;
+    in property <string> folder;
+    in property <bool> typing;
+    in property <bool> refused;
+    in property <bool> naming;
+    // A line of what was just done, "" for none.
+    in property <string> status;
+    // The bench's wall: this size and no other, so the run is the same on
+    // every machine (and a tiling compositor floats the window); 0 for none.
+    in property <length> fixed-width;
+    in property <length> fixed-height;
+    // The wall's size, for Rust to draw it at.
+    out property <length> wall-width: wall.width;
+    out property <length> wall-height: wall.height;
+
+    // The pointer over the wall, in its own logical pixels.
+    callback pointer-moved(length, length);
+    callback pointer-down(bool, length, length);
+    callback pointer-up();
+    callback pointer-cancelled();
+    callback pointer-left();
+    callback scrolled(length, length);
+    // A key; true if Orb took it.
+    callback key(string, bool, bool) -> bool;
+    callback resized();
+    callback menu-chosen(string);
+    callback menu-closed();
+    // From another thread, through the event loop: something arrived.
+    callback wake();
+    callback control-changed(int, float);
+    callback control-released();
+    callback row-pressed(int);
+    callback preset-pressed(int);
+    callback folder-began();
+    callback folder-accepted(string);
+    callback folder-edited();
+    callback folder-left();
+    callback name-accepted(string);
+    callback name-left();
+    callback panel-pressed();
+
+    // The right-click menu at a point of the wall.
+    public function open-menu(x: length, y: length) {
+        menu.open(wall.absolute-position.x + x, wall.absolute-position.y + y);
+    }
+    // Its picture left the folder.
+    public function close-menu() {
+        menu.close();
+    }
+
+    changed wall-width => { root.resized(); }
+    changed wall-height => { root.resized(); }
+    // A path or a name typed and done with: the keys come back here.
+    changed typing => { if !root.typing { keys.focus(); } }
+    changed naming => { if !root.naming { keys.focus(); } }
+    init => { keys.focus(); }
+
+    // Tight bevel's status rail ([365], `AppWindow`'s), filled as Z's and
+    // Files' are: what the last thing done said while it says something,
+    // else how many pictures and the look in use (a preset's name, or the
+    // default or an own look); on the right, the folder's name. No save
+    // dot: Orb has no document. Under Tight bevel the status is the
+    // rail's alone, so the sheet along the wall's bottom is Original's.
+    in property <string> rail-steady;
+    in property <string> rail-folder;
+    rail-state: root.status != "" ? root.status : root.rail-steady;
+    rail-place: root.rail-folder;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.control, event.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            wall := Rectangle {
+                min-width: root.fixed-width;
+                min-height: root.fixed-height;
+                max-width: root.fixed-width > 0 ? root.fixed-width : 100000px;
+                max-height: root.fixed-height > 0 ? root.fixed-height : 100000px;
+                // The ground between and beyond the cells is black in every
+                // theme ([362]); the picture is solid, so the window's
+                // transparency never shows through it.
+                background: black;
+
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.wall;
+                    image-fit: fill;
+                    image-rendering: pixelated;
+                }
+
+                touch := TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.move {
+                            root.pointer-moved(self.mouse-x, self.mouse-y);
+                        } else if event.kind == PointerEventKind.down {
+                            keys.focus();
+                            if event.button == PointerEventButton.left || event.button == PointerEventButton.right {
+                                root.pointer-down(event.button == PointerEventButton.right, self.mouse-x, self.mouse-y);
+                            }
+                        } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                            root.pointer-up();
+                        } else if event.kind == PointerEventKind.cancel {
+                            root.pointer-cancelled();
+                        }
+                    }
+                    scroll-event(event) => {
+                        root.scrolled(event.delta-x, event.delta-y);
+                        accept
+                    }
+                    changed has-hover => {
+                        if !self.has-hover {
+                            root.pointer-left();
+                        }
+                    }
+                }
+            }
+        }
+
+        // The panel, over the wall's top-left corner: a layout, so the
+        // window is never smaller than it while it's open.
+        HorizontalLayout {
+            padding: 12px;
+            alignment: start;
+            VerticalLayout {
+                alignment: start;
+                if root.panel-open: Panel {
+                    controls <=> root.controls;
+                    presets: root.presets;
+                    selected: root.selected;
+                    folder: root.folder;
+                    typing: root.typing;
+                    refused: root.refused;
+                    naming: root.naming;
+                    control-changed(index, value) => { root.control-changed(index, value); }
+                    control-released => { root.control-released(); }
+                    row-pressed(index) => { root.row-pressed(index); }
+                    preset-pressed(index) => { root.preset-pressed(index); }
+                    folder-began => { root.folder-began(); }
+                    folder-accepted(text) => { root.folder-accepted(text); }
+                    folder-edited => { root.folder-edited(); }
+                    folder-left => { root.folder-left(); }
+                    name-accepted(text) => { root.name-accepted(text); }
+                    name-left => { root.name-left(); }
+                    pressed => { root.panel-pressed(); }
+                }
+            }
+        }
+
+        // A line of status, along the bottom in the middle: Original's
+        // (Tight bevel's is in the rail).
+        VerticalLayout {
+            padding: 12px;
+            alignment: end;
+            HorizontalLayout {
+                alignment: center;
+                if root.status != "" && !Theme.bevel: ZChannel {
+                    height: Theme.control;
+                    background: Theme.ground;
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: root.status;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The right-click menu on a picture: the system's, last so it's over
+    // everything, and taking the keys while it's open.
+    menu := ZMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [{ id: "copy", label: "Copy", shortcut: Theme.mod-name + "+C", enabled: true }];
+        closed => {
+            keys.focus();
+            root.menu-closed();
+        }
+        chosen(id) => { root.menu-chosen(id); }
+    }
+}

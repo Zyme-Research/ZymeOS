@@ -72,8 +72,15 @@ pub(crate) struct Browser {
     pub(crate) clipboard: Clipboard,
     /// A copy or move running on its own thread.
     pub(crate) busy: bool,
+    /// The filesystem a path is on, which tells a drop to another drive
+    /// (a copy) from one on the same (a move): `ops::device`, a stand-in in
+    /// tests.
+    pub(crate) device: fn(&Path) -> Option<u64>,
     /// Shown in place of the selection summary until the next action.
     pub(crate) note: String,
+    /// The space free on the open folder's disk, as last read with the
+    /// folder; `None` in the trash, a tag view, or where `df` can't say.
+    pub(crate) free: Option<u64>,
     pub(crate) error: String,
     pub(crate) prompt: Prompt,
     pub(crate) prompt_text: String,
@@ -182,7 +189,9 @@ impl Browser {
             descending: false,
             clipboard: Clipboard::user(),
             busy: false,
+            device: ops::device,
             note: String::new(),
+            free: None,
             error: String::new(),
             prompt: Prompt::Closed,
             prompt_text: String::new(),
@@ -429,7 +438,13 @@ impl Browser {
         self.replacing = None;
         self.asking = None;
         self.scroll_to_top = true;
+        self.measure_free();
         self.arrange();
+    }
+
+    /// Reads the space free on the open folder's disk again.
+    fn measure_free(&mut self) {
+        self.free = if self.in_folder() { disk_free(&self.dir) } else { None };
     }
 
     /// Reads the folder again, keeping the selection where it still exists,
@@ -460,6 +475,7 @@ impl Browser {
             self.anchor = self.cursor.clone();
             self.selection = select.into_iter().collect();
         }
+        self.measure_free();
         self.arrange();
     }
 
@@ -1022,11 +1038,12 @@ impl Browser {
         }
     }
 
-    /// `paths` let go on `landing`, moved or (with Ctrl) copied. The trash
-    /// takes them at once, whatever the modifiers; a copy or move is handed
-    /// back to run off this thread, with the browser marked busy until
-    /// [`Browser::transferred`]. A move to where everything already is does
-    /// nothing.
+    /// `paths` let go on `landing`: on the same drive moved, or with Ctrl
+    /// (`how` a copy) copied; onto another drive copied, Ctrl or not
+    /// (`ops::drop_how`, [371]). The trash takes them at once, whatever the
+    /// modifiers; a copy or move is handed back to run off this thread, with
+    /// the browser marked busy until [`Browser::transferred`]. A move to
+    /// where everything already is does nothing.
     pub(crate) fn drop_onto(&mut self, paths: Vec<PathBuf>, landing: Landing, how: Paste) -> Option<Transfer> {
         if paths.is_empty() || self.busy || !self.can_drag() {
             return None;
@@ -1038,6 +1055,7 @@ impl Browser {
             }
             Landing::Folder(dir) => dir,
         };
+        let how = ops::drop_how_by(&paths, &dest, how == Paste::Copy, self.device);
         if how == Paste::Move && paths.iter().all(|path| path.parent() == Some(dest.as_path())) {
             return None;
         }
@@ -1157,6 +1175,26 @@ impl Browser {
             self.selection.iter().filter_map(|path| self.entry(path)).filter(|e| !e.dir).map(|e| e.size).sum();
         let size = if bytes > 0 { format!(" · {}", listing::size_label(bytes)) } else { String::new() };
         format!("{} of {total} selected{size}", self.selection.len())
+    }
+
+    /// The status rail's state ([337]): the summary, and the space free on
+    /// the folder's disk after it where it's known. A note stands alone.
+    pub(crate) fn rail_state(&self) -> String {
+        let summary = self.summary();
+        match self.free {
+            Some(free) if self.note.is_empty() => format!("{summary} · {} free", listing::size_label(free)),
+            _ => summary,
+        }
+    }
+
+    /// The status rail's place ([337]): the folder as people say it
+    /// (`~/Pictures`), or the trash, or the tag.
+    pub(crate) fn rail_place(&self) -> String {
+        match &self.tag {
+            Some(tag) => tag.clone(),
+            None if self.in_trash => "Trash".to_owned(),
+            None => home_relative(&self.dir),
+        }
     }
 
     pub(crate) fn crumbs(&self) -> Vec<(Crumb, PathBuf)> {
@@ -1489,6 +1527,8 @@ impl Browser {
         app.set_selected_count(self.selection.len() as i32);
         app.set_can_paste(self.can_paste());
         app.set_status(self.summary().into());
+        app.set_rail_status(self.rail_state().into());
+        app.set_place(self.rail_place().into());
         app.set_error(self.error.as_str().into());
         app.set_can_pick(
             matches!(self.picking, Some(Pick::Folder))
@@ -1526,6 +1566,24 @@ pub(crate) fn home_relative(dir: &Path) -> String {
         Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
         None => dir.display().to_string(),
     }
+}
+
+/// Bytes free for the person on the disk `folder` is on, asked of `df`
+/// (POSIX, so Linux and macOS; elsewhere it isn't there and nothing shows),
+/// as Hello asks it. *std has no call for it, and `df` costs no dependency.*
+fn disk_free(folder: &Path) -> Option<u64> {
+    let output = std::process::Command::new("df").arg("-Pk").arg(folder).output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned()).and_then(|df| df_free(&df))
+}
+
+/// The `Available` column of `df -Pk`'s one row, which is in KiB, as bytes.
+/// Found from the capacity (`41%`) after it, since a file system's or a
+/// mount point's name may hold spaces.
+pub(crate) fn df_free(df: &str) -> Option<u64> {
+    let fields: Vec<&str> = df.lines().nth(1)?.split_whitespace().collect();
+    let capacity = fields.iter().rposition(|field| field.strip_suffix('%').is_some_and(|n| n.parse::<u8>().is_ok()))?;
+    let kib: u64 = fields.get(capacity.checked_sub(1)?)?.parse().ok()?;
+    Some(kib * 1024)
 }
 
 /// What every drag from this window carries besides its paths, so even a

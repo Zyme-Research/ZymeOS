@@ -1,4 +1,4 @@
-//! The look: the seven numbers the panel changes, and the named presets kept
+//! The look: the eight numbers the panel changes, and the named presets kept
 //! in Orb's settings file (`<config>/zyme/orb.json`, `zyme_io::settings`):
 //! `look` is the one last shown, `presets` the saved ones by name.
 
@@ -20,11 +20,21 @@ pub enum Control {
     Round,
     Gap,
     Seed,
+    /// The wall's drift, in pixels a second (0: still).
+    Orbit,
 }
 
 impl Control {
-    pub const ALL: [Control; 7] =
-        [Control::Lens, Control::Emboss, Control::Width, Control::Cells, Control::Round, Control::Gap, Control::Seed];
+    pub const ALL: [Control; 8] = [
+        Control::Lens,
+        Control::Emboss,
+        Control::Width,
+        Control::Cells,
+        Control::Round,
+        Control::Gap,
+        Control::Seed,
+        Control::Orbit,
+    ];
 
     /// Its name in the panel and its key in the settings file.
     pub fn name(self) -> &'static str {
@@ -36,6 +46,7 @@ impl Control {
             Control::Round => "round",
             Control::Gap => "gap",
             Control::Seed => "seed",
+            Control::Orbit => "orbit",
         }
     }
 
@@ -54,12 +65,14 @@ impl Control {
             Control::Round => (0.0, 1.0, 0.01),
             Control::Gap => (0.0, 30.0, 0.5),
             Control::Seed => (0.0, 9999.0, 1.0),
+            // Logical pixels a second; 0 is off.
+            Control::Orbit => (0.0, 200.0, 1.0),
         }
     }
 
-    /// Whole numbers only.
-    fn whole(self) -> bool {
-        matches!(self, Control::Cells | Control::Seed)
+    /// Whole numbers only (a slider of whole steps).
+    pub fn whole(self) -> bool {
+        matches!(self, Control::Cells | Control::Seed | Control::Orbit)
     }
 
     /// The control of that name.
@@ -81,11 +94,23 @@ pub struct Look {
     pub round: f32,
     pub gap: f32,
     pub seed: f32,
+    /// How fast the wall drifts on its own, in logical pixels a second;
+    /// 0, the default, is still.
+    pub orbit: f32,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { lens: lens::BOW, emboss: 0.45, width: 0.18, cells: 28.0, round: 0.85, gap: 4.0, seed: 4752.0 }
+        Look {
+            lens: lens::BOW,
+            emboss: 0.45,
+            width: 0.18,
+            cells: 28.0,
+            round: 0.85,
+            gap: 4.0,
+            seed: 4752.0,
+            orbit: 0.0,
+        }
     }
 }
 
@@ -99,6 +124,7 @@ impl Look {
             Control::Round => self.round,
             Control::Gap => self.gap,
             Control::Seed => self.seed,
+            Control::Orbit => self.orbit,
         }
     }
 
@@ -115,6 +141,7 @@ impl Look {
             Control::Round => self.round = value,
             Control::Gap => self.gap = value,
             Control::Seed => self.seed = value,
+            Control::Orbit => self.orbit = value,
         }
     }
 
@@ -124,27 +151,6 @@ impl Look {
         // Rounded to the step, so a hundred nudges don't drift.
         let value = ((self.get(control) + steps * step) / step).round() * step;
         self.set(control, value);
-    }
-
-    /// Where the control stands in its range, 0 to 1, and set from there.
-    pub fn fraction(&self, control: Control) -> f32 {
-        let (min, max, _) = control.range();
-        (self.get(control) - min) / (max - min)
-    }
-
-    pub fn set_fraction(&mut self, control: Control, fraction: f32) {
-        let (min, max, _) = control.range();
-        self.set(control, min + (max - min) * fraction.clamp(0.0, 1.0));
-    }
-
-    /// The value as the panel writes it.
-    pub fn text(&self, control: Control) -> String {
-        let value = self.get(control);
-        match control {
-            Control::Cells | Control::Seed => format!("{value:.0}"),
-            Control::Gap => format!("{value:.1}"),
-            _ => format!("{value:.2}"),
-        }
     }
 
     /// The tile this look asks for, for a folder of `pictures`.
@@ -250,15 +256,21 @@ mod tests {
         assert_eq!(look.seed, 13.0);
         look.set(Control::Gap, f32::NAN);
         assert_eq!(look.gap, 4.0);
-        look.set_fraction(Control::Emboss, 0.5);
-        assert_eq!(look.emboss, 0.5);
-        assert_eq!(look.fraction(Control::Emboss), 0.5);
+        look.set(Control::Emboss, 0.5);
         for _ in 0..7 {
             look.nudge(Control::Emboss, 1.0);
         }
-        assert_eq!(look.text(Control::Emboss), "0.57");
+        assert!((look.emboss - 0.57).abs() < 1e-6);
         look.nudge(Control::Cells, -100.0);
-        assert_eq!(look.text(Control::Cells), "6");
+        assert_eq!(look.cells, 6.0);
+        // The drift: whole pixels a second, from still to 200.
+        assert_eq!(look.orbit, 0.0);
+        look.nudge(Control::Orbit, -10.0);
+        assert_eq!(look.orbit, 0.0);
+        look.set(Control::Orbit, 20.4);
+        assert_eq!(look.orbit, 20.0);
+        look.set(Control::Orbit, 900.0);
+        assert_eq!(look.orbit, 200.0);
     }
 
     #[test]
@@ -267,8 +279,9 @@ mod tests {
         assert_eq!(look.tile(1000), Params { seed: 4752, count: 28, gap: 4.0, round: 0.85 });
         assert_eq!(look.tile(9).count, 9);
         assert_eq!(look.tile(0).count, tile::FLOOR);
-        // The lens and the emboss are the shader's; the rest shape the tile.
-        assert_eq!(Look { lens: 0.0, emboss: 1.0, width: 0.3, ..look }.tile(1000), look.tile(1000));
+        // The lens and the emboss are the shader's and the orbit the view's; the
+        // rest shape the tile.
+        assert_eq!(Look { lens: 0.0, emboss: 1.0, width: 0.3, orbit: 50.0, ..look }.tile(1000), look.tile(1000));
         assert_ne!(Look { seed: 1.0, ..look }.tile(1000), look.tile(1000));
     }
 
@@ -283,7 +296,7 @@ mod tests {
         assert_eq!(look, Look::default());
         assert!(saved.presets.is_empty());
         let flat = Look { lens: 0.0, cells: 40.0, ..Look::default() };
-        let deep = Look { emboss: 0.9, seed: 7.0, ..Look::default() };
+        let deep = Look { emboss: 0.9, seed: 7.0, orbit: 35.0, ..Look::default() };
         saved.save("flat", flat);
         saved.save("deep", deep);
         saved.save("gone", deep);
@@ -311,6 +324,34 @@ mod tests {
         let (saved, _) = Saved::open(Some(file.clone()));
         assert_eq!(saved.presets["bulge"], Look { lens: -0.95, ..Look::default() });
         assert_eq!(saved.presets["shrunk"], Look { lens: 0.4, ..Look::default() });
+        // Saved before Orb could drift: still.
+        assert_eq!(saved.presets["bulge"].orbit, 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_a_ground_loads_and_the_next_save_drops_it() {
+        // [345] kept the ground's colour in the look; [362] made it black
+        // again, so those keys are read past and not written back.
+        let dir = std::env::temp_dir().join(format!("zyme-orb-ground-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("orb.json");
+        let coloured = serde_json::json!({ "gap": 9, "ground-hue": 210, "ground-sat": 60, "ground-light": 30 });
+        settings::store(&file, "look", Some(coloured.clone())).expect("writes");
+        settings::store(&file, "presets", Some(serde_json::json!({ "blue": coloured }))).expect("writes");
+
+        let (mut saved, look) = Saved::open(Some(file.clone()));
+        let gapped = Look { gap: 9.0, ..Look::default() };
+        assert_eq!(look, gapped);
+        assert_eq!(saved.presets["blue"], gapped);
+
+        saved.keep_look(look);
+        saved.save("other", look);
+        let stored = settings::read(&file).expect("reads");
+        for written in [&stored["look"], &stored["presets"]["blue"], &stored["presets"]["other"]] {
+            let keys = written.as_object().expect("an object").keys().collect::<Vec<_>>();
+            assert!(keys.iter().all(|key| !key.starts_with("ground")), "{keys:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

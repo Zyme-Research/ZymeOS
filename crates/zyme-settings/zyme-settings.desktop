@@ -6,3 +6,4 @@ Exec=zyme-settings
 Terminal=false
 Categories=Settings;
 X-Zyme-Glyph=Se
+X-Zyme-Icon=settings

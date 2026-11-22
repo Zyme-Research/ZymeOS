@@ -22,6 +22,16 @@
 //! drag of the files, so other programs can take them. Back over the
 //! wallpaper, the shell hears its own drag and feeds it to Slint as pointer
 //! motion, so the in-surface drag carries on as if nothing happened.
+//!
+//! Every panel goes on one output, the home ([372]): the one Settings ▸
+//! Displays chose as primary (`displays.primary`, handed in through
+//! [`Panels::set_primary`]) while it's present, else the first present, in
+//! the order the compositor announced them ([`home`]). The outputs and their
+//! names are the `wl_output`s smithay-client-toolkit tracks (`name` from
+//! `wl_output` v4 or `xdg-output`); one that is turned off leaves the
+//! layout and is gone from them. A layer surface can't change output, so
+//! when the home moves (a new primary, the primary unplugged or back) each
+//! shown panel's surface is made again on the new one.
 
 use std::cell::{Cell, RefCell};
 use std::io::Read as _;
@@ -145,11 +155,27 @@ pub struct Panels {
 }
 
 impl Panels {
-    /// Gives a panel its place. Call before `show()`.
+    /// Gives a panel its place: before `show()`, or again while it's shown
+    /// (a change of look gives the bars new heights, [354]), which the
+    /// compositor then answers with a configure of the new size.
     pub fn place(&self, window: &slint::Window, spec: Spec) {
         if let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) {
             panel.spec.set(Some(spec));
+            panel.replace();
         }
+    }
+
+    /// The output chosen as primary (`displays.primary`), or none. The
+    /// panels move to it when it's present, at once; the same name again
+    /// does nothing.
+    pub fn set_primary(&self, primary: Option<&str>) {
+        let mut wl = self.shared.wl.borrow_mut();
+        if wl.primary.as_deref() == primary {
+            return;
+        }
+        wl.primary = primary.map(str::to_owned);
+        drop(wl);
+        self.shared.rehome();
     }
 
     /// Lets all of a panel's surface take input (`whole`), or again only
@@ -275,14 +301,24 @@ fn drag_actions(copy: bool) -> DndAction {
     if copy { DndAction::Copy } else { DndAction::Move | DndAction::Copy }
 }
 
+/// The output the panels go on, by name, from the one chosen as primary
+/// and the outputs present in the order the compositor announced them:
+/// the primary while it's present, else the first present (what Settings
+/// shows as primary then), and none with none present. A primary that
+/// comes back is chosen again.
+pub fn home<'a>(primary: Option<&str>, present: &[&'a str]) -> Option<&'a str> {
+    primary
+        .and_then(|primary| present.iter().copied().find(|name| *name == primary))
+        .or_else(|| present.first().copied())
+}
+
 /// Connects to the compositor and makes this the Slint platform. Fails when
 /// there is no Wayland session or no layer shell (GNOME, X11), or no GPU.
 pub fn install() -> Result<Panels, PlatformError> {
     let connection = Connection::connect_to_env().map_err(|err| format!("no Wayland session: {err}"))?;
-    let (globals, queue) = registry_queue_init::<Wl>(&connection).map_err(|err| format!("{err}"))?;
+    let (globals, mut queue) = registry_queue_init::<Wl>(&connection).map_err(|err| format!("{err}"))?;
     let qh = queue.handle();
     let event_loop = EventLoop::<Wl>::try_new().map_err(|err| format!("{err}"))?;
-    WaylandSource::new(connection.clone(), queue).insert(event_loop.handle()).map_err(|err| format!("{err}"))?;
 
     // invoke_from_event_loop and quit arrive here from any thread.
     let (sender, receiver) = channel::channel::<Message>();
@@ -306,7 +342,7 @@ pub fn install() -> Result<Panels, PlatformError> {
     let data_devices = DataDeviceManagerState::bind(&globals, &qh)
         .map_err(|err| eprintln!("zyme-shell: no drag and drop: {err}"))
         .ok();
-    let wl = Wl {
+    let mut wl = Wl {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -318,6 +354,7 @@ pub fn install() -> Result<Panels, PlatformError> {
         pointer: None,
         keyboard_focus: None,
         home: None,
+        primary: None,
         pending: Vec::new(),
         data_devices,
         data_device: None,
@@ -328,6 +365,12 @@ pub fn install() -> Result<Panels, PlatformError> {
         modifiers: Modifiers::default(),
         told: Told::default(),
     };
+    // One round trip so the outputs' names are known before the first
+    // panel maps: the home is worked out below (no panel yet), and the
+    // first panel maps there at once, not moved there after.
+    queue.roundtrip(&mut wl).map_err(|err| format!("lost the compositor: {err}"))?;
+    wl.pending.clear();
+    WaylandSource::new(connection.clone(), queue).insert(event_loop.handle()).map_err(|err| format!("{err}"))?;
 
     let shared = Rc::new(Shared {
         connection,
@@ -341,6 +384,7 @@ pub fn install() -> Result<Panels, PlatformError> {
         quit: Cell::new(false),
         away: RefCell::new(None),
     });
+    shared.rehome();
     slint::platform::set_platform(Box::new(PanelPlatform { shared: Rc::clone(&shared) }))
         .map_err(|err| format!("{err}"))?;
     Ok(Panels { shared })
@@ -379,6 +423,8 @@ enum Pending {
     Drag(WlSurface, Drag),
     /// The shell's own drag went off its origin (true) or came back (false).
     Away(bool),
+    /// The outputs changed: the panels go on their home again.
+    Rehome,
     Call(Box<dyn FnOnce() + Send>),
     Quit,
 }
@@ -406,6 +452,33 @@ impl Shared {
 
     fn panel_for(&self, surface: &WlSurface) -> Option<Rc<Panel>> {
         self.live_panels().into_iter().find(|panel| panel.surface().as_ref() == Some(surface))
+    }
+
+    /// Works the home out from the primary and the outputs present, and
+    /// makes each shown panel's surface again there if it's elsewhere (or
+    /// was closed with its output). With no output named (a compositor
+    /// without `wl_output` v4 or `xdg-output`) the panels stay where the
+    /// compositor put them.
+    fn rehome(&self) {
+        let home = {
+            let mut wl = self.wl.borrow_mut();
+            let present: Vec<(wl_output::WlOutput, String)> = wl
+                .outputs
+                .outputs()
+                .filter_map(|output| {
+                    let name = wl.outputs.info(&output)?.name?;
+                    Some((output, name))
+                })
+                .collect();
+            let names: Vec<&str> = present.iter().map(|(_, name)| name.as_str()).collect();
+            let Some(chosen) = home(wl.primary.as_deref(), &names) else { return };
+            let home = present.iter().find(|(_, name)| name == chosen).map(|(output, _)| output.clone());
+            wl.home.clone_from(&home);
+            home
+        };
+        for panel in self.live_panels() {
+            panel.go_home(home.as_ref());
+        }
     }
 
     fn run_pending(&self) {
@@ -450,6 +523,7 @@ impl Shared {
                             hook(away);
                         }
                     }
+                    Pending::Rehome => self.rehome(),
                     Pending::Call(call) => call(),
                     Pending::Quit => self.quit.set(true),
                 }
@@ -471,6 +545,7 @@ impl Platform for PanelPlatform {
             renderer,
             shared: Rc::clone(&self.shared),
             spec: Cell::new(None),
+            shown: Cell::new(false),
             mapped: RefCell::new(None),
             size: Cell::new((0, 0)),
             scale: Cell::new(1),
@@ -548,6 +623,9 @@ struct Mapped {
     target: wgpu::Surface<'static>,
     config: Option<wgpu::SurfaceConfiguration>,
     layer: LayerSurface,
+    /// The output it was made on: the home then, or the compositor's
+    /// choice with none.
+    output: Option<wl_output::WlOutput>,
 }
 
 /// One Slint window on one layer surface.
@@ -556,6 +634,9 @@ struct Panel {
     renderer: FemtoVGWGPURenderer,
     shared: Rc<Shared>,
     spec: Cell<Option<Spec>>,
+    /// Slint has it shown. It stays shown while its surface is made again
+    /// on another output, or waits for one after its output went.
+    shown: Cell<bool>,
     mapped: RefCell<Option<Mapped>>,
     /// Logical size from the compositor's last configure.
     size: Cell<(u32, u32)>,
@@ -585,6 +666,10 @@ impl Panel {
             Some(spec.namespace),
             wl.home.as_ref(),
         );
+        let output = wl.home.clone();
+        // A new surface starts at scale 1 as smithay-client-toolkit sees
+        // it; the output it enters says otherwise if it should.
+        self.scale.set(1);
         layer.set_anchor(spec.anchor);
         layer.set_size(0, spec.height);
         layer.set_exclusive_zone(spec.exclusive_zone);
@@ -623,8 +708,52 @@ impl Panel {
             })
         }
         .map_err(|err| format!("could not draw on a layer surface: {err}"))?;
-        *self.mapped.borrow_mut() = Some(Mapped { target, config: None, layer });
+        *self.mapped.borrow_mut() = Some(Mapped { target, config: None, layer, output });
         Ok(())
+    }
+
+    /// Makes a shown panel's surface again on `home` when it's on another
+    /// output or has none (its output went); a hidden one maps there when
+    /// shown.
+    fn go_home(&self, home: Option<&wl_output::WlOutput>) {
+        if !self.shown.get() {
+            return;
+        }
+        if self.mapped.borrow().as_ref().is_some_and(|mapped| mapped.output.as_ref() == home) {
+            return;
+        }
+        self.unmap();
+        if let Err(err) = self.map() {
+            eprintln!("zyme-shell: could not move a panel to the primary display: {err}");
+        }
+    }
+
+    /// Moves a shown panel to its place's height, exclusive zone and input
+    /// part; a panel not yet shown takes them as it maps.
+    fn replace(&self) {
+        let Some(spec) = self.spec.get() else { return };
+        let mapped = self.mapped.borrow();
+        let Some(mapped) = mapped.as_ref() else { return };
+        mapped.layer.set_size(0, spec.height);
+        mapped.layer.set_exclusive_zone(spec.exclusive_zone);
+        // Kept until the commit, as `map` keeps it.
+        let region = match spec.input_height {
+            Some(input) => match Region::new(&self.shared.wl.borrow().compositor) {
+                Ok(region) => {
+                    let top = spec.height.saturating_sub(input);
+                    region.add(0, top.try_into().unwrap_or(0), 1 << 16, input.try_into().unwrap_or(0));
+                    mapped.layer.set_input_region(Some(region.wl_region()));
+                    Some(region)
+                }
+                Err(err) => {
+                    eprintln!("zyme-shell: could not move a panel's input to its new height: {err}");
+                    None
+                }
+            },
+            None => None,
+        };
+        mapped.layer.commit();
+        drop(region);
     }
 
     /// Lets the whole surface take input (`whole`), or again only the part
@@ -762,6 +891,7 @@ impl WindowAdapter for Panel {
     }
 
     fn set_visible(&self, visible: bool) -> Result<(), PlatformError> {
+        self.shown.set(visible);
         if visible {
             self.map()
         } else {
@@ -797,9 +927,13 @@ struct Wl {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<ThemedPointer>,
     keyboard_focus: Option<WlSurface>,
-    /// The output the first panel landed on. Later panels (the start menu)
-    /// open there too, not wherever focus happens to be. One output for now.
+    /// The output every panel goes on ([`home`]): the primary while it's
+    /// present, else the first. With no output named, the one the first
+    /// panel landed on, so the start menu opens there too, not wherever
+    /// focus happens to be.
     home: Option<wl_output::WlOutput>,
+    /// The output chosen as primary in Settings, by name.
+    primary: Option<String>,
     pending: Vec<Pending>,
     data_devices: Option<DataDeviceManagerState>,
     /// The seat's data device, made with its pointer.
@@ -971,11 +1105,18 @@ impl OutputHandler for Wl {
         &mut self.outputs
     }
 
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.pending.push(Pending::Rehome);
+    }
 
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.pending.push(Pending::Rehome);
+    }
 
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    /// The panels on it are closed by the compositor too; they go home again.
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.pending.push(Pending::Rehome);
+    }
 }
 
 impl LayerShellHandler for Wl {
@@ -1483,6 +1624,31 @@ mod tests {
     #[test]
     fn with_nothing_to_do_the_loop_waits_for_the_compositor() {
         assert_eq!(sleep_for(None, false), None);
+    }
+
+    #[test]
+    fn the_panels_go_on_the_primary_while_it_is_present() {
+        assert_eq!(home(Some("HDMI-A-1"), &["eDP-1", "HDMI-A-1"]), Some("HDMI-A-1"));
+        assert_eq!(home(Some("eDP-1"), &["eDP-1", "HDMI-A-1"]), Some("eDP-1"));
+    }
+
+    #[test]
+    fn with_no_primary_or_it_gone_the_panels_go_on_the_first_present() {
+        assert_eq!(home(None, &["eDP-1", "HDMI-A-1"]), Some("eDP-1"), "none chosen");
+        assert_eq!(home(Some("HDMI-A-1"), &["eDP-1"]), Some("eDP-1"), "the primary unplugged or off");
+        assert_eq!(home(Some("DP-2"), &["HDMI-A-1", "eDP-1"]), Some("HDMI-A-1"), "the compositor's order");
+        assert_eq!(home(Some("eDP-1"), &[]), None, "no output at all");
+        assert_eq!(home(None, &[]), None);
+    }
+
+    #[test]
+    fn a_primary_that_comes_back_is_home_again() {
+        let primary = Some("HDMI-A-1");
+        let seen: Vec<Option<&str>> = [&["eDP-1", "HDMI-A-1"][..], &["eDP-1"], &["eDP-1", "HDMI-A-1"]]
+            .into_iter()
+            .map(|present| home(primary, present))
+            .collect();
+        assert_eq!(seen, [Some("HDMI-A-1"), Some("eDP-1"), Some("HDMI-A-1")]);
     }
 
     #[test]

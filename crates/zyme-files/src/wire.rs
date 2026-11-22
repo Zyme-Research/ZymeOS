@@ -125,8 +125,10 @@ impl Ctx {
     }
 
     /// A drag let go in pane `pane` on drop target `kind` number `index`,
-    /// carrying `data`, with Ctrl (`copy`) or not.
-    pub(crate) fn dropped(&self, pane: usize, kind: &str, index: usize, data: &DataTransfer, copy: bool) {
+    /// carrying `data`, with Ctrl (`copy`) or not. True when it's copied
+    /// (Ctrl, or onto another drive), so the window tells the source a
+    /// copy and no source takes the drop as leave to delete.
+    pub(crate) fn dropped(&self, pane: usize, kind: &str, index: usize, data: &DataTransfer, copy: bool) -> bool {
         let paths: Vec<PathBuf> =
             data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
         let how = if copy { Paste::Copy } else { Paste::Move };
@@ -134,9 +136,10 @@ impl Ctx {
         self.with(|panes| {
             job = panes.drop_onto(pane, kind, index, paths, how).map(|transfer| (panes.active, transfer))
         });
-        let Some((source, transfer)) = job else { return };
-        let dest = transfer.dest.clone();
+        let Some((source, transfer)) = job else { return false };
+        let (dest, how) = (transfer.dest.clone(), transfer.how);
         self.off_thread(source, move || transfer.run(), move |b, result| b.transferred(result, how, &dest));
+        how == Paste::Copy
     }
 
     /// Drive `index` in DRIVES clicked: opened, or mounted first (udisks
@@ -462,8 +465,7 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     drops.on_carries_files(|data| data.has_file_paths());
     let c = ctx.clone();
     drops.on_dropped(move |pane, kind, index, data, copy| {
-        if let (Ok(pane), Ok(index)) = (usize::try_from(pane), usize::try_from(index)) {
-            c.dropped(pane, &kind, index, &data, copy);
-        }
+        let (Ok(pane), Ok(index)) = (usize::try_from(pane), usize::try_from(index)) else { return false };
+        c.dropped(pane, &kind, index, &data, copy)
     });
 }

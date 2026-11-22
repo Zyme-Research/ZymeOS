@@ -184,6 +184,8 @@ use zyme_filing::look;
 use zyme_filing::ops::{self, Paste, TrashItem};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
+#[cfg(test)]
+use browser::df_free;
 use browser::{Ask, Browser, Pick, Prompt, count, home_relative};
 use inspector::Inspector;
 use panes::Panes;

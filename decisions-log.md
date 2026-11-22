@@ -6,12 +6,55 @@
 
 ---
 
+## 2026-11-21 — Two modes: Floating and Tiled, tiling on or off, live
+
+*The author's issue [355] (#608), settled from [340] (#588) on 20 November and amended on 21 November after [360] (#625). Replaces [78] (#121)'s tiling switch; drops [325] (#566)'s pairing of a look with each mode.*
+
+- **[decided]** **A mode is whether windows tile, and nothing else.** Floating (the default, the session as it was) or Tiled (Wayfire's own `simple-tile` loaded), one choice in Settings ▸ Windows & keys and in Hello's welcome, both writing `settings.json`'s `mode.preset`. No second setting under it and no Custom. → `apps/settings.md`, `apps/hello.md`
+- **[decided]** **Tiled, in the author's words, is the acceptance line:** an app that opens takes the most space available; a new app splits the space and the windows already open yield room to it; closing one gives its space back. → `core/distro.md`
+- **[decided]** **A mode sets no key and chooses no look.** Super+Space opens the start menu in both ([360]); Super+drag in a window's middle moves it in both; every other key is the same in both, so `simple-tile`'s own keys are bound to nothing. Original or Tight bevel ([354]) is its own setting, and [325]'s pairing of a look with each mode is dropped.
+- **[decided]** **A change applies at once, with no restart:** the windows already open tile or float at that moment, through Wayfire's IPC, since the plugin alone would tile only new windows. Zyme still writes no Wayfire plugin of its own. → `apps/settings.md`
+
+---
+
+## 2026-11-21 — Super+Space is the start menu's only key
+
+*The author's issue [360] (#625). Reverses [216] (#363) "Super opens the start menu" and the Ctrl+Space default (13 October, below); amends [355] (#608) Modes.*
+
+- **[decided]** **The Super key never does anything on its own.** Super is held with another key so often that a lone tap opening the start menu fired by accident whenever it was released without a second key. *Held, tapped or released, Super alone is nothing.*
+- **[decided]** **The start menu's key is Super+Space, and only that, in every mode.** Ctrl+Space and the lone Super tap go, with no alternative bind; Ctrl+Space is left to apps. The key can still be moved in Settings ▸ Windows & keys like every bind, its default Super+Space. A `settings.json` that saved a start key keeps it as the person's choice. → `core/shell.md`, `core/distro.md`, `apps/settings.md`
+- **[decided]** **A mode doesn't set the start menu's key.** [355] (#608) is amended to match: Floating and Tiled differ in how windows sit, not in how the menu opens. → `apps/hello.md`
+
+---
+
+## 2026-11-20 — Two looks: Original and Tight bevel, both shipped
+
+*The author's issue [354] (#607), so the Tight bevel branch can merge to `master`. Restates [334]'s ruling below ("on the branch only") as the author's ruling of this issue.*
+
+- **[decided]** **One setting, `look`, two values: Original and Tight bevel.** Kept beside the theme's colours (`settings.json`'s `theme.look`) and chosen in Settings ▸ Background & Themes, above the colours. Absent is **Original**, so a fresh install and every existing one look as `master` did. Open apps and the shell follow a change at once; only whether a window carries its own title bar waits for it to open again. → `core/tight-bevel.md`, `apps/settings.md`
+- **[decided]** **Icons are part of the Tight bevel look; type glyphs remain the Original look's.** Both ship; there is no separate icon switch. Under Original "glyphs are type, not icons" (Paper principle 06) holds everywhere it did. → `core/tight-bevel.md` §3.4
+- **[decided]** **Each look keeps its own title bar default:** OWN TITLE BARS is off until switched under Original ([317]) and on under Tight bevel, whose frame is the bar ([335]). → `core/title-bar.md`
+- **[open]** Which look goes with which mode, and whether two is the right number: [325] (#566) and [319] (#559) stay proposed.
+
+---
+
+## 2026-11-19 — Tight bevel and the Pebble icons, as an experiment
+
+*The author locked the theme in Paper on 19 November 2026 (page "Theme — Tight bevel (locked)") and asked for a branched ISO with it. Issue [334] (#579). Amends "glyphs are type, not icons" (Paper principle 06), which already carried "until the author designs the icons"; the Pebble set is those icons.*
+
+- **[leaning]** **Tight bevel and the Pebble icons are adopted as an experiment on the integration branch `burn/2026-11-19-tight-bevel`.** Drawn icons replace the two-letter glyphs for the 17 apps and Z's 9 tools there. → `core/tight-bevel.md`
+- **[decided]** **`master` keeps the flat look and "glyphs are type, not icons"** until the author rules, after seeing the ISO built from the branch. *An experiment is not a ruling; the branch can be dropped.*
+
+---
+
 ## 2026-11-19 — Hello is the first-boot welcome
 
 *The author's issue [341] (#589), built there; the mode it offers is [340] (#588).*
 
 - **[decided]** **Hello opens once on first boot as a welcome:** the system theme, Floating or Tiled mode, a button to Settings ▸ Network, then where Files' Pull is, so a new person learns that pictures come from the server, and a slot for a simple tutorial. After that it is the "this machine" page it was. *Getting online and the first pull are what a new person must do to get anything from Zyme, and pulling isn't a path anyone is used to.* Routed to `apps/hello.md` §2.
 - **[open]** What a mode sets, and when the stored choice starts to apply: [340].
+
+---
 
 ## 2026-11-19 — Zyme Draw's Rust rebuild starts, as Deck
 

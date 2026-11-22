@@ -5,6 +5,9 @@
 //! carry a second face (`ghost.2`); a copy without one wears the first.
 //! A card with no face at all shows its name on the frame instead.
 
+use std::borrow::Cow;
+use std::path::Path;
+
 /// A face's size in pixels: every face is cut to it.
 pub const WIDTH: u32 = 745;
 pub const HEIGHT: u32 = 1040;
@@ -39,9 +42,34 @@ pub fn face(id: &str, variant: u32) -> Option<&'static [u8]> {
     (variant > 1).then(|| find(&format!("{id}.{variant}"))).flatten().or_else(|| find(id))
 }
 
+/// The face as `face`, with a set of alternate faces first (the opening
+/// page's active set, a folder of PNGs named by card id): the set's own
+/// copy face, then its first, then the built-in ones, as Zyme Draw's
+/// `cardArtSources` walks them. A set that leaves a card out borrows the
+/// built-in face.
+pub fn face_in(set: Option<&Path>, id: &str, variant: u32) -> Option<Cow<'static, [u8]>> {
+    let stems = [(variant > 1).then(|| format!("{id}.{variant}")), Some(id.to_owned())];
+    let from_set = set.and_then(|folder| {
+        stems.iter().flatten().find_map(|stem| std::fs::read(folder.join(format!("{stem}.png"))).ok())
+    });
+    from_set.map(Cow::Owned).or_else(|| face(id, variant).map(Cow::Borrowed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_set_is_worn_first_and_borrows_what_it_leaves_out() {
+        let set = std::env::temp_dir().join(format!("zyme-deck-faces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&set);
+        std::fs::create_dir_all(&set).expect("set");
+        std::fs::write(set.join("ghost.png"), b"mine").expect("face");
+        assert_eq!(face_in(Some(&set), "ghost", 2).as_deref(), Some(b"mine".as_slice()), "its first, for a copy");
+        assert_eq!(face_in(Some(&set), "blur", 1).as_deref(), face("blur", 1), "the built-in one it left out");
+        assert_eq!(face_in(None, "ghost", 2).as_deref(), face("ghost", 2));
+        let _ = std::fs::remove_dir_all(&set);
+    }
 
     #[test]
     fn a_copy_without_its_own_face_wears_the_first() {

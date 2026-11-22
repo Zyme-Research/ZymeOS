@@ -1236,6 +1236,26 @@ mod background {
     use super::*;
     use crate::background_page::{Page, attach};
 
+    /// Renders the window on Qt in each look ([354]), to compare Original with
+    /// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+    /// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-settings -- --ignored the_window_rendered_in_each_look`.
+    #[test]
+    #[ignore = "renders on Qt, by hand"]
+    fn the_window_rendered_in_each_look() {
+        if std::env::var("ZYME_LOOK_SHOT").is_err() {
+            return;
+        }
+        zyme_app::init("zyme-settings").expect("Qt");
+        let app = window().expect("window");
+        app.window().set_size(slint::LogicalSize::new(900.0, 640.0));
+        let page = Rc::new(RefCell::new(Page::new(None)));
+        attach(&app, page);
+        zyme_app::testing::render_each_look(&app, "settings");
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        zyme_app::testing::render_each_look(&app, "settings-background");
+    }
+
     /// A scratch folder for a `settings.json`, gone after.
     struct Scratch(PathBuf);
 
@@ -1480,6 +1500,7 @@ mod background {
     #[test]
     fn the_own_title_bars_switch_is_off_until_set_and_tells_the_apps_and_wayfire() {
         use i_slint_backend_testing::ElementHandle;
+        use zyme_settings::theme::Look;
         use zyme_settings::title_bars::{self, TitleBars};
         let scratch = Scratch::new("title-bars");
         let app = opened();
@@ -1499,7 +1520,7 @@ mod background {
 
         app.invoke_title_bars_own_set(true);
         assert!(app.get_title_bars_own());
-        assert!(stored().own());
+        assert!(stored().own(Look::Original));
         assert_eq!(Page::new(Some(scratch.store())).title_bars, stored(), "it reads back as written");
         // What every app reads as its window opens.
         assert!(zyme_app::title_bar::stored(scratch.store().file()), "the field zyme_app reads");
@@ -1509,9 +1530,68 @@ mod background {
 
         app.invoke_title_bars_own_set(false);
         assert!(!app.get_title_bars_own());
-        assert!(!stored().own());
+        assert!(!stored().own(Look::Original));
         assert!(!zyme_app::title_bar::stored(scratch.store().file()));
         assert_eq!(decoration(&ini()), off, "off: Wayfire's bar for every window, as before");
+
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        ElementHandle::find_by_element_id(&app, "App::background-scroll")
+            .next()
+            .expect("the page")
+            .scroll(0.0, -1000.0);
+        assert!(ElementHandle::find_by_accessible_label(&app, "OWN TITLE BARS").next().is_some());
+        app.hide().expect("hide");
+        fits_page(&app, "background");
+    }
+
+    #[test]
+    fn the_own_title_bars_switch_is_on_until_switched_off_in_tight_bevel_and_tells_the_apps_and_wayfire() {
+        use i_slint_backend_testing::ElementHandle;
+        use zyme_settings::theme::Look;
+        use zyme_settings::title_bars::{self, TitleBars};
+        let scratch = Scratch::new("title-bars-bevel");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let stored = || -> TitleBars { scratch.store().read().expect("read").area(title_bars::AREA) };
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        let ini = || zyme_settings::wayfire::generate(base, &scratch.store().read().unwrap_or_default());
+        let decoration = |ini: &str| {
+            let start = ini.find("\n[decoration]\n").expect("the base's [decoration]");
+            let end = ini[start + 1..].find("\n[").map_or(ini.len(), |end| start + 1 + end);
+            ini[start..end].to_owned()
+        };
+        assert!(!app.get_title_bars_own(), "nothing saved: Original, off");
+        assert!(!scratch.store().file().exists(), "opening the page writes nothing");
+        // Tight bevel chosen, the switch untouched: its default is on ([335]).
+        app.invoke_look_chosen("tight-bevel".into());
+        assert_eq!(app.get_look(), "tight-bevel");
+        let theme: zyme_settings::theme::Theme = scratch.store().read().expect("read").area(zyme_settings::theme::AREA);
+        assert_eq!(theme.look(), Look::TightBevel, "written beside the theme's colours");
+        assert_eq!(zyme_app::look::stored(scratch.store().file()), zyme_app::look::Look::TightBevel, "what apps read");
+        assert_eq!(zyme_app::look::shown(&app), zyme_app::look::Look::TightBevel, "Settings' own window, at once");
+        assert!(app.get_title_bars_own(), "Tight bevel, nothing else saved: on");
+        assert!(zyme_app::title_bar::stored(scratch.store().file()), "what the apps read: on");
+        // What the session makes of it: Wayfire's bar off for Zyme's apps.
+        let on = decoration(&ini());
+        assert!(on.contains(&format!("\nignore_views = {}\n", title_bars::ignore_views())), "{on}");
+
+        app.invoke_title_bars_own_set(false);
+        assert!(!app.get_title_bars_own());
+        assert!(!stored().own(Look::TightBevel));
+        assert_eq!(Page::new(Some(scratch.store())).title_bars, stored(), "it reads back as written");
+        // What every app reads as its window opens.
+        assert!(!zyme_app::title_bar::stored(scratch.store().file()), "the field zyme_app reads");
+        let off = decoration(&ini());
+        assert!(off.contains("\nignore_views = none\n"), "off: Wayfire's bar for every window, {off}");
+
+        app.invoke_title_bars_own_set(true);
+        assert!(app.get_title_bars_own());
+        assert!(stored().own(Look::TightBevel));
+        assert!(zyme_app::title_bar::stored(scratch.store().file()));
+        assert_eq!(decoration(&ini()), on, "on again: as nothing saved");
 
         let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
         app.show().expect("show");
@@ -1597,7 +1677,11 @@ mod background {
         // Until [221] the page had its preferred 120px, 24..144: THEME and
         // the BACKGROUND heading, and SHOW onwards below its edge, with
         // nothing to say it scrolled.
+        // APPEARANCE ([354]) first, which pushed the logo's LOOK row and
+        // the recent pictures below the edge, so they're checked scrolled.
         let labels = [
+            "APPEARANCE",
+            "Tight bevel",
             "THEME",
             "BACKGROUND",
             "SHOW",
@@ -1607,9 +1691,6 @@ mod background {
             "COLOUR",
             "LOGO",
             "Large",
-            "LOOK",
-            "Glass",
-            "RECENT",
         ];
         // TRANSPARENCY ([243], [244]) sits last, below the edge until scrolled.
         let last = ["TRANSPARENCY", "BARS", "WINDOWS"];
@@ -1640,7 +1721,13 @@ mod background {
         for label in last {
             assert!(inside(label), "scrolled, {label} shows");
         }
-        assert!(inside("LOOK"), "and the logo's controls still do");
+        assert!(inside("LOOK") && inside("Glass") && inside("RECENT"), "and the logo's controls still do");
+        assert!(inside("OWN TITLE BARS"), "and the page's last row: nothing past the end of the scroll");
+        // Back at the top the page's first rows show again: the whole page,
+        // APPEARANCE included, is in reach.
+        scroll().scroll(0.0, 1000.0);
+        assert!(inside("APPEARANCE") && inside("Tight bevel"), "the top again");
+        scroll().scroll(0.0, -1000.0);
         scroll().scroll(0.0, 1000.0);
 
         // In the smallest window the page scrolls, and says so: the bar is
@@ -2612,8 +2699,7 @@ mod keys {
         assert_eq!(
             combos,
             [
-                "Ctrl+Space",
-                "Super",
+                "Super+Space",
                 "Alt+F4",
                 "Ctrl+Q",
                 "Alt+Tab",
@@ -2622,6 +2708,20 @@ mod keys {
                 "Super+E",
                 "Super+T",
                 "Super+Z",
+                "Super+B",
+                "Super+D",
+                "Super+H",
+                "Super+G",
+                "Super+I",
+                "Super+L",
+                "Super+M",
+                "Super+N",
+                "Super+O",
+                "Super+P",
+                "Super+S",
+                "Super+X",
+                "Super+V",
+                "Super+W",
                 "Super+1",
                 "Super+2",
                 "Super+3",
@@ -2642,17 +2742,17 @@ mod keys {
         );
         assert!(!scratch.store().file().exists(), "opening the page writes nothing");
 
-        // The start menu to Super+Space: Super goes down first, then Space.
+        // The start menu to Super+Alt+Space: Super goes down first, then Space.
         page.capture("start");
         page.pressed("\u{17}", false, false, false, true).expect("Super alone");
         assert_eq!(page.capturing, Some("start"), "still waiting for the key");
-        page.pressed(" ", false, false, false, true).expect("Super+Space");
+        page.pressed(" ", false, true, false, true).expect("Super+Alt+Space");
         assert_eq!(page.capturing, None);
         assert_eq!(page.notice, "");
         assert!(
             scratch
                 .ini()
-                .contains("\nbinding_start = <super> KEY_SPACE | <super>\ncommand_start = pkill -USR1 -x zyme-shell\n")
+                .contains("\nbinding_start = <super> <alt> KEY_SPACE\ncommand_start = pkill -USR1 -x zyme-shell\n")
         );
 
         // Files to Super+T, which is the terminal's: refused and named.
@@ -2663,7 +2763,7 @@ mod keys {
         assert!(!stored(&scratch).binds.contains_key("files"), "nothing written");
         assert!(scratch.ini().contains("\nbinding_files = <super> KEY_E\n"));
 
-        // Ctrl+Space is free now, but Ctrl+E is apps': taken with a warning.
+        // Ctrl+E is apps': taken with a warning.
         page.capture("files");
         page.pressed("E", true, false, false, false).expect("Ctrl+E");
         assert!(page.notice.starts_with("Ctrl+E is a key apps commonly use"), "{}", page.notice);
@@ -2679,11 +2779,31 @@ mod keys {
         assert!(scratch.ini().contains("[place]\nmode = cascade\n"));
     }
 
+    /// The mode ([355]): written to the `"mode"` area Hello's welcome
+    /// writes, read back by a page opened later, and a stray word ignored.
+    #[test]
+    fn the_mode_is_written_where_hello_writes_it() {
+        use zyme_settings::mode::{Mode, Preset};
+        let scratch = Scratch::new("keys-mode");
+        let mut page = Page::new(Some(scratch.store()));
+        assert_eq!(page.mode, Preset::Floating, "nothing saved");
+        let tiled = |ini: &str| ini.lines().any(|line| line.starts_with("plugins = ") && line.contains(" simple-tile"));
+        page.mode("tiled").expect("mode");
+        assert_eq!(Mode::read(&scratch.store().read().expect("read")).preset(), Preset::Tiled);
+        assert!(tiled(&scratch.ini()));
+        assert_eq!(Page::new(Some(scratch.store())).mode, Preset::Tiled, "a page opened later shows it");
+        page.mode("sideways").expect("ignored");
+        assert_eq!(page.mode, Preset::Tiled);
+        page.mode("floating").expect("mode");
+        assert!(!tiled(&scratch.ini()));
+        assert!(stored(&scratch).binds.is_empty(), "the binds untouched");
+    }
+
     #[test]
     fn restore_defaults_writes_the_bases_binds_back() {
         let scratch = Scratch::new("keys-restore");
         let mut page = Page::new(Some(scratch.store()));
-        for (id, key) in [("start", " "), ("close", "q"), ("switch", "\t")] {
+        for (id, key) in [("start", "a"), ("close", "q"), ("switch", "\t")] {
             page.capture(id);
             page.pressed(key, false, false, false, true).expect("a combo");
         }
@@ -2701,32 +2821,42 @@ mod keys {
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 25);
-        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
+        assert_eq!(app.get_binds().row_count(), 38);
+        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Super+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 
         app.invoke_keys_capture("start".into());
         assert_eq!(app.get_capturing(), "start");
-        app.invoke_keys_pressed(" ".into(), false, false, false, true);
+        app.invoke_keys_pressed(" ".into(), false, true, false, true);
         assert_eq!(app.get_capturing(), "");
-        assert_eq!(app.get_binds().row_data(0).map(|row| (row.combo, row.changed)), Some(("Super+Space".into(), true)));
+        assert_eq!(
+            app.get_binds().row_data(0).map(|row| (row.combo, row.changed)),
+            Some(("Super+Alt+Space".into(), true))
+        );
         assert!(app.get_keys_changed());
 
         app.invoke_keys_capture("z".into());
         app.invoke_keys_pressed("e".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+E is already Open Files.");
-        assert_eq!(app.get_binds().row_data(9).map(|row| row.combo), Some("Super+Z".into()));
+        assert_eq!(app.get_binds().row_data(8).map(|row| row.combo), Some("Super+Z".into()));
 
         // Snap right to Super+Left, which is Snap left's: refused and named.
         app.invoke_keys_capture("snap_right".into());
         app.invoke_keys_pressed("\u{F702}".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+Left is already Snap left.");
-        assert_eq!(app.get_binds().row_data(6).map(|row| row.combo), Some("Super+Right".into()));
+        assert_eq!(app.get_binds().row_data(5).map(|row| row.combo), Some("Super+Right".into()));
 
         app.invoke_keys_placement("cascade".into());
         assert_eq!(app.get_placement(), "cascade");
+
+        // The mode: Floating until chosen, Tiled loading simple-tile.
+        assert_eq!(app.get_mode(), "floating");
+        app.invoke_keys_mode("tiled".into());
+        assert_eq!(app.get_mode(), "tiled");
+        assert!(scratch.ini().lines().any(|line| line.starts_with("plugins = ") && line.ends_with(" simple-tile")));
         app.invoke_keys_restore();
-        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Ctrl+Space".into()));
+        assert_eq!(app.get_mode(), "tiled", "Restore defaults is the binds'");
+        assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Super+Space".into()));
         assert!(!app.get_keys_changed());
         assert_eq!(app.get_placement(), "cascade", "Restore defaults is the binds'");
         fits_page(&app, "keys");
@@ -2745,7 +2875,7 @@ mod keys {
         app.show().expect("show");
         app.invoke_choose(area("keys"));
 
-        // Eighteen binds are taller than the window: the page fills the
+        // The binds are taller than the window: the page fills the
         // column under its padding and scrolls, as Input's does.
         let scroll = ElementHandle::find_by_element_id(&app, "App::keys-scroll").next().expect("the page");
         assert!((scroll.size().height - 412.0).abs() < 1.0, "the column's height less its padding");
@@ -2936,8 +3066,9 @@ mod pull {
 
     #[cfg(target_os = "linux")]
     impl Shown {
-        fn new(width: f32) -> Shown {
+        fn new(width: f32, look: zyme_app::look::Look) -> Shown {
             let app = opened();
+            zyme_app::look::show(&app, look);
             let page = Rc::new(RefCell::new(Page::new(None)));
             attach(&app, page);
             app.window().set_size(slint::LogicalSize::new(width, 460.0));
@@ -2963,17 +3094,26 @@ mod pull {
                 .expect("the field's text")
         }
 
-        /// Where the text starts against the field's left edge: 0 while
-        /// its start shows, below 0 once scrolled.
-        fn scrolled(&self) -> f32 {
-            self.text().absolute_position().x - self.field().absolute_position().x
+        /// How far `ZField`'s text sits in from each side of the field:
+        /// none under Original, its `pad` inside the channel under Tight
+        /// bevel ([336]).
+        fn pad(&self) -> f32 {
+            if zyme_app::look::shown(&self.app).bevel() { 6.0 } else { 0.0 }
         }
 
-        /// How far the text's end is from the field's right edge: at or
-        /// under 0 when the end shows.
+        /// Where the text starts against the left edge of the room it has
+        /// in the field (`pad` in from each side): 0 while its start shows,
+        /// below 0 once scrolled.
+        fn scrolled(&self) -> f32 {
+            self.text().absolute_position().x - self.field().absolute_position().x - self.pad()
+        }
+
+        /// How far the text's end is from the right edge of that room: at
+        /// or under 0 when the end shows.
         fn end_past(&self) -> f32 {
             let (text, field) = (self.text(), self.field());
             text.absolute_position().x + text.size().width - field.absolute_position().x - field.size().width
+                + self.pad()
         }
 
         fn centre(&self) -> slint::LogicalPosition {
@@ -3009,7 +3149,18 @@ mod pull {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_field_takes_the_column_and_the_default_shows_whole() {
-        let shown = Shown::new(760.0);
+        the_field_takes_the_column_and_the_default_shows_whole_in(zyme_app::look::Look::Original);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_field_takes_the_column_and_the_default_shows_whole_in_tight_bevel() {
+        the_field_takes_the_column_and_the_default_shows_whole_in(zyme_app::look::Look::TightBevel);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn the_field_takes_the_column_and_the_default_shows_whole_in(look: zyme_app::look::Look) {
+        let shown = Shown::new(760.0, look);
         let field = shown.field();
         let heading = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&shown.app, "PULL SERVER")
             .next()
@@ -3053,8 +3204,19 @@ mod pull {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover() {
+        a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover_in(zyme_app::look::Look::Original);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover_in_tight_bevel() {
+        a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover_in(zyme_app::look::Look::TightBevel);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn a_long_address_is_reached_end_to_end_with_the_keys_and_shown_on_hover_in(look: zyme_app::look::Look) {
         use slint::platform::{Key, PointerEventButton, WindowEvent};
-        let shown = Shown::new(760.0);
+        let shown = Shown::new(760.0, look);
         shown.put(LONG);
         let (centre, away) = (shown.centre(), shown.away());
 
@@ -3111,7 +3273,7 @@ mod gallery {
         let store = scratch.store();
         std::fs::create_dir_all(store.file().parent().expect("dir")).expect("dir");
         std::fs::write(store.file(), br#"{"network": {"kept": true}}"#).expect("settings");
-        let mut page = Page::new(Some(store.clone()));
+        let mut page = Page::with(Some(store.clone()), None, None);
         assert_eq!(page.quality, Quality::Auto, "nothing saved");
 
         page.choose("low");
@@ -3130,6 +3292,121 @@ mod gallery {
         assert_eq!(page.quality, Quality::Auto);
         assert!(!store.read().expect("read").areas().contains_key(AREA), "Auto saves as nothing");
         assert_eq!(page.status, "");
+    }
+
+    /// A scratch home with `Zyme/` in it and an `io.json` beside, as a
+    /// session has.
+    fn homed(scratch: &Scratch) -> (zyme_io::Config, std::path::PathBuf) {
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(home.join("Zyme")).expect("home");
+        (zyme_io::Config::at(scratch.0.join("config/zyme/io.json"), home.join("Zyme")), home)
+    }
+
+    fn input_of(config: &zyme_io::Config) -> Option<std::path::PathBuf> {
+        config.read().expect("io.json").get("gallery").and_then(|folders| folders.input.clone())
+    }
+
+    #[test]
+    fn a_folder_typed_is_written_as_gallerys_input() {
+        let scratch = Scratch::new("gallery-folder");
+        let (config, home) = homed(&scratch);
+        std::fs::create_dir_all(home.join("Pictures/trip")).expect("folder");
+        config
+            .change(|entries| {
+                entries.insert("gallery".into(), zyme_io::Folders { input: Some(home.join("Zyme")), output: None });
+                entries.insert(
+                    "z".into(),
+                    zyme_io::Folders { input: Some(home.join("Zyme")), output: Some(home.join("Z")) },
+                );
+            })
+            .expect("seed");
+        let mut page = Page::with(None, Some(config.clone()), Some(home.clone()));
+        assert_eq!(page.folder, home.join("Zyme").display().to_string(), "shows what io.json has");
+
+        assert!(page.set_folder("~/Pictures/trip/"), "~ read, a trailing slash dropped");
+        assert_eq!(input_of(&config), Some(home.join("Pictures/trip")));
+        assert_eq!(page.folder, home.join("Pictures/trip").display().to_string());
+        assert!(page.folder_status.starts_with("Gallery draws from"));
+        let entries = config.read().expect("io.json");
+        assert_eq!(entries["gallery"].output, None, "its output stays unlinked");
+        assert_eq!(entries["z"].input, Some(home.join("Zyme")), "other apps' entries kept");
+
+        assert!(!page.set_folder(&home.join("Pictures/trip").display().to_string()), "the same: no write");
+        assert_eq!(page.folder_status, "");
+
+        let other = scratch.0.join("elsewhere");
+        std::fs::create_dir_all(&other).expect("folder");
+        assert!(page.set_folder(&other.display().to_string()), "an absolute path");
+        assert_eq!(input_of(&config), Some(other));
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_readable_folder_is_refused_and_nothing_is_written() {
+        let scratch = Scratch::new("gallery-folder-refused");
+        let (config, home) = homed(&scratch);
+        std::fs::write(home.join("a-file.png"), b"x").expect("file");
+        let mut page = Page::with(None, Some(config.clone()), Some(home.clone()));
+        assert!(!config.file().exists(), "nothing written yet");
+        for text in ["~/nowhere", "~/a-file.png", "pictures", "../up"] {
+            assert!(!page.set_folder(text), "{text}");
+            assert_ne!(page.folder_status, "", "{text} is said");
+            assert!(!config.file().exists(), "{text}: no io.json written");
+        }
+        assert!(page.folder_status.contains("whole path"));
+        assert!(!page.set_folder("~/a-file.png"));
+        assert!(page.folder_status.contains("isn't a folder Gallery can read"));
+
+        // A linked input stays as it was through a refusal.
+        assert!(page.set_folder("~/Zyme"));
+        let before = std::fs::read(config.file()).expect("io.json");
+        assert!(!page.set_folder("~/nowhere"));
+        assert_eq!(std::fs::read(config.file()).expect("io.json"), before);
+        assert_eq!(input_of(&config), Some(home.join("Zyme")));
+    }
+
+    #[test]
+    fn no_home_means_no_tilde_and_an_unlinked_input_is_empty() {
+        let scratch = Scratch::new("gallery-folder-unlinked");
+        let (config, home) = homed(&scratch);
+        let mut page = Page::with(None, Some(config.clone()), None);
+        assert_eq!(page.folder, "", "no io.json: nothing to show");
+        assert!(!page.set_folder("~/Zyme"));
+        assert!(page.folder_status.contains("home folder"));
+
+        let mut page = Page::with(None, Some(config.clone()), Some(home.clone()));
+        assert!(page.set_folder("~"), "~ alone is the home");
+        assert_eq!(input_of(&config), Some(home.clone()));
+        assert!(page.set_folder(""), "empty unlinks");
+        assert_eq!(input_of(&config), None);
+        assert_eq!(page.folder, "");
+        assert!(page.folder_status.contains("unlinked"));
+        assert!(config.read().expect("io.json").contains_key("gallery"), "the entry stays, unlinked");
+        assert!(!page.set_folder(""), "already unlinked: no write");
+        assert_eq!(Page::with(None, Some(config), Some(home)).folder, "", "an unlinked input shows empty");
+        assert!(!Page::with(None, None, None).set_folder("/tmp"), "no config folder is said, not a panic");
+    }
+
+    #[test]
+    fn the_folder_field_applies_in_the_window() {
+        let scratch = Scratch::new("gallery-folder-window");
+        let (config, home) = homed(&scratch);
+        std::fs::create_dir_all(home.join("Pictures")).expect("folder");
+        let app = opened();
+        let page = Page::with(Some(scratch.store()), Some(config.clone()), Some(home.clone()));
+        attach(&app, Rc::new(RefCell::new(page)));
+        app.invoke_choose(area("gallery"));
+        assert_eq!(app.get_gallery_folder(), "");
+
+        app.invoke_gallery_folder_accepted("~/Pictures".into());
+        assert_eq!(app.get_gallery_folder(), home.join("Pictures").display().to_string());
+        assert_eq!(input_of(&config), Some(home.join("Pictures")));
+        assert!(app.get_gallery_folder_status().starts_with("Gallery draws from"));
+
+        app.invoke_gallery_folder_accepted("~/missing".into());
+        assert!(app.get_gallery_folder_status().contains("nothing was changed"));
+        assert_eq!(app.get_gallery_folder(), home.join("Pictures").display().to_string(), "the saved one still shows");
+        assert_eq!(input_of(&config), Some(home.join("Pictures")));
+        fits_page(&app, "gallery");
     }
 
     #[test]

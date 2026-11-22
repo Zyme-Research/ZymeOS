@@ -1,9 +1,12 @@
-// A bar's ground, the top bar's and the taskbar's alike: the theme's ground
-// at the bars' opacity (Settings' TRANSPARENCY, [243]), so the wallpaper
-// shows through it. Frosted ([304], Bars Blur), the wallpaper's own strip
-// under the bar, which Rust blurred once (`src/frost.rs`), is drawn first
-// and the ground over it: the strip is opaque, so the bar then hides a
-// window under it rather than showing it sharp through the glass.
+// A bar's ground, the top bar's and the taskbar's alike: under Original
+// the theme's ground, under Tight bevel the window frame's metal ([352],
+// its gradient, `Theme.metal-*`), at the bars' opacity (Settings'
+// TRANSPARENCY, [243]), so the wallpaper shows through it. Only the ground
+// is see-through: the bars' cells, keys, edges and text stay solid.
+// Frosted ([304], Bars Blur), the wallpaper's own strip under the bar,
+// which Rust blurred once (`src/frost.rs`), is drawn first and the ground
+// over it: the strip is opaque, so the bar then hides a window under it
+// rather than showing it sharp through the glass.
 import { Theme } from "theme.slint";
 
 export component BarGround inherits Rectangle {
@@ -21,7 +24,13 @@ export component BarGround inherits Rectangle {
         accessible-label: "Frosted wallpaper";
     }
 
-    Rectangle {
+    if !Theme.bevel: Rectangle {
         background: Theme.ground.with-alpha(root.ground-opacity);
+    }
+    if Theme.bevel: Rectangle {
+        background: @linear-gradient(180deg,
+            Theme.metal-top.with-alpha(root.ground-opacity) 0%,
+            Theme.metal-middle.with-alpha(root.ground-opacity) 50%,
+            Theme.metal-bottom.with-alpha(root.ground-opacity) 100%);
     }
 }

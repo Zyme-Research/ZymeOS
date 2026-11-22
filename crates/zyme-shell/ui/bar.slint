@@ -1,10 +1,13 @@
 import { Theme, Metrics } from "theme.slint";
 import { BarGround } from "bar-ground.slint";
+import { ZChannel, ZKey } from "@zyme/controls.slint";
+
+// ---- Original ([354]): origin/master's, unchanged but for the names. ----
 
 // One workspace number in a 22px micro cell: current is boxed in ink at
 // 100%, occupied is muted, empty fades to 40%. Hover boxes it in the line,
 // as interaction lives on the border; a click switches to it.
-component WorkspaceCell inherits Rectangle {
+component OriginalWorkspaceCell inherits Rectangle {
     in property <int> number;
     in property <bool> current;
     in property <bool> occupied;
@@ -41,7 +44,7 @@ component WorkspaceCell inherits Rectangle {
 // The battery beside the clock ([200]): its level in the clock's mono type
 // and colour, an arrow before it while charging, and the one alarm hue at
 // 10% and below.
-component BatteryCell inherits Text {
+component OriginalBatteryCell inherits Text {
     in property <int> percent;
     in property <bool> charging;
     in property <bool> low;
@@ -57,7 +60,7 @@ component BatteryCell inherits Text {
 
 // 44px, ground, one bottom line. The start button lives on the taskbar, so
 // the bar carries workspaces, the battery and the clock only.
-export component TopBar inherits Rectangle {
+component OriginalTopBar inherits Rectangle {
     in property <string> clock;
     // The battery cell, shown only where there is one (Rust reads it).
     in property <bool> battery-shown;
@@ -116,7 +119,7 @@ export component TopBar inherits Rectangle {
             alignment: start;
             for n in [1, 2, 3, 4, 5]: VerticalLayout {
                 alignment: center;
-                WorkspaceCell {
+                OriginalWorkspaceCell {
                     number: n;
                     current: n == root.workspace;
                     occupied: root.occupied[n - 1];
@@ -128,7 +131,7 @@ export component TopBar inherits Rectangle {
 
         Rectangle { horizontal-stretch: 1; }
 
-        if root.battery-shown: BatteryCell {
+        if root.battery-shown: OriginalBatteryCell {
             percent: root.battery-percent;
             charging: root.battery-charging;
             low: root.battery-low;
@@ -141,5 +144,253 @@ export component TopBar inherits Rectangle {
             color: Theme.muted;
             vertical-alignment: center;
         }
+    }
+}
+
+// ---- Tight bevel ([352]). ----
+
+// One workspace number in a 22 × 16px cell of the workspaces' channel
+// ([352]): the current one solid ink, its number in the channel's colour,
+// bold; one holding windows a raised key, its number in ink; an empty one
+// no key, its number muted at 40%. Hover rings it in the 22% line, as
+// interaction lives on the border; a click switches to it.
+component WorkspaceCell inherits Rectangle {
+    in property <int> number;
+    in property <bool> current;
+    in property <bool> occupied;
+    callback clicked;
+    // A right-click, at the pointer in window coordinates.
+    callback right-clicked(length, length);
+
+    width: Metrics.micro-cell;
+    height: Metrics.micro-cell-height;
+    accessible-role: button;
+    accessible-label: "Workspace " + root.number;
+
+    if root.current: Rectangle {
+        border-radius: Metrics.micro-corner;
+        background: Theme.ink;
+    }
+    if !root.current && root.occupied: ZKey {
+        radius: Metrics.micro-corner;
+    }
+    if !root.current && touch.has-hover: Rectangle {
+        border-radius: Metrics.micro-corner;
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+    }
+
+    Text {
+        text: root.number;
+        font-family: Theme.mono;
+        font-size: Metrics.bar-text;
+        font-weight: root.current ? 700 : 400;
+        color: root.current ? Theme.channel : root.occupied ? Theme.ink : Theme.muted.mix(Theme.channel, 0.4);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+// The bar's words: 10px mono caps, +0.08em.
+component BarText inherits Text {
+    font-family: Theme.mono;
+    font-size: Metrics.bar-text;
+    letter-spacing: 0.08 * Metrics.bar-text;
+    vertical-alignment: center;
+}
+
+// The battery beside the clock ([200]): its level in muted, an arrow before
+// it while charging, and the one alarm hue at 10% and below.
+component BatteryCell inherits BarText {
+    in property <int> percent;
+    in property <bool> charging;
+    in property <bool> low;
+
+    accessible-role: text;
+    accessible-label: "Battery " + root.percent + "%" + (root.charging ? ", charging" : "");
+    text: (root.charging ? "↑" : "") + root.percent + "%";
+    color: root.low ? Theme.alarm : Theme.muted;
+}
+
+// 28px of the frame's metal ([352]): a lit top edge, a dark edge and the
+// outline along the foot. The start key lives on the taskbar, so the bar
+// carries the workspaces' channel at the left and the battery and clock's
+// at the right.
+component BevelTopBar inherits Rectangle {
+    in property <string> clock;
+    // The battery cell, shown only where there is one (Rust reads it).
+    in property <bool> battery-shown;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <bool> battery-low;
+    // The current workspace, from 1, and which of the five hold a window
+    // (index 0 is workspace 1), as the compositor reports them.
+    in property <int> workspace: 1;
+    in property <[bool]> occupied;
+    // Cell n clicked.
+    callback pick(int);
+    // A right-click asking for "Show documentation" ([264]): the entry
+    // (`shell/workspaces` on a cell, `shell/top-bar` anywhere else), at the
+    // pointer in window coordinates.
+    callback docs(string, length, length);
+    // The metal's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]): the
+    // wallpaper shows through the metal alone; the channels, the cells,
+    // the text and the edges stay opaque.
+    in property <float> ground-opacity: 1;
+    // The wallpaper's strip under the bar, blurred ([304]), or none.
+    in property <image> frost;
+
+    height: Metrics.bar;
+
+    BarGround {
+        ground-opacity: root.ground-opacity;
+        frost: root.frost;
+    }
+
+    // The edges: lit along the top, dark then the outline along the foot.
+    Rectangle {
+        y: 0;
+        height: Theme.hairline;
+        background: Theme.lit;
+    }
+    Rectangle {
+        y: parent.height - 2 * Theme.hairline;
+        height: Theme.hairline;
+        background: Theme.outline.with-alpha(0.85);
+    }
+    Rectangle {
+        y: parent.height - Theme.hairline;
+        height: Theme.hairline;
+        background: Theme.outline;
+    }
+
+    // Under the cells: a right-click anywhere else on the bar.
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.docs("shell/top-bar", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    // The workspaces: one channel, the five cells in it.
+    ZChannel {
+        x: Metrics.bar-pad;
+        y: (parent.height - self.height) / 2;
+        width: cells.preferred-width;
+        height: Metrics.micro-cell-height + 2 * Metrics.micro-pad;
+
+        cells := HorizontalLayout {
+            padding: Metrics.micro-pad;
+            spacing: Metrics.micro-gap;
+            for n in [1, 2, 3, 4, 5]: WorkspaceCell {
+                number: n;
+                current: n == root.workspace;
+                occupied: root.occupied[n - 1];
+                clicked => { root.pick(n); }
+                right-clicked(x, y) => { root.docs("shell/workspaces", x, y); }
+            }
+        }
+    }
+
+    // The battery, a divider and the clock: one channel at the right.
+    ZChannel {
+        x: parent.width - Metrics.bar-pad - self.width;
+        y: (parent.height - self.height) / 2;
+        width: status.preferred-width;
+        height: Metrics.status;
+
+        status := HorizontalLayout {
+            padding-left: Metrics.status-pad;
+            padding-right: Metrics.status-pad;
+            spacing: Metrics.status-pad;
+
+            if root.battery-shown: BatteryCell {
+                percent: root.battery-percent;
+                charging: root.battery-charging;
+                low: root.battery-low;
+            }
+            if root.battery-shown: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: Theme.hairline;
+                    height: Metrics.status-divider;
+                    background: Theme.line;
+                }
+            }
+            BarText {
+                text: root.clock.to-uppercase();
+                color: Theme.ink;
+            }
+        }
+    }
+}
+
+// The top bar ([354]): Original's (the 44px ground and its workspace cells,
+// master's) or Tight bevel's (28px of metal and its channels, [352]), as
+// `Theme.look` says; it switches while the shell runs. The two are told
+// the same things and say the same back.
+export component TopBar inherits Rectangle {
+    in property <string> clock;
+    // The battery cell, shown only where there is one (Rust reads it).
+    in property <bool> battery-shown;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <bool> battery-low;
+    // The current workspace, from 1, and which of the five hold a window
+    // (index 0 is workspace 1), as the compositor reports them.
+    in property <int> workspace: 1;
+    in property <[bool]> occupied;
+    // Cell n clicked.
+    callback pick(int);
+    // A right-click asking for "Show documentation" ([264]): the entry
+    // (`shell/workspaces` on a cell, `shell/top-bar` anywhere else), at the
+    // pointer in window coordinates.
+    callback docs(string, length, length);
+    // The ground's opacity, 0.5 to 1 (Settings' TRANSPARENCY, [243]).
+    in property <float> ground-opacity: 1;
+    // The wallpaper's strip under the bar, blurred ([304]), or none.
+    in property <image> frost;
+
+    height: Metrics.bar;
+
+    if !Theme.bevel: OriginalTopBar {
+        width: parent.width;
+        height: parent.height;
+        clock: root.clock;
+        battery-shown: root.battery-shown;
+        battery-percent: root.battery-percent;
+        battery-charging: root.battery-charging;
+        battery-low: root.battery-low;
+        workspace: root.workspace;
+        occupied: root.occupied;
+        ground-opacity: root.ground-opacity;
+        frost: root.frost;
+        pick(n) => { root.pick(n); }
+        docs(entry, x, y) => { root.docs(entry, x, y); }
+    }
+    if Theme.bevel: BevelTopBar {
+        width: parent.width;
+        height: parent.height;
+        clock: root.clock;
+        battery-shown: root.battery-shown;
+        battery-percent: root.battery-percent;
+        battery-charging: root.battery-charging;
+        battery-low: root.battery-low;
+        workspace: root.workspace;
+        occupied: root.occupied;
+        ground-opacity: root.ground-opacity;
+        frost: root.frost;
+        pick(n) => { root.pick(n); }
+        docs(entry, x, y) => { root.docs(entry, x, y); }
     }
 }

@@ -160,13 +160,17 @@ pub fn follow<C: ComponentHandle + 'static>(window: &C, paint: impl Fn(&C, Color
 /// It also gives the window the title bar the file asks for
 /// ([`title_bar`](crate::title_bar)), once, before the window shows: every
 /// app calls this for its window, so every app gets the bar with no code of
-/// its own.
+/// its own; and the look ([`look`](crate::look), [354]), now and whenever it
+/// changes, the same way, which the app needn't name either.
 pub fn follow_file<C: ComponentHandle + 'static>(
     window: &C,
     file: Option<PathBuf>,
     paint: impl Fn(&C, Color) + 'static,
 ) {
     crate::title_bar::fit(window, file.as_deref());
+    follow_value(window, file.clone(), crate::look::stored, crate::look::Look::Original, |window, look| {
+        crate::look::show(window, look);
+    });
     follow_value(window, file, ground_or_grey, GREY, paint);
 }
 
@@ -197,9 +201,9 @@ pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Copy + PartialEq + '
         true
     });
     FOLLOWERS.with_borrow_mut(|followers| followers.push(follower));
-    TICK.with(|tick| {
-        if !tick.running() {
-            tick.start(TimerMode::Repeated, EVERY, look);
+    TICK.with(|timer| {
+        if !timer.running() {
+            timer.start(TimerMode::Repeated, EVERY, tick);
         }
     });
 }
@@ -207,7 +211,7 @@ pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Copy + PartialEq + '
 /// The timer's tick: every followed window looks at its file, and those
 /// gone are dropped. Taken out while they run, so a `paint` that follows
 /// another window doesn't find the list borrowed.
-fn look() {
+pub(crate) fn tick() {
     let mut followers = FOLLOWERS.take();
     followers.retain_mut(|follower| follower());
     FOLLOWERS.with_borrow_mut(|added| {

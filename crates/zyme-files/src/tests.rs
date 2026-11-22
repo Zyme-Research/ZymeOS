@@ -254,7 +254,7 @@ fn drop_now(browser: &mut Browser, paths: Vec<PathBuf>, landing: Landing, how: P
     let Some(transfer) = browser.drop_onto(paths, landing, how) else { return false };
     assert!(browser.busy, "busy while it runs");
     let result = transfer.run();
-    browser.transferred(result, how, &transfer.dest);
+    browser.transferred(result, transfer.how, &transfer.dest);
     true
 }
 
@@ -361,6 +361,7 @@ impl Window {
         app.global::<Drops>().on_dropped(move |pane, kind, index, data, copy| {
             let paths = data.file_paths().map(|paths| paths.map(Path::to_owned).collect()).unwrap_or_default();
             log.borrow_mut().push((pane, kind.to_string(), index, paths, copy));
+            false
         });
         Window { app, ctx, drops }
     }
@@ -571,6 +572,21 @@ fn drags_in_the_window_land_on_folders_places_and_the_path() {
     ui.press("a.png");
     ui.drag_onto("a.png", "sub", false);
     assert_eq!(ui.take(), [(0, "row".to_owned(), sub, vec![work.join("a.png")], false)]);
+
+    // Onto a drive in DRIVES ([371]): its row is a target, as a place is.
+    let stick = Drive {
+        device: PathBuf::from("/dev/sdb1"),
+        disk: PathBuf::from("/dev/sdb"),
+        name: "STICK".to_owned(),
+        fs: "vfat".to_owned(),
+        mount: Some(scratch.0.join("desk")),
+        removable: true,
+        read_only: false,
+    };
+    ui.ctx.with(|panes| _ = panes.drives.update(vec![stick]));
+    ui.press("a.png");
+    ui.drag_onto("a.png", "STICK", false);
+    assert_eq!(ui.take(), [(0, "drive".to_owned(), 0, vec![work.join("a.png")], false)]);
 
     // Picking: nothing drags.
     ui.ctx.act(|b| b.picking = Some(Pick::File(Vec::new())));
@@ -1428,7 +1444,7 @@ fn a_drop_in_the_other_pane_moves_there_and_ctrl_copies() {
         let source = panes.active;
         let transfer = panes.drop_onto(pane, kind, index, vec![path], how).expect("a transfer");
         let result = transfer.run();
-        panes.finished(source, result, |b, result| b.transferred(result, how, &transfer.dest));
+        panes.finished(source, result, |b, result| b.transferred(result, transfer.how, &transfer.dest));
     };
 
     // Onto the other pane: moved, and selected there.
@@ -2794,6 +2810,82 @@ fn a_read_only_drive_says_so_and_offers_make_writable() {
     ui.ctx.with(|panes| assert!(panes.writable_target(1).is_none()));
 }
 
+/// [371], #648: a drive's row in DRIVES takes a drop into its top folder,
+/// and a drop that crosses drives copies, Ctrl or not, wherever it lands;
+/// on one drive it still moves. A drive not mounted, or read-only, takes
+/// nothing and says why. No drive is used: the drives are given, folders
+/// stand in for them, and the stand-in says anything under `STICK` or
+/// `DISK` is on a drive of its own.
+#[test]
+fn a_drop_on_a_drive_copies_and_one_on_the_same_drive_moves() {
+    let scratch = Scratch::new(
+        "drop-drive",
+        &["home/Pictures/a.png", "home/Pictures/b.png", "STICK/c.png"],
+        &["home/Pictures/sub", "DISK/home", "STICK"],
+    );
+    let (pictures, stick, disk) = (scratch.0.join("home/Pictures"), scratch.0.join("STICK"), scratch.0.join("DISK"));
+    let drive = |device: &str, name: &str, mount: Option<&Path>, read_only: bool| Drive {
+        device: PathBuf::from(device),
+        disk: PathBuf::from(device.trim_end_matches(|c: char| c.is_ascii_digit())),
+        name: name.to_owned(),
+        fs: if read_only { "ext4" } else { "vfat" }.to_owned(),
+        mount: mount.map(Path::to_owned),
+        removable: true,
+        read_only,
+    };
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let places = vec![("Disk".to_owned(), Location::Folder(disk.join("home")))];
+    let mut panes = Panes::new(browser_at(&pictures, places), send);
+    panes.active_mut().device = |path| {
+        let on = |name| path.components().any(|part| part.as_os_str() == name);
+        let drive = [("STICK", 2), ("DISK", 3)].into_iter().find(|&(name, _)| on(name));
+        Some(drive.map_or(1, |(_, id)| id))
+    };
+    _ = panes.drives.update(vec![
+        drive("/dev/sdb1", "STICK", Some(&stick), false),
+        drive("/dev/sdc1", "DISK", Some(&disk), true),
+        drive("/dev/nvme1n1p1", "4.0 TB drive", None, false),
+    ]);
+
+    // Done the way the window does it, without the thread.
+    let drop_now = |panes: &mut Panes, kind: &str, index: usize, path: PathBuf, how: Paste| {
+        let transfer = panes.drop_onto(0, kind, index, vec![path], how).expect("a transfer");
+        let result = transfer.run();
+        panes.finished(0, result, |b, result| b.transferred(result, transfer.how, &transfer.dest));
+        transfer.how
+    };
+
+    // Onto the stick's row: copied into its top folder, the original kept.
+    assert_eq!(drop_now(&mut panes, "drive", 0, pictures.join("a.png"), Paste::Move), Paste::Copy);
+    assert!(stick.join("a.png").is_file() && pictures.join("a.png").is_file());
+    assert_eq!(panes.active().note, "copied 1 item to STICK");
+
+    // Off the stick into Home, onto the open folder: copied too.
+    assert_eq!(drop_now(&mut panes, "pane", 0, stick.join("c.png"), Paste::Move), Paste::Copy);
+    assert!(pictures.join("c.png").is_file() && stick.join("c.png").is_file());
+
+    // Between two folders in Home: still moved, and Ctrl still copies.
+    let sub = index_named(panes.active(), "sub");
+    assert_eq!(drop_now(&mut panes, "row", sub, pictures.join("b.png"), Paste::Move), Paste::Move);
+    assert!(pictures.join("sub/b.png").is_file() && !pictures.join("b.png").exists());
+    let sub = index_named(panes.active(), "sub");
+    assert_eq!(drop_now(&mut panes, "row", sub, pictures.join("c.png"), Paste::Copy), Paste::Copy);
+    assert!(pictures.join("c.png").is_file());
+
+    // A read-only drive takes nothing, on its row or a folder on it.
+    assert!(panes.drop_onto(0, "drive", 1, vec![pictures.join("a.png")], Paste::Move).is_none());
+    assert_eq!(panes.active().error, "DISK is read-only: right-click it in DRIVES to make it writable");
+    panes.active_mut().error.clear();
+    assert!(panes.drop_onto(0, "place", 0, vec![pictures.join("a.png")], Paste::Move).is_none());
+    assert!(panes.active().error.starts_with("DISK is read-only"));
+    assert!(!disk.join("a.png").exists() && !disk.join("home/a.png").exists());
+
+    // Nor does one not mounted.
+    assert!(panes.drop_onto(0, "drive", 2, vec![pictures.join("a.png")], Paste::Move).is_none());
+    assert_eq!(panes.active().error, "4.0 TB drive isn't mounted: click it in DRIVES to mount it");
+    assert!(pictures.join("a.png").is_file());
+}
+
 /// The alpha a colour is drawn at, 0 to 255, within one of `percent` of
 /// solid: Slint's own rounding of `with-alpha` is left to it.
 fn alpha_near(colour: slint::Color, percent: f32) -> bool {
@@ -2956,4 +3048,201 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     app.set_info_shown(true);
     let two_and_inspector = minimum_size(&app).width;
     assert!(one < two && two < two_and_inspector, "{one} < {two} < {two_and_inspector}");
+}
+
+/// The status rail ([337], Tight bevel's) says how many items, what's
+/// selected and the space free, with the folder on the right; the bottom
+/// bar keeps only failures, questions and its controls. Under Original
+/// ([354]) there's no rail and the bottom bar says what's selected, as it
+/// always did; an open window follows a change of look both ways.
+#[test]
+fn the_status_rail_says_items_selection_free_space_and_folder() {
+    let dir = std::env::temp_dir().join(format!("zyme-files-rail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("folder");
+    fs::write(dir.join("a.png"), "xx").expect("file");
+    fs::write(dir.join("b.png"), "x").expect("file");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert!(browser.open_dir(&dir, false));
+    let free = browser.free.map(|free| format!(" · {} free", listing::size_label(free)));
+    if cfg!(unix) {
+        assert!(free.is_some(), "df says what's free on Linux and macOS");
+    }
+    let free = free.unwrap_or_default();
+    assert_eq!(browser.rail_state(), format!("2 items{free}"));
+    assert_eq!(browser.rail_place(), home_relative(&dir));
+    browser.select_only(dir.join("a.png"));
+    assert_eq!(browser.rail_state(), format!("1 of 2 items selected · 2 B{free}"));
+    browser.note = "Copied 1 item".to_owned();
+    assert_eq!(browser.rail_state(), "Copied 1 item", "a note stands alone");
+
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    zyme_app::title_bar::show(&app, true);
+    app.window().set_size(LogicalSize::new(1200.0, 800.0));
+    browser.note.clear();
+    browser.present(&app);
+    let shows =
+        |label: &str| ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0);
+    let on_rail = format!("1 OF 2 ITEMS SELECTED · 2 B{}", free.to_uppercase());
+    assert!(shows("1 of 2 items selected · 2 B"), "Original: in the bottom bar, as it was");
+    assert!(!shows(&on_rail), "no rail");
+    zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+    assert!(shows(&on_rail), "on the rail, in caps");
+    assert!(shows(&home_relative(&dir).to_uppercase()));
+    assert!(!shows("1 of 2 items selected · 2 B"), "and not in the bottom bar too");
+    zyme_app::look::show(&app, zyme_app::look::Look::Original);
+    assert!(shows("1 of 2 items selected · 2 B") && !shows(&on_rail), "and back");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn free_space_is_read_from_df() {
+    let df = "Filesystem     1024-blocks      Used Available Capacity Mounted on\n\
+              /dev/my disk     976284672 400000000 576284672      41% /home/a folder\n";
+    assert_eq!(df_free(df), Some(576_284_672 * 1024));
+    assert_eq!(df_free("Filesystem\n"), None);
+}
+
+/// The inspector as the issue's screenshot has it: a fetched JPEG with a
+/// long name, a wide thumbnail, a tag, a fetched-from lineage and XMP.
+fn fill_inspector_with_long_things(app: &App) {
+    let name = "dashboard_july30__zyme_20260801_145042_a_very_long_name_indeed.jpg";
+    let url = "https://pictures.example.com/a/very/long/path/to/dashboard_july30__zyme_20260801_145042.jpg";
+    let mut pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1200, 400);
+    for (at, pixel) in pixels.make_mut_slice().iter_mut().enumerate() {
+        *pixel = slint::Rgba8Pixel::new((at % 1200 / 5) as u8, 120, (at / 1200) as u8, 255);
+    }
+    app.set_info_shown(true);
+    app.set_info_selected(1);
+    app.set_info_heading("SELECTED".into());
+    app.set_info_media(true);
+    app.set_info_picture(true);
+    app.set_info_has_thumb(true);
+    app.set_info_thumb(slint::Image::from_rgba8(pixels));
+    app.set_info_name(name.into());
+    app.set_info_kind("JPEG".into());
+    app.set_info_size("2.4 MB".into());
+    app.set_info_modified("today".into());
+    app.set_info_tags(slint::ModelRc::new(slint::VecModel::from(vec![SelectedTag {
+        name: "a-tag-with-a-quite-long-name-to-see-it-cut".into(),
+        partial: "".into(),
+    }])));
+    app.set_info_lineage(true);
+    app.set_info_steps(slint::ModelRc::new(slint::VecModel::from(vec![LineStep {
+        heading: "FETCHED FROM".into(),
+        name: name.into(),
+        note: url.into(),
+        found: true,
+        ..LineStep::default()
+    }])));
+    app.set_info_metadata(true);
+    app.set_info_meta_open(true);
+    let xmp = format!(
+        "<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>\n<x:xmpmeta xmlns:x='adobe:ns:meta/' x:xmptk='XMP Core 6.0.0'>\n{}",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk".repeat(6)
+    );
+    app.set_info_meta_fields(slint::ModelRc::new(slint::VecModel::from(vec![MetaField {
+        heading: "RAW".into(),
+        label: "XMP".into(),
+        value: xmp.clone().into(),
+        full: xmp.into(),
+    }])));
+}
+
+/// Nothing in the inspector reaches past the panel's right edge (with its
+/// margin), at the window's default size and at its minimum, with every long
+/// thing in it (#599).
+#[test]
+fn the_inspectors_contents_stay_inside_the_panel() {
+    use zyme_app::testing::minimum_size;
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    fill_inspector_with_long_things(&app);
+    let minimum = minimum_size(&app);
+    for (width, height) in [(980.0, 1400.0), (minimum.width, minimum.height)] {
+        app.window().set_size(LogicalSize::new(width, height));
+        app.show().expect("show");
+        let panel = ElementHandle::find_by_accessible_label(&app, "inspector").next().expect("the panel");
+        let (left, top) = (panel.absolute_position().x, panel.absolute_position().y);
+        let right = left + panel.size().width;
+        assert!(panel.size().width > 200.0, "the panel is open at {width}");
+        let mut crossing = Vec::new();
+        for kind in ["Text", "ZField", "ZButton", "Picture", "StepRow", "MetaLine", "Detail", "TagLine"] {
+            for element in ElementHandle::find_by_element_type_name(&app, kind) {
+                let (at, size) = (element.absolute_position(), element.size());
+                // Only the panel's own; the lists and toolbar are to its left.
+                if at.x < left - 1.0 || at.y < top - 1.0 {
+                    continue;
+                }
+                // The panel's padding is 16px: nothing may enter it.
+                if at.x + size.width > right - 15.0 {
+                    crossing.push(format!(
+                        "{kind} {:?} {}..{} (panel {left}..{right})",
+                        element.accessible_label(),
+                        at.x,
+                        at.x + size.width
+                    ));
+                }
+            }
+        }
+        assert!(crossing.is_empty(), "at {width}x{height}: {crossing:#?}");
+    }
+}
+
+/// Renders the inspector as in #599 on Qt (`QT_QPA_PLATFORM=offscreen`), to
+/// `$ZYME_FILES_SHOT-<size>.png`; run by hand, as the testing backend measures
+/// text with its own metrics: `cargo test -p zyme-files -- --ignored the_inspector_rendered`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_inspector_rendered() {
+    let Ok(prefix) = std::env::var("ZYME_FILES_SHOT") else { return };
+    zyme_app::init("zyme-files").expect("Qt");
+    let app = App::new().expect("window");
+    fill_inspector_with_long_things(&app);
+    app.set_grid_view(true);
+    let shown = PaneState { grid: true, total: 40, ..app.get_first() };
+    app.set_first(shown);
+    let minimum = zyme_app::testing::minimum_size(&app);
+    for (name, width, height) in [("default", 980.0, 1100.0), ("minimum", minimum.width, minimum.height)] {
+        app.window().set_size(LogicalSize::new(width, height));
+        app.show().expect("show");
+        slint::platform::update_timers_and_animations();
+        let shot = app.window().take_snapshot().expect("snapshot");
+        let file = fs::File::create(format!("{prefix}-{name}.png")).expect("png");
+        let mut encoder = png::Encoder::new(io::BufWriter::new(file), shot.width(), shot.height());
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().expect("header").write_image_data(shot.as_bytes()).expect("pixels");
+    }
+}
+
+/// Renders the window on Qt in each look ([354]), to compare Original with
+/// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+/// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-files -- --ignored the_window_rendered_in_each_look`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_window_rendered_in_each_look() {
+    if std::env::var("ZYME_LOOK_SHOT").is_err() {
+        return;
+    }
+    zyme_app::init("zyme-files").expect("Qt");
+    let dir = std::env::temp_dir().join("zyme-files-look");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("folder")).expect("folder");
+    fs::write(dir.join("notes.txt"), "notes").expect("file");
+    fs::write(dir.join("list.txt"), "a list").expect("file");
+    // One time for all, so two renders' dates agree.
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+    for name in ["folder", "notes.txt", "list.txt"] {
+        fs::File::open(dir.join(name)).and_then(|file| file.set_modified(when)).expect("mtime");
+    }
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1100.0, 700.0));
+    let mut browser = browser_at(&dir, Vec::new());
+    browser.select_only(dir.join("notes.txt"));
+    browser.present(&app);
+    zyme_app::testing::render_each_look(&app, "files");
+    let _ = fs::remove_dir_all(&dir);
 }

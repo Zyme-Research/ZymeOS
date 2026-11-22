@@ -92,7 +92,7 @@ ZVM_GL=0 ./zvm bare       # the newest amd64 ISO beside a blank 32G disk (images
 ZVM_GL=0 ./zvm bare-run   # afterwards: that disk alone, with the UEFI vars the install wrote; ssh on 2224
 ```
 
-In the live session, Ctrl+Space, "Install Zyme OS", and go through Calamares (`core/distro.md`, "Installing to disk"). `zvm screenshot bare` sees the install, `zvm screenshot bare-run` the installed machine; `ZVM_HEADLESS=1` keeps the window off the host's screen. The installed `user` has no password, so there's no SSH or tty2 login until `sudo passwd user` in its terminal (Super+T).
+In the live session, Super+Space, "Install Zyme OS", and go through Calamares (`core/distro.md`, "Installing to disk"). `zvm screenshot bare` sees the install, `zvm screenshot bare-run` the installed machine; `ZVM_HEADLESS=1` keeps the window off the host's screen. The installed `user` has no password, so there's no SSH or tty2 login until `sudo passwd user` in its terminal (Super+T).
 
 ## Everyday use
 

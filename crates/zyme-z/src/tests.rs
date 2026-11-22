@@ -3937,3 +3937,88 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     show(&app, &mut empty);
     zyme_app::testing::assert_fits_at_minimum(&app);
 }
+
+/// The status rail ([337]) says the tool in hand, the canvas's size, the
+/// zoom and the layers, with unsaved or saved on the right; what the last
+/// thing done said takes their place until something else is done.
+#[test]
+fn the_status_rail_says_the_tool_size_zoom_and_layers() {
+    use i_slint_backend_testing::ElementHandle;
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+    zyme_app::title_bar::show(&app, true);
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    let shows =
+        |label: &str| ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0);
+    let mut empty = Studio::new(None, Remembered::open(None));
+    show(&app, &mut empty);
+    assert!(shows("MOVE"), "no picture: the tool alone");
+    assert!(!shows("UNSAVED") && !shows("SAVED"), "and nothing to save");
+
+    let mut studio = studio_with_a_layer();
+    show(&app, &mut studio);
+    let zoom = (app.global::<CanvasState>().get_zoom() * 100.0).round();
+    let size = size::label(studio.canvas.piece.size());
+    assert!(shows(&format!("MOVE · {size} · {zoom}% · 1 LAYER")), "the tool, size, zoom and layers");
+    assert!(shows("UNSAVED"));
+
+    studio.status = "Nothing is selected.".to_owned();
+    show(&app, &mut studio);
+    assert!(shows("NOTHING IS SELECTED."), "what the last thing done said, in their place");
+    studio.status.clear();
+    studio.canvas.piece.unsaved = false;
+    studio.canvas.piece.saved_to = Some(PathBuf::from("noisy.zyme"));
+    show(&app, &mut studio);
+    assert!(shows("SAVED") && !shows("UNSAVED"));
+}
+
+/// The tool bar follows the look while Z is open ([354]): under Original
+/// each tool is a 56px tile with its key large and its name under it, in a
+/// 72px column; under Tight bevel a 24 × 22 key holding its Pebble icon
+/// ([338]), in a 40px column; and back.
+#[test]
+fn the_tool_bar_follows_the_look_while_open() {
+    use i_slint_backend_testing::ElementHandle;
+    use zyme_app::look::{self, Look};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    let mut studio = studio_with_a_layer();
+    show(&app, &mut studio);
+    let tile = || {
+        let found = ElementHandle::find_by_accessible_label(&app, "Blur")
+            .find(|element| element.size().width > 0.0 && element.absolute_position().x < 40.0)
+            .expect("the Blur tool");
+        (found.size().width, found.size().height)
+    };
+    // The tool's name as text under its key: Original's tile alone has one.
+    let named = || ElementHandle::find_by_accessible_label(&app, "Blur").count();
+    assert_eq!(tile(), (56.0, 56.0), "Original: the tile across its column");
+    let original_names = named();
+    look::show(&app, Look::TightBevel);
+    assert_eq!(tile(), (24.0, 22.0), "Tight bevel: the tool key");
+    assert!(named() < original_names, "no name under the key, its icon instead");
+    look::show(&app, Look::Original);
+    assert_eq!(tile(), (56.0, 56.0), "and back");
+    assert_eq!(named(), original_names);
+}
+
+/// Renders the window on Qt in each look ([354]), to compare Original with
+/// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+/// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-z -- --ignored the_window_rendered_in_each_look`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_window_rendered_in_each_look() {
+    if std::env::var("ZYME_LOOK_SHOT").is_err() {
+        return;
+    }
+    zyme_app::init("zyme-z").expect("Qt");
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let mut studio = studio_with_a_layer();
+    show(&app, &mut studio);
+    zyme_app::testing::render_each_look(&app, "z");
+    app.set_keys_open(true);
+    zyme_app::testing::render_each_look(&app, "z-keys");
+}

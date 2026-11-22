@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [app-input, app-template, shell, settings, files, session, gallery, matte, z, promise]
-updated: 2026-11-20
+updated: 2026-11-21
 ---
 
 # Hello
@@ -27,7 +27,7 @@ updated: 2026-11-20
 - **Apps with a warning come first, in the alarm hue;** a machine with none says so in one line.
 - **The window is this page,** Slint on the Qt backend through `zyme_app::init`. The `ZMenuBar` demo and the bare GPU list are gone.
 - **`zyme-hello` with no window still prints the GPUs and exits:** the smoke test `core/distro.md` and the ISO's boot test rely on.
-- **Hello is the first-boot welcome** (19 November 2026, #589), keeping everything above. On first boot it opens once and walks through the **system theme**, **Floating or Tiled mode** ([340]), a button straight to **Settings ▸ Network**, then, right after the network, **where Files' Pull button is**, so a new person learns that pictures come from the server by pulling them, and a **slot for a simple tutorial**, which doesn't exist yet. *Getting online and the first pull are the two things a new person must do to get anything out of Zyme, and pulling isn't a path anyone is used to.* After first boot Hello opens as the "this machine" page.
+- **Hello is the first-boot welcome** (19 November 2026, #589), keeping everything above. On first boot it opens once and walks through the **system theme**, **Floating or Tiled mode** ([340], made real by [355]), a button straight to **Settings ▸ Network**, then, right after the network, **where Files' Pull button is**, so a new person learns that pictures come from the server by pulling them, and a **slot for a simple tutorial**, which doesn't exist yet. *Getting online and the first pull are the two things a new person must do to get anything out of Zyme, and pulling isn't a path anyone is used to.* After first boot Hello opens as the "this machine" page.
 
 ## 3. Leaning
 
@@ -72,7 +72,7 @@ updated: 2026-11-20
   - **The mark is written when the welcome ends:** finish, skip, or the window closed on it. Seen once is enough. **welcome** at the foot of the page opens it again.
   - **The steps are one plain list** (`STEPS`), each drawn the same way: a title, a few lines, the choices, one button that starts another app, and back, next (finish on the last) and skip. The state is `Welcome`, with no Slint in it, so the steps are tested without a window.
   - **Theme:** Grey and Research blue, written as Settings writes them (`zyme_settings::theme`); every open window follows within a tick. Custom and pictures are left to Settings ▸ Background & Themes, which the step names.
-  - **Mode:** Floating or Tiled, written as `"mode": {"preset": "tiled"}` (`zyme_settings::mode`). **Nothing reads it yet:** what a preset sets is [340]'s to settle, and the step says the choice is only remembered for now. `zyme_settings::wayfire` is where it will be read.
+  - **Mode:** Floating or Tiled, written as `"mode": {"preset": "tiled"}` (`zyme_settings::mode`), the area Settings ▸ Windows & keys writes too. **The session follows it at once** ([355], #608): Tiled loads Wayfire's `simple-tile` and tiles the windows open (Hello's own among them, since it can be resized), Floating floats them again (`apps/settings.md`, the `"mode"` area). A mode sets no key ([360], #625): the step says Super+Space opens the start menu and Super+drag moves a window in either, and names Settings as where to change it later. Tiled's line says what it does: each new window splits the screen with the ones open.
   - **Network** (Linux only, as the page is): `zyme-settings --page network`, Settings' new argument.
   - **Pull:** `zyme-files --show-pull`, Files on `~/Zyme` with the inspector shown and its PULL heading, a line and the button ringed in the alarm hue until the first pull starts. *Of the issue's two ways in, this one puts the person on the real button and goes stale with nothing; a picture of Pull on Hello's page would be one more asset to redraw whenever Files' inspector changes.*
   - **Tour:** a step that says a tour will start here. Nothing else is built for it.
@@ -80,7 +80,6 @@ updated: 2026-11-20
 
 ## 4. Open questions
 
-- The welcome's mode step stores a choice nothing reads until [340] lands. Keep it, or hide the step until then?
 - Should the welcome also ask the Pull server, for a guest whose server isn't the default?
 - Is once per home right for an installed system made from the live ISO (Calamares, [171])? A home carried over from the live session would arrive already welcomed.
 

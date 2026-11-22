@@ -1,16 +1,20 @@
 //! Zyme's own title bar ([317], `core/title-bar.md`): a Zyme app draws its
 //! title bar in Slint, as ordinary UI, while Settings ▸ Background & Themes'
-//! switch says so, and the compositor draws none on it. Off, the default,
-//! nothing changes: Wayfire draws the bar, as it does for every other window.
+//! OWN TITLE BARS says so, and the compositor draws none on it. Under the
+//! Tight bevel look ([335], [354]) the bar is the window's whole frame.
+//! Off, Wayfire draws the bar, as it does for every other window.
 //!
 //! ```json
 //! "title_bars": { "apps_draw": true }
 //! ```
 //!
-//! Absent, `false` or not a bool is off (`zyme_settings::title_bars`, which
-//! this mirrors: that crate links this one, so it can't be linked back).
+//! A bool is the switch, either way. Absent, or not a bool, it's the
+//! look's ([`look`](crate::look)): off under Original, as before [335], on
+//! under Tight bevel, whose frame is the bar (`zyme_settings::title_bars`,
+//! which this mirrors: that crate links this one, so it can't be linked
+//! back).
 //!
-//! **What does what.** `@zyme`'s `AppWindow` draws the bar, the border and
+//! **What does what.** `@zyme`'s `AppWindow` draws the bar, the frame and
 //! the resize margins' cursors whenever its window is frameless (Slint's
 //! `no-frame`), and moves the window with Slint's `WindowMoveArea`, which on
 //! the Qt backend asks Qt to (`QWindow::startSystemMove`); its buttons set
@@ -19,10 +23,10 @@
 //! can't do is here:
 //!
 //! - **The switch.** [`theme::follow`](crate::theme::follow), which every
-//!   app calls once for its window before it shows, turns the bar on when
+//!   app calls once for its window before it shows, turns the bar on while
 //!   the switch is ([`fit`]); `AppWindow` is then frameless. Read once: a
-//!   window keeps the bar it opened with, and Settings says so under the
-//!   switch.
+//!   window keeps the bar it opened with, through a change of the switch or
+//!   of the look, and Settings says so under each.
 //! - **The focus.** The bar is washed while another window has the focus.
 //!   Slint knows (Qt tells it), but the markup has no name for it, so
 //!   [`show`] binds a hidden element of `AppWindow`'s to Slint's own record.
@@ -60,26 +64,41 @@ pub const MARGIN: f64 = 4.0;
 /// How far along an edge a corner reaches: `TitleBar.corner`.
 pub const CORNER: f64 = 12.0;
 
-/// Whether a settings file has the apps draw their own title bars: off when
-/// the file, the area or the field is missing or isn't a bool.
+/// The bottom-right resize square, from the window's outer corner:
+/// `TitleBar.grip-area`, the grip, the rail's height and the frame ([350]).
+/// Tight bevel's alone: Original has no grip.
+pub const GRIP_AREA: f64 = 18.0;
+
+/// Whether a settings file has the apps draw their own title bars: the
+/// switch where the field is a bool, else the look's default
+/// ([`default_for`]), so a missing file, area or field is off under
+/// Original and on under Tight bevel.
 pub fn stored(file: &Path) -> bool {
     fs::read(file)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|settings| settings.get(AREA)?.get("apps_draw")?.as_bool())
-        .unwrap_or(false)
+        .unwrap_or_else(|| default_for(crate::look::stored(file)))
+}
+
+/// Whether the apps draw their own title bars while the switch is unset:
+/// under Tight bevel, whose frame is the bar ([335]); not under Original
+/// ([317]'s opt-in).
+pub fn default_for(look: crate::look::Look) -> bool {
+    look.bevel()
 }
 
 /// Gives `window` the bar the settings in `file` ask for: what
 /// [`theme::follow`](crate::theme::follow) does before the window shows.
-/// Off, the window is left as it was made.
+/// With no settings file at all it's off, Original's default. Off, the
+/// window is left as it was made.
 pub(crate) fn fit(window: &(impl ComponentHandle + 'static), file: Option<&Path>) {
     if file.is_some_and(stored) {
         show(window, true);
     }
 }
 
-/// Draws Zyme's title bar on `window` (frameless, the bar, the border and
+/// Draws Zyme's title bar on `window` (frameless, the bar, the frame and
 /// the margins), or takes it off again. For [`fit`], and for a test, which
 /// checks a window both ways (`testing::assert_fits_at_minimum`). Does
 /// nothing to a window not on `AppWindow`.
@@ -128,6 +147,12 @@ pub(crate) fn with_state<R>(window: &impl ComponentHandle, f: impl FnOnce(Pin<&T
 /// outside the margins. A corner takes the two edges it joins, within
 /// [`CORNER`] of it along either.
 pub fn edges(x: f64, y: f64, width: f64, height: f64) -> u32 {
+    edges_for(crate::look::current(), x, y, width, height)
+}
+
+/// [`edges`] in `look`: Tight bevel's grip square ([350]) takes its whole
+/// corner; Original has none.
+pub fn edges_for(look: crate::look::Look, x: f64, y: f64, width: f64, height: f64) -> u32 {
     const TOP: u32 = 1;
     const LEFT: u32 = 2;
     const RIGHT: u32 = 4;
@@ -141,6 +166,9 @@ pub fn edges(x: f64, y: f64, width: f64, height: f64) -> u32 {
             0
         }
     };
+    if look.bevel() && x >= width - GRIP_AREA && y >= height - GRIP_AREA {
+        return RIGHT | BOTTOM;
+    }
     let vertical = side(y, height, TOP, BOTTOM, MARGIN);
     let horizontal = side(x, width, LEFT, RIGHT, MARGIN);
     match (vertical, horizontal) {
@@ -230,8 +258,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_switch_is_off_until_switched_on() {
-        let dir = std::env::temp_dir().join(format!("zyme-app-title-bar-{}", std::process::id()));
+    fn the_switch_is_off_until_switched_on_under_original() {
+        let dir = std::env::temp_dir().join(format!("zyme-app-title-bar-original-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         let file = dir.join("settings.json");
@@ -245,31 +273,91 @@ mod tests {
             r#"{"title_bars": {"apps_draw": "yes"}}"#,
             r#"{"title_bars": {}}"#,
             r#"{"transparency": {"windows_blur": true}}"#,
+            r#"{"theme": {"look": "original"}}"#,
             "not json",
         ] {
             assert!(!read(off), "{off}");
         }
-        assert!(!stored(&dir.join("missing.json")));
+        assert!(!stored(&dir.join("missing.json")), "no settings yet: Original, off");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_switch_is_on_until_switched_off_under_tight_bevel() {
+        let dir = std::env::temp_dir().join(format!("zyme-app-title-bar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        let file = dir.join("settings.json");
+        let read = |json: &str| {
+            fs::write(&file, json).expect("write");
+            stored(&file)
+        };
+        let bevel = r#""theme": {"look": "tight-bevel"}"#;
+        assert!(!read(&format!(r#"{{{bevel}, "title_bars": {{"apps_draw": false}}}}"#)), "switched off");
+        for on in [
+            r#""title_bars": {"apps_draw": true}"#,
+            r#""title_bars": {"apps_draw": "no"}"#,
+            r#""title_bars": {}"#,
+            r#""transparency": {"windows_blur": true}"#,
+        ] {
+            assert!(read(&format!("{{{bevel}, {on}}}")), "{on}");
+        }
+        assert!(read(&format!("{{{bevel}}}")), "nothing but the look: its default");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_press_resizes_only_inside_the_margins() {
+        use crate::look::Look;
         let (w, h) = (400.0, 300.0);
-        assert_eq!(edges(200.0, 150.0, w, h), 0, "the middle");
-        assert_eq!(edges(200.0, 4.0, w, h), 0, "just under the top margin: the bar");
-        assert_eq!(edges(200.0, 0.0, w, h), 1, "top");
-        assert_eq!(edges(0.0, 150.0, w, h), 2, "left");
-        assert_eq!(edges(399.0, 150.0, w, h), 4, "right");
-        assert_eq!(edges(200.0, 296.5, w, h), 8, "bottom");
-        assert_eq!(edges(1.0, 1.0, w, h), 1 | 2, "top left");
-        assert_eq!(edges(10.0, 2.0, w, h), 1 | 2, "along the top, within a corner of the left");
-        assert_eq!(edges(2.0, 10.0, w, h), 1 | 2, "along the left, within a corner of the top");
-        assert_eq!(edges(13.0, 2.0, w, h), 1, "past the corner: top alone");
-        assert_eq!(edges(395.0, 290.0, w, h), 0, "inside both margins");
-        assert_eq!(edges(397.0, 290.0, w, h), 4 | 8, "bottom right");
-        assert_eq!(edges(390.0, 299.0, w, h), 4 | 8);
-        assert_eq!(edges(2.0, 295.0, w, h), 2 | 8, "bottom left");
-        assert_eq!(edges(398.0, 5.0, w, h), 1 | 4, "top right");
+        for look in [Look::Original, Look::TightBevel] {
+            let edges = |x, y, w, h| edges_for(look, x, y, w, h);
+            assert_eq!(edges(200.0, 150.0, w, h), 0, "the middle");
+            assert_eq!(edges(200.0, 4.0, w, h), 0, "just under the top margin: the bar");
+            assert_eq!(edges(200.0, 0.0, w, h), 1, "top");
+            assert_eq!(edges(0.0, 150.0, w, h), 2, "left");
+            assert_eq!(edges(399.0, 150.0, w, h), 4, "right");
+            assert_eq!(edges(200.0, 296.5, w, h), 8, "bottom");
+            assert_eq!(edges(1.0, 1.0, w, h), 1 | 2, "top left");
+            assert_eq!(edges(10.0, 2.0, w, h), 1 | 2, "along the top, within a corner of the left");
+            assert_eq!(edges(2.0, 10.0, w, h), 1 | 2, "along the left, within a corner of the top");
+            assert_eq!(edges(13.0, 2.0, w, h), 1, "past the corner: top alone");
+            assert_eq!(edges(5.0, 5.0, w, h), 0, "inside both margins");
+            assert_eq!(edges(397.0, 290.0, w, h), 4 | 8, "bottom right");
+            assert_eq!(edges(390.0, 299.0, w, h), 4 | 8);
+            assert_eq!(edges(2.0, 295.0, w, h), 2 | 8, "bottom left");
+            assert_eq!(edges(398.0, 5.0, w, h), 1 | 4, "top right");
+        }
+        // Inside both margins near the bottom right: the app's under
+        // Original (master's), the grip's under Tight bevel.
+        assert_eq!(edges_for(Look::Original, 395.0, 290.0, w, h), 0, "Original: no grip");
+        assert_eq!(edges_for(Look::TightBevel, 395.0, 290.0, w, h), 4 | 8, "Tight bevel: the grip's square");
+    }
+
+    #[test]
+    fn the_whole_corner_round_the_grip_resizes() {
+        let edges = |x, y, w, h| edges_for(crate::look::Look::TightBevel, x, y, w, h);
+        let (w, h) = (400.0, 300.0);
+        assert_eq!(edges(w - 18.0, h - 18.0, w, h), 4 | 8, "the square's inner corner");
+        assert_eq!(edges(w - 9.0, h - 9.0, w, h), 4 | 8, "the dots");
+        assert_eq!(edges(w - 17.0, h - 10.0, w, h), 4 | 8, "beside them, on the rail");
+        assert_eq!(edges(w - 1.0, h - 1.0, w, h), 4 | 8, "the outer corner");
+        assert_eq!(edges(w - 18.5, h - 9.0, w, h), 0, "left of the square, in the rail");
+        assert_eq!(edges(w - 9.0, h - 18.5, w, h), 0, "above the square, in the app");
+    }
+
+    #[test]
+    fn the_square_clears_the_rails_text() {
+        // The channel, where the rail text lives, ends `frame + grip +
+        // grip-gap` from the window's edge; the square starts at GRIP_AREA.
+        let theme = include_str!("../ui/theme.slint");
+        let px = |name: &str| -> f64 {
+            let line = theme.lines().find(|l| l.contains(&format!("property <length> {name}:"))).expect(name);
+            let value = line.split(':').next_back().expect("value");
+            value.trim().trim_end_matches(';').trim_end_matches("px").parse().expect("px")
+        };
+        assert_eq!(px("grip-area"), GRIP_AREA);
+        assert!(GRIP_AREA >= px("rail"), "at least the rail's height");
+        assert!(px("frame") + px("grip") + px("grip-gap") >= GRIP_AREA, "the text ends before the square");
     }
 }

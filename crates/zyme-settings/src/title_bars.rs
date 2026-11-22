@@ -9,33 +9,37 @@
 //! ```
 //!
 //! On, an app's window is frameless and draws its own bar (`@zyme`'s
-//! `AppWindow`), and the session's generated `wayfire.ini` tells Wayfire's
-//! `decoration` plugin to leave Zyme's apps alone ([`ignore_views`],
-//! [`crate::wayfire`]). Off, or absent, every window has Wayfire's bar, as
-//! before. A window keeps the bar it opened with: Wayfire's config changes
-//! at once, an open app's window doesn't.
+//! `AppWindow`; under the Tight bevel look its whole frame, [335]), and the
+//! session's generated `wayfire.ini` tells Wayfire's `decoration` plugin to
+//! leave Zyme's apps alone ([`ignore_views`], [`crate::wayfire`]). Off,
+//! every window has Wayfire's bar, as before. Until the switch is set its
+//! default is the look's ([354], [`crate::theme::Look`]): off under
+//! Original, on under Tight bevel, whose frame is the bar. A window keeps
+//! the bar it opened with: Wayfire's config changes at once, an open app's
+//! window doesn't, through a change of the switch or of the look.
 //! The library half: the session reads this with no UI toolkit.
 
 use serde::{Deserialize, Serialize};
 
 use crate::Settings;
+use crate::theme::Look;
 use crate::wayfire::Overlay;
 
 /// The area's name in `settings.json`.
 pub const AREA: &str = "title_bars";
 
 /// Zyme's windows that draw no bar of their own, so keep Wayfire's: Gallery
-/// and Orb (winit and wgpu, not `AppWindow`). The terminal was here while it
-/// was foot under Zyme's app id; since [316] it is an `AppWindow` app and
-/// draws its own.
-pub const KEEP_WAYFIRES: [&str; 2] = ["zyme-gallery", "zyme-orb"];
+/// (winit and wgpu, not `AppWindow`). The terminal was here while it was
+/// foot under Zyme's app id, and Orb while it was winit; since [316] and
+/// [363] both are `AppWindow` apps and draw their own.
+pub const KEEP_WAYFIRES: [&str; 1] = ["zyme-gallery"];
 
 /// The area as stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TitleBars {
     /// Whether Zyme's apps draw their own title bars; `None` until the
-    /// switch is set (off).
+    /// switch is set (the look's default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apps_draw: Option<bool>,
 }
@@ -45,9 +49,10 @@ impl TitleBars {
         settings.area(AREA)
     }
 
-    /// Whether the switch is on: off until switched on.
-    pub fn own(&self) -> bool {
-        self.apps_draw.unwrap_or(false)
+    /// Whether the switch is on under `look`: as set, else the look's
+    /// default, off under Original and on under Tight bevel ([354]).
+    pub fn own(&self, look: Look) -> bool {
+        self.apps_draw.unwrap_or(look.bevel())
     }
 
     /// Sets the switch. Off is written as `false`, not left out, as the
@@ -56,13 +61,14 @@ impl TitleBars {
         self.apps_draw = Some(on);
     }
 
-    /// The area's part of the session's `wayfire.ini`: on, Wayfire's bar off
-    /// for Zyme's apps ([`ignore_views`]); off, nothing, so the base's
-    /// `none` stands. `[workarounds] force_preferred_decoration_mode` stays
-    /// the base's `true`: Wayfire still tells every window "server", it
-    /// just draws nothing on these.
-    pub(crate) fn contribute(&self, overlay: &mut Overlay) {
-        if self.own() {
+    /// The area's part of the session's `wayfire.ini`: on (under the look
+    /// the settings keep), Wayfire's bar off for Zyme's apps
+    /// ([`ignore_views`]); off, nothing, so the base's `none` stands.
+    /// `[workarounds] force_preferred_decoration_mode` stays the base's
+    /// `true`: Wayfire still tells every window "server", it just draws
+    /// nothing on these.
+    pub(crate) fn contribute(&self, look: Look, overlay: &mut Overlay) {
+        if self.own(look) {
             overlay.set("decoration", "ignore_views", ignore_views());
         }
     }
@@ -88,11 +94,12 @@ mod tests {
     }
 
     #[test]
-    fn off_until_switched_on_and_off_again() {
-        assert!(!TitleBars::read(&Settings::default()).own(), "no area");
-        assert!(!from(json!({})).own(), "no field");
-        assert!(!from(json!({ "apps_draw": "yes" })).own(), "not a bool");
-        assert!(from(json!({ "apps_draw": true })).own());
+    fn off_until_switched_on_and_off_again_under_original() {
+        let own = |bars: TitleBars| bars.own(Look::Original);
+        assert!(!own(TitleBars::read(&Settings::default())), "no area");
+        assert!(!own(from(json!({}))), "no field");
+        assert!(!own(from(json!({ "apps_draw": "yes" }))), "not a bool");
+        assert!(own(from(json!({ "apps_draw": true }))));
 
         let mut settings = Settings::default();
         let mut bars = TitleBars::default();
@@ -103,14 +110,29 @@ mod tests {
         assert_eq!(settings.section(AREA).and_then(|s| s.get("apps_draw")), Some(&json!(true)));
         bars.set_own(false);
         settings.set_area(AREA, &bars).expect("serialise");
-        assert!(!TitleBars::read(&settings).own(), "off again over the stored on");
+        assert!(!own(TitleBars::read(&settings)), "off again over the stored on");
+    }
+
+    #[test]
+    fn on_until_switched_off_and_on_again_under_tight_bevel() {
+        let own = |bars: TitleBars| bars.own(Look::TightBevel);
+        assert!(own(TitleBars::read(&Settings::default())), "no area");
+        assert!(own(from(json!({}))), "no field");
+        assert!(own(from(json!({ "apps_draw": "no" }))), "not a bool");
+        assert!(!own(from(json!({ "apps_draw": false }))));
+        let mut bars = TitleBars::default();
+        bars.set_own(false);
+        assert!(!bars.own(Look::TightBevel), "switched off stays off");
+        bars.set_own(true);
+        assert!(bars.own(Look::Original), "switched on stays on");
     }
 
     #[test]
     fn wayfire_leaves_the_apps_alone_and_keeps_the_strays() {
-        assert_eq!(
-            ignore_views(),
-            "app_id contains \"zyme-\" & !(app_id is \"zyme-gallery\" | app_id is \"zyme-orb\")"
-        );
+        assert_eq!(ignore_views(), "app_id contains \"zyme-\" & !(app_id is \"zyme-gallery\")");
+        // The session's base leaves every window Wayfire's bar, Original's
+        // default; the generated config writes the line once they're on.
+        let base = include_str!("../../zyme-session/wayfire.ini");
+        assert!(base.contains("\nignore_views = none\n"), "the base's line");
     }
 }

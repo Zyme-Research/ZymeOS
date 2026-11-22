@@ -42,7 +42,7 @@ The levels are first guesses. They haven't yet been measured on a slow computer,
 
 It shows the pictures directly in its folder, `~/Zyme` to begin with: PNG, JPEG and WebP files, not those in folders inside it. A picture you put in the folder while the room is open appears without reopening it; one you delete disappears.
 
-To show another folder, wire Gallery's input to it in **Nodes**, or set it from the terminal:
+To show another folder, type it in **Settings**, under **Gallery**, in the **Pictures folder** field (`~` stands for your home folder; a path that isn't a folder you can read is refused), or wire Gallery's input to it in **Nodes**, or set it from the terminal:
 
 ```
 zyme-io set gallery in ~/Pictures/wall

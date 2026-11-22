@@ -11,7 +11,6 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::orb::Orb;
 use crate::outline::SOFT;
-use crate::panel;
 use crate::tile::{Cell, Tile};
 
 /// The table's texture: a row a cell, [`TABLE_WIDTH`] texels wide. *A
@@ -66,8 +65,6 @@ pub struct Scene {
     pub globals: Globals,
     /// The cells in view.
     pub placed: Vec<Placed>,
-    /// The panel's triangles, over the cells.
-    pub overlay: Vec<panel::Vertex>,
 }
 
 fn corners(cell: &Cell) -> usize {
@@ -75,8 +72,9 @@ fn corners(cell: &Cell) -> usize {
 }
 
 /// The orb as a frame: each cell in view with its picture's layer (none
-/// while it loads) and the hovered one dimmed, under the panel and `status`.
-pub fn scene(orb: &Orb, layers: &mut Layers, status: Option<&str>) -> Scene {
+/// while it loads) and the hovered one dimmed. The panel, the menu and the
+/// status are Slint's, over the picture this is drawn into.
+pub fn scene(orb: &Orb, layers: &mut Layers) -> Scene {
     let placed = orb
         .instances
         .iter()
@@ -104,7 +102,6 @@ pub fn scene(orb: &Orb, layers: &mut Layers, status: Option<&str>) -> Scene {
             unused: 0.0,
         },
         placed,
-        overlay: orb.overlay(status, |overlay| overlay.build()),
     }
 }
 
@@ -186,6 +183,19 @@ impl Layers {
         }
         self.of.insert(picture, layer as u32);
         Some(layer as u32)
+    }
+
+    /// The folder changed and pictures moved in its list: each held one
+    /// follows `to` to its new index, and a layer whose picture is gone is
+    /// free again.
+    pub fn remap(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        self.of.clear();
+        for (layer, held) in self.held.iter_mut().enumerate() {
+            *held = held.and_then(|(picture, seen)| Some((to(picture)?, seen)));
+            if let Some((picture, _)) = held {
+                self.of.insert(*picture, layer as u32);
+            }
+        }
     }
 
     /// How many pictures are held.
@@ -276,5 +286,17 @@ mod tests {
         assert_eq!(layers.place(14), Some(2), "12 was last seen before 13");
         assert_eq!(layers.place(15), Some(1));
         assert_eq!(layers.place(16), None);
+    }
+
+    #[test]
+    fn the_layers_follow_their_pictures_when_the_folder_changes() {
+        let mut layers = Layers::new(3);
+        layers.begin();
+        assert_eq!((layers.place(0), layers.place(1), layers.place(2)), (Some(0), Some(1), Some(2)));
+        // A picture came in before 1 and picture 2 went.
+        layers.remap(|picture| [Some(0), Some(2), None].get(picture).copied().flatten());
+        assert_eq!((layers.layer(0), layers.layer(2), layers.layer(1)), (Some(0), Some(1), None));
+        assert_eq!(layers.count(), 2);
+        assert_eq!(layers.place(1), Some(2), "the freed layer");
     }
 }

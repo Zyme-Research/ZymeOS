@@ -9,8 +9,8 @@
 //! (whether Zyme's apps draw their own title bars, [317]), [`taskbar`] (the apps
 //! pinned to the shell's taskbar, which the shell writes and follows),
 //! [`pull`] (where Files' Pull fetches from, which Files reads), [`mode`]
-//! (Floating or Tiled mode, chosen in Hello's welcome and read by nothing
-//! yet, [341]), and
+//! (Floating or Tiled mode, chosen in Hello's welcome or Settings, [341],
+//! [355]; [`tiling`] tiles or floats the open windows when it changes), and
 //! [`gallery`] (Gallery's Quality, which Gallery follows: the one area that
 //! is an app's own, [309]).
 //!
@@ -30,6 +30,7 @@ pub mod pull;
 pub mod store;
 pub mod taskbar;
 pub mod theme;
+pub mod tiling;
 pub mod title_bars;
 pub mod transparency;
 pub mod wayfire;

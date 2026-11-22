@@ -5,6 +5,7 @@ Exec=zyme-promise %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Pr
+X-Zyme-Icon=promise
 X-Zyme-Input=true
 X-Zyme-Output=true
 X-Zyme-Wants-RAM=4

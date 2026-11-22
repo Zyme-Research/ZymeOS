@@ -1,6 +1,6 @@
 // Brush Designer: your brushes on the left, the mask in the middle, the
 // recipe's stack of steps on the right.
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, SaveState, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
@@ -129,9 +129,27 @@ export component App inherits AppWindow {
     in property <[BrushRow]> brushes;
     in property <int> current: -1;
     in property <[Card]> cards;
+    // What the last thing done said, "" once something else is done.
     in property <string> status;
     in property <string> size-label;
     in-out property <string> brush-name;
+    // How many steps the stack has; whether the recipe changed since it
+    // was opened, saved or started; and the name it was opened or saved
+    // under ("" for a brush never saved).
+    in property <int> steps;
+    in property <bool> changed;
+    in property <string> saved-name;
+
+    // The status rail ([337], `AppWindow`'s): what the last thing done said
+    // while it says something, else the brush's name, its steps and its
+    // size; on the right, unsaved or saved, with the dot. A new brush not
+    // yet touched has neither. A name typed but not saved is unsaved.
+    property <bool> unsaved: root.changed || root.brush-name != root.saved-name;
+    rail-state: root.status != "" ? root.status
+        : (root.brush-name != "" ? root.brush-name : "Untitled") + " · " + root.steps
+            + (root.steps == 1 ? " step · " : " steps · ") + root.size-label;
+    rail-save: root.unsaved ? SaveState.unsaved : root.saved-name != "" ? SaveState.saved : SaveState.none;
+    rail-place: root.unsaved ? "Unsaved" : root.saved-name != "" ? "Saved" : "";
 
     callback param-changed(int, int, float);
     callback select(int, int, int);
@@ -273,7 +291,7 @@ export component App inherits AppWindow {
                 Rectangle {
                     vertical-stretch: 1;
                     // A floor: the mask is never squeezed to nothing between
-                    // the two columns or the name and the status.
+                    // the two columns or under the name.
                     min-width: 160px;
                     min-height: 160px;
                     property <length> side: min(self.width, self.height);
@@ -298,7 +316,10 @@ export component App inherits AppWindow {
                     }
                 }
 
-                HorizontalLayout {
+                // Original's status line ([354]): what the last thing done
+                // said, and the size. Under Tight bevel they're on the
+                // status rail instead.
+                if !Theme.bevel: HorizontalLayout {
                     spacing: 12px;
                     Text {
                         horizontal-stretch: 1;

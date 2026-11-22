@@ -122,7 +122,7 @@ export struct ZoneRow {
 }
 
 // A session bind in the Windows & keys table: its combo as people write it
-// ("Ctrl+Space"), and whether it's been moved off the base's.
+// ("Super+Space"), and whether it's been moved off the base's.
 export struct BindRow {
     id: string,
     name: string,
@@ -600,6 +600,22 @@ component ServerField inherits ZField {
     accessible-label: "Pull server";
 }
 
+// Gallery's Pictures folder ([347]): a typed path, applied on Enter and when
+// the field is left, as the Pull server's is.
+component FolderField inherits ZField {
+    in property <string> folder;
+    callback left(string);
+    init => { self.text = root.folder; }
+    changed folder => { self.text = root.folder; }
+    changed has-focus => {
+        if !self.has-focus { root.left(self.text); }
+    }
+    mono: true;
+    placeholder: "~/Zyme";
+    accessible-role: text-input;
+    accessible-label: "Pictures folder";
+}
+
 // A recent picture: its thumbnail in a hairline square, the current one in ink.
 component RecentTile inherits Rectangle {
     in property <RecentPicture> picture;
@@ -903,9 +919,13 @@ export component App inherits AppWindow {
     in property <bool> transparency-blur-shown;
     in property <bool> transparency-blur;
     callback transparency-blur-set(on: bool);
-    // And whether Zyme's apps draw their own title bars ([317]): off until
-    // switched on; a window takes it as it opens.
+    // And whether Zyme's apps draw their own title bars ([317]): until
+    // switched, the look's (off under Original, on under Tight bevel,
+    // [354]); a window takes it as it opens.
     in property <bool> title-bars-own;
+    // The look ([354]): "original" or "tight-bevel", and a choice of one.
+    in property <string> look: "original";
+    callback look-chosen(name: string);
     callback title-bars-own-set(on: bool);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
@@ -966,12 +986,14 @@ export component App inherits AppWindow {
 
     // Windows & keys: the binds; the one waiting for a combo ("" for none);
     // why a combo was refused or what to know about one taken; whether any
-    // bind is off the base's; where new windows open ("center", "cascade").
+    // bind is off the base's; where new windows open ("center", "cascade");
+    // the mode ("floating", "tiled", [355]).
     in property <[BindRow]> binds;
     in property <string> capturing;
     in property <string> keys-notice;
     in property <bool> keys-changed;
     in property <string> placement: "center";
+    in property <string> mode: "floating";
 
     callback keys-capture(id: string);
     callback keys-cancel();
@@ -980,6 +1002,7 @@ export component App inherits AppWindow {
     callback keys-pressed(text: string, ctrl: bool, alt: bool, shift: bool, meta: bool);
     callback keys-restore();
     callback keys-placement(name: string);
+    callback keys-mode(name: string);
 
     // Gallery ([309]): its Quality as stored ("auto", "high", "medium",
     // "low"); what Auto picks on this computer, in a line; a save that
@@ -989,6 +1012,11 @@ export component App inherits AppWindow {
     in property <string> gallery-quality: "auto";
     in property <string> gallery-auto;
     in property <string> gallery-status;
+    // Its Pictures folder ([347]): Gallery's io.json input ("" unlinked), and
+    // a line for what applying it did or why not.
+    in property <string> gallery-folder;
+    in property <string> gallery-folder-status;
+    callback gallery-folder-accepted(text: string);
     callback gallery-quality-chosen(name: string);
     callback gallery-probed(level: string, adapter: string);
 
@@ -1636,6 +1664,28 @@ export component App inherits AppWindow {
                     Label { text: "BACKGROUND & THEMES"; }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
 
+                    // The look ([354]), above the theme's colours: Original
+                    // or Tight bevel, for every Zyme window and the shell.
+                    // Open windows follow at once; only their title bar
+                    // waits for them to open again.
+                    // (Named APPEARANCE: the logo's own LOOK row is below.)
+                    ControlRow {
+                        label: "APPEARANCE";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            ZButton { text: "Original"; active: root.look == "original"; clicked => { root.look-chosen("original"); } }
+                            ZButton { text: "Tight bevel"; active: root.look == "tight-bevel"; clicked => { root.look-chosen("tight-bevel"); } }
+                        }
+                    }
+                    Text {
+                        min-height: 22px;
+                        text: "Open windows change at once. Their title bars change when they're opened again.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
                     // The theme ([219]): the ground of every Zyme window, the
                     // shell and the title bars; a shipped one, or Custom, a
                     // colour from the picker ([229]).
@@ -1815,7 +1865,8 @@ export component App inherits AppWindow {
                             OnOff { on: root.transparency-blur; toggled(on) => { root.transparency-blur-set(on); } }
                         }
                         // Zyme's apps draw their own title bars ([317]),
-                        // beside the blur switches; off until switched on.
+                        // beside the blur switches; until switched, off
+                        // under Original and on under Tight bevel ([354]).
                         ControlRow {
                             label: "OWN TITLE BARS";
                             OnOff { on: root.title-bars-own; toggled(on) => { root.title-bars-own-set(on); } }
@@ -2013,7 +2064,7 @@ export component App inherits AppWindow {
             }
 
             if root.areas[root.current].id == "keys": keys-scroll := PageScroll {
-                // Eighteen binds are taller than the window: the page takes
+                // The binds are taller than the window: the page takes
                 // what's left of the column and scrolls, as Input does.
                 content-height: keys-page.preferred-height;
                 // As wide at least as its widest row, so the page never
@@ -2085,6 +2136,16 @@ export component App inherits AppWindow {
                     VerticalLayout {
                         spacing: 4px;
                         Label { text: "WINDOWS"; height: 22px; }
+                        // Whether windows tile ([355]): Wayfire's simple-tile
+                        // on or off, the open windows following at once.
+                        ControlRow {
+                            label: "MODE";
+                            HorizontalLayout {
+                                spacing: 4px;
+                                ZButton { text: "Floating"; active: root.mode == "floating"; clicked => { root.keys-mode("floating"); } }
+                                ZButton { text: "Tiled"; active: root.mode == "tiled"; clicked => { root.keys-mode("tiled"); } }
+                            }
+                        }
                         ControlRow {
                             label: "NEW WINDOWS";
                             HorizontalLayout {
@@ -2098,12 +2159,30 @@ export component App inherits AppWindow {
             }
 
             // Gallery ([309]): the one page that is an app's own, by the
-            // author's choice for Gallery. One choice, written as it's made.
+            // author's choice for Gallery. Its folder, applied as typed, and one choice,
+            // written as it's made.
             if root.areas[root.current].id == "gallery": VerticalLayout {
                 spacing: 12px;
                 alignment: start;
                 Label { text: "GALLERY"; }
                 Rectangle { height: Theme.hairline; background: Theme.line; }
+                VerticalLayout {
+                    spacing: 4px;
+                    Label { text: "PICTURES FOLDER"; height: 22px; }
+                    FolderField {
+                        folder: root.gallery-folder;
+                        accepted(text) => { root.gallery-folder-accepted(text); }
+                        left(text) => { root.gallery-folder-accepted(text); }
+                    }
+                    Text {
+                        min-height: 22px;
+                        text: root.gallery-folder-status != "" ? root.gallery-folder-status : "The folder Gallery piles its pictures from. Empty leaves it with none. An open Gallery follows the change.";
+                        font-size: Theme.text-sm;
+                        color: root.gallery-folder-status != "" ? Theme.ink : Theme.muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
                 VerticalLayout {
                     spacing: 4px;
                     Text {

@@ -6,5 +6,6 @@ Exec=zyme-impress
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Im
+X-Zyme-Icon=impress
 X-Zyme-Input=true
 X-Zyme-Output=true

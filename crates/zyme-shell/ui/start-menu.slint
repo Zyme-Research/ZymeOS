@@ -1,5 +1,9 @@
 import { Theme, Metrics, AppEntry } from "theme.slint";
-import { ZButton } from "@zyme/controls.slint";
+import { ZButton, ZChannel, ZKey, ZSectionHeader } from "@zyme/controls.slint";
+import { ZIcon, ZIcons } from "@zyme/icons.slint";
+
+// ---- Original ([354]): origin/master's rows and list, unchanged but for
+// the names. ----
 
 component GroupLabel inherits VerticalLayout {
     in property <string> text;
@@ -16,7 +20,7 @@ component GroupLabel inherits VerticalLayout {
 
 // One result. Selection is a boxed row at 100%; hover is the 22% line.
 // Enter sits in a fixed 48px lane so the right edge reads as a column.
-component ResultRow inherits Rectangle {
+component OriginalResultRow inherits Rectangle {
     in property <AppEntry> app;
     in property <bool> selected;
     callback clicked;
@@ -120,20 +124,148 @@ component PowerRow inherits Rectangle {
     }
 }
 
-// The app list when it's taller than the menu may be ([287]): it takes what
-// the menu leaves it and scrolls, by the wheel or a drag, with a bar at its
-// right edge while there's more than shows. The same bar as Settings' pages
-// ([221]): a hairline track and a thumb as long as the share that shows,
-// which can be dragged; it sits beside the Flickable, not in it, so a drag
-// on it isn't taken for a flick.
+// ---- Tight bevel ([352]). ----
+
+// One result, 26px with a 3px corner ([352]): the app's icon in a 24px
+// slot, 10px, its name. Hover is the wash; selection is the 1px ink
+// outline, never a fill, with an Enter key at the right. Enter sits in a
+// fixed 48px lane so the right edge reads as a column.
+component ResultRow inherits Rectangle {
+    in property <AppEntry> app;
+    in property <bool> selected;
+    callback clicked;
+    // A right-click, at the pointer in window coordinates.
+    callback right-clicked(length, length);
+    // This row was just picked: where it stands in the list, to keep it in view.
+    callback picked(length, length);
+    changed selected => {
+        if (self.selected) { root.picked(self.y, self.height); }
+    }
+
+    // What the icon's cut-outs sit on, and the icon's ink: 70% until
+    // hovered or picked.
+    property <color> under: touch.has-hover ? Theme.ink.mix(Theme.ground, 0.08) : Theme.ground;
+    property <color> mark: root.selected || touch.has-hover ? Theme.ink : Theme.ink.mix(root.under, Metrics.row-ink);
+
+    height: Metrics.row;
+    border-radius: Theme.corner;
+    background: touch.has-hover ? Theme.wash : transparent;
+    border-width: Theme.hairline;
+    border-color: root.selected ? Theme.ink : transparent;
+    animate border-color { duration: Theme.border-motion; }
+
+    HorizontalLayout {
+        padding-left: Metrics.menu-pad;
+        padding-right: Metrics.menu-pad;
+        spacing: Metrics.icon-gap;
+
+        // The app's Pebble icon at 20px ([338]), or its glyph where it has
+        // none, in the same ink.
+        if ZIcons.known(root.app.icon): Rectangle {
+            width: Metrics.icon-slot;
+            ZIcon {
+                name: root.app.icon;
+                ink: root.mark;
+                ground: root.under;
+            }
+        }
+        if !ZIcons.known(root.app.icon): Text {
+            width: Metrics.icon-slot;
+            text: root.app.glyph;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            font-weight: 500;
+            color: root.mark;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.app.name;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            width: 48px;
+            alignment: end;
+
+            if root.selected: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: chip.preferred-width + 12px;
+                    height: Metrics.enter-key;
+                    ZKey { }
+                    chip := Text {
+                        text: "ENTER";
+                        font-family: Theme.mono;
+                        font-size: 9px;
+                        letter-spacing: 0.08 * 9px;
+                        color: Theme.ink;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+// One of the foot's keys ([352]): a 22px raised key (`ZButton`), and the
+// keyboard's pick on it the same 1px ink outline as a row's.
+component FootKey inherits ZButton {
+    in property <bool> selected;
+
+    height: Metrics.foot-key;
+
+    if root.selected: Rectangle {
+        border-radius: Theme.corner;
+        border-width: Theme.hairline;
+        border-color: Theme.ink;
+    }
+}
+
+// The app list when it's taller than the menu may be ([287]), in either
+// look ([354]): it takes what the menu leaves it and scrolls, by the wheel
+// or a drag, with a bar at its right edge while there's more than shows.
+// The bar is the look's: Original's is Settings' pages' ([221]), a
+// hairline track and a 3px thumb, muted, ink under the pointer; Tight
+// bevel's ([352]) a 4px square channel and a 4px muted thumb, ink while
+// dragged. Either is as long as the share that shows and can be dragged.
+// It sits beside the Flickable, not in it, so a drag on it isn't taken for
+// a flick. One component for both, so the picked row's reveal ([351]) is
+// one function for both.
 component ListScroll inherits Rectangle {
     in-out property <length> content-y <=> flick.content-y;
     in property <length> content-height;
-    in-out property <length> shown-height: root.height;
     out property <bool> scrolls: root.content-height > root.height + 1px;
     vertical-stretch: 1;
     min-height: 48px;
     preferred-height: root.content-height;
+
+    // Scroll just far enough that the row at `y`, `h` high (in the content's
+    // own coordinates) shows whole; not at all when it already does. The
+    // first row takes the header above it along, back to the very top. This
+    // reads the list's own height, so it can't drift from what is drawn.
+    public function reveal(first: bool, y: length, h: length) {
+        if (first || y + flick.content-y < 0px) {
+            flick.content-y = first ? 0px : -y;
+        } else if (y + h + flick.content-y > root.height) {
+            flick.content-y = root.height - y - h;
+        }
+    }
 
     flick := Flickable {
         width: root.width;
@@ -141,7 +273,8 @@ component ListScroll inherits Rectangle {
         @children
     }
 
-    if root.scrolls: bar := Rectangle {
+    // Original's: 8px wide at the right edge.
+    if root.scrolls && !Theme.bevel: original-bar := Rectangle {
         property <length> thumb: max(24px, root.height * root.height / root.content-height);
         property <length> travel: root.content-height - root.height;
         property <length> pressed-at;
@@ -155,10 +288,39 @@ component ListScroll inherits Rectangle {
         }
         Rectangle {
             x: 5px;
-            y: (root.height - bar.thumb) * (-flick.content-y / bar.travel);
+            y: (root.height - original-bar.thumb) * (-flick.content-y / original-bar.travel);
             width: 3px;
+            height: original-bar.thumb;
+            background: original-drag.has-hover || original-drag.pressed ? Theme.ink : Theme.muted;
+        }
+        original-drag := TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    original-bar.pressed-at = flick.content-y;
+                }
+            }
+            moved => {
+                flick.content-y = max(-original-bar.travel, min(0px, original-bar.pressed-at
+                    - (self.mouse-y - self.pressed-y) * original-bar.travel / max(1px, root.height - original-bar.thumb)));
+            }
+        }
+    }
+
+    // Tight bevel's: in the rows' right padding, 2px from the body's edge.
+    if root.scrolls && Theme.bevel: bar := Rectangle {
+        property <length> thumb: max(24px, root.height * root.height / root.content-height);
+        property <length> travel: root.content-height - root.height;
+        property <length> pressed-at;
+        x: root.width - Metrics.scroll-bar - (Metrics.menu-pad - Metrics.scroll-bar) / 2;
+        width: Metrics.scroll-bar;
+        height: root.height;
+        ZChannel {
+            border-radius: 0;
+        }
+        Rectangle {
+            y: (root.height - bar.thumb) * (-flick.content-y / bar.travel);
             height: bar.thumb;
-            background: drag.has-hover || drag.pressed ? Theme.ink : Theme.muted;
+            background: drag.pressed ? Theme.ink : Theme.muted;
         }
         drag := TouchArea {
             pointer-event(event) => {
@@ -174,23 +336,42 @@ component ListScroll inherits Rectangle {
     }
 }
 
-// v1's 380px panel, anchored to the bottom-left corner and standing on the
-// taskbar's line: 100% border on three sides, none on the side it stands on.
-// Filtering happens in Rust: the query goes out, matching apps come back.
+// The start menu, in either look ([354]): one component, so the desktop
+// and the session's menu panel place it, size it and call it the same way
+// under both. Filtering happens in Rust: the query goes out, matching apps
+// come back.
+//
+// **Original** (master's): v1's 380px panel, anchored to the bottom-left
+// corner and standing on the taskbar's line, 100% border on three sides,
+// none on the side it stands on: a 44px search row, the APPS list and, in
+// the session, the POWER list (Sleep, Power off, Restart).
+//
+// **Tight bevel** ([352]): 380px of a window's frame (3px of metal all
+// round, the 3px corner, the outline and a drop shadow) with no bar and no
+// status rail, standing 4px above the taskbar. The body is the ground, its
+// edge inset 1px: the search channel, the Apps list and, in the session,
+// the foot with Sleep, Restart and Power off as keys the arrows reach.
 export component StartMenu inherits Rectangle {
     in property <[AppEntry]> results;
     in-out property <int> selected;
-    // The Power section (Sleep, Power off, Restart), and which one the confirm
-    // sheet in its place is asking about ("poweroff", "reboot"; "" none).
+    // The Power section or foot (Sleep, Restart, Power off), and which one
+    // the confirm sheet in the list's place is asking about ("poweroff",
+    // "reboot"; "" none).
     in property <bool> power-shown;
     in-out property <string> asking;
     // The most the menu may stand: the space between the top bar and the
-    // taskbar. Taller than that, the app list scrolls and POWER stays put.
+    // taskbar, less its margins. Taller than that, the app list scrolls
+    // and the power section stays put.
     in property <length> room: 100000px;
-    // The list's scroll position and how much of it shows (the list itself
-    // comes and goes with the confirm sheet).
+    // The list's scroll position, and how much of it shows (Original's
+    // list reports it; the list itself comes and goes with the confirm
+    // sheet).
     property <length> scroll-y;
-    property <length> list-height;
+    // Tight bevel's keyboard pick in the foot: its keys come after the last
+    // app in the keyboard's order (0 Sleep, 1 Restart, 2 Power off), so
+    // Restart and Power off are its last two stops; -1 while it's on the
+    // apps, and always under Original.
+    property <int> foot: -1;
     callback query-changed(string);
     callback launch(string);
     callback power(string);
@@ -208,6 +389,7 @@ export component StartMenu inherits Rectangle {
         input.text = "";
         root.asking = "";
         root.selected = 0;
+        root.foot = -1;
         root.scroll-y = 0;
         root.query-changed("");
         input.focus();
@@ -224,179 +406,323 @@ export component StartMenu inherits Rectangle {
         root.power(id);
     }
 
-    // Scroll just far enough that the picked row shows whole. The first row
-    // takes the APPS label with it.
-    function reveal(i: int, y: length, h: length) {
-        if (i == 0 || y + root.scroll-y < 0px) {
-            root.scroll-y = i == 0 ? 0px : -y;
-        } else if (y + h + root.scroll-y > root.list-height) {
-            root.scroll-y = root.list-height - y - h;
+    // A foot key, by its place: Sleep goes at once, the others ask first.
+    function press-foot(key: int) {
+        if (key == 0) {
+            root.power("suspend");
+        } else if (key == 1) {
+            root.ask("reboot");
+        } else {
+            root.ask("poweroff");
         }
     }
 
-    function launch-selected() {
-        if (root.selected >= 0 && root.selected < root.results.length) {
+    function enter() {
+        if (root.foot >= 0) {
+            root.press-foot(root.foot);
+        } else if (root.selected >= 0 && root.selected < root.results.length) {
             root.launch(root.results[root.selected].id);
         }
     }
 
+    // Tight bevel's frame's and inset edge's share of the height.
+    property <length> edges: Theme.bevel ? 2 * (Metrics.menu-frame + Theme.hairline) : 0;
+    property <length> frame: Theme.bevel ? Metrics.menu-frame : 0;
+
     width: Metrics.start-menu;
-    height: min(column.preferred-height, root.room);
-    background: Theme.ground;
+    height: min(column.preferred-height + root.edges, root.room);
+    border-radius: Theme.corner;
+    background: Theme.bevel ? @linear-gradient(180deg, Theme.metal-top 0%, Theme.metal-middle 50%, Theme.metal-bottom 100%) : Theme.ground;
+    drop-shadow-blur: Theme.bevel ? 16px : 0;
+    drop-shadow-color: Theme.bevel ? Theme.scrim : transparent;
 
-    column := VerticalLayout {
-        Rectangle {
-            height: Metrics.bar;
+    // Tight bevel's: presses on the frame and the body's padding stay here,
+    // rather than closing the menu as a press outside it does.
+    if Theme.bevel: TouchArea { }
 
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 10px;
+    // The body, the ground: Tight bevel's inset 1px inside the metal,
+    // Original's the whole menu.
+    Rectangle {
+        x: root.frame;
+        y: root.frame;
+        width: parent.width - 2 * root.frame;
+        height: parent.height - 2 * root.frame;
+        background: Theme.bevel ? Theme.ground : transparent;
 
-                Text {
-                    text: "›";
-                    font-family: Theme.mono;
-                    font-size: Theme.text-md;
-                    color: Theme.muted;
-                    vertical-alignment: center;
-                }
+        column := VerticalLayout {
+            padding: Theme.bevel ? Theme.hairline : 0;
 
-                keys := FocusScope {
-                    // Up and Down move the selection while typing keeps going
-                    // to the field.
-                    capture-key-pressed(event) => {
-                        // The confirm sheet holds the keys: Esc backs out,
-                        // Enter confirms, typing waits. Ctrl+Space still
-                        // closes the menu.
-                        if (root.asking != "" && !event.modifiers.control) {
-                            if (event.text == Key.Escape) {
-                                root.asking = "";
-                            } else if (event.text == Key.Return) {
-                                root.confirm();
+            // The search: Original's 44px row over a hairline, Tight
+            // bevel's channel; the prompt and the field in either.
+            VerticalLayout {
+                padding-top: Theme.bevel ? Metrics.menu-pad : 0;
+                padding-left: Theme.bevel ? Metrics.menu-pad : 0;
+                padding-right: Theme.bevel ? Metrics.menu-pad : 0;
+                padding-bottom: Theme.bevel ? Metrics.search-gap : 0;
+
+                Rectangle {
+                    height: Theme.bevel ? Metrics.search : Metrics.bar;
+
+                    if Theme.bevel: ZChannel { }
+
+                    HorizontalLayout {
+                        padding-left: Theme.bevel ? Metrics.menu-pad : 12px;
+                        padding-right: Theme.bevel ? Metrics.menu-pad : 12px;
+                        spacing: Theme.bevel ? 6px : 10px;
+
+                        Text {
+                            text: "›";
+                            font-family: Theme.mono;
+                            font-size: Theme.bevel ? Theme.text-sm : Theme.text-md;
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+
+                        keys := FocusScope {
+                            horizontal-stretch: 1;
+                            // Up and Down move the selection while typing
+                            // keeps going to the field.
+                            capture-key-pressed(event) => {
+                                // The confirm sheet holds the keys: Esc backs
+                                // out, Enter confirms, typing waits.
+                                // A Ctrl combo is let through.
+                                if (root.asking != "" && !event.modifiers.control) {
+                                    if (event.text == Key.Escape) {
+                                        root.asking = "";
+                                    } else if (event.text == Key.Return) {
+                                        root.confirm();
+                                    }
+                                    return accept;
+                                }
+                                // Tight bevel's Down goes on from the last
+                                // app into the foot, and Up back out of it.
+                                if (event.text == Key.DownArrow) {
+                                    if (!Theme.bevel) {
+                                        root.selected = min(root.selected + 1, root.results.length - 1);
+                                    } else if (root.foot >= 0) {
+                                        root.foot = min(root.foot + 1, 2);
+                                    } else if (root.selected < root.results.length - 1) {
+                                        root.selected = root.selected + 1;
+                                    } else if (root.power-shown) {
+                                        root.foot = 0;
+                                    }
+                                    return accept;
+                                }
+                                if (event.text == Key.UpArrow) {
+                                    if (root.foot >= 0) {
+                                        root.foot = root.foot - 1;
+                                    } else {
+                                        root.selected = max(root.selected - 1, 0);
+                                    }
+                                    return accept;
+                                }
+                                reject
                             }
-                            return accept;
+
+                            if Theme.bevel && input.text == "": Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: "Type to find an app";
+                                font-size: Theme.text-sm;
+                                color: Theme.muted.mix(Theme.channel, 0.4);
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+
+                            input := TextInput {
+                                width: parent.width;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                font-size: Theme.bevel ? Theme.text-sm : Theme.text-md;
+                                color: Theme.ink;
+                                selection-background-color: Theme.line;
+                                edited => {
+                                    root.selected = 0;
+                                    root.foot = -1;
+                                    root.scroll-y = 0;
+                                    root.query-changed(self.text);
+                                }
+                                accepted => { root.enter(); }
+                            }
                         }
-                        if (event.text == Key.DownArrow) {
-                            root.selected = min(root.selected + 1, root.results.length - 1);
-                            return accept;
-                        }
-                        if (event.text == Key.UpArrow) {
-                            root.selected = max(root.selected - 1, 0);
-                            return accept;
-                        }
-                        reject
                     }
 
-                    input := TextInput {
-                        vertical-alignment: center;
-                        font-size: Theme.text-md;
-                        color: Theme.ink;
-                        selection-background-color: Theme.line;
-                        edited => {
-                            root.selected = 0;
-                            root.scroll-y = 0;
-                            root.query-changed(self.text);
-                        }
-                        accepted => { root.launch-selected(); }
+                    if !Theme.bevel: Rectangle {
+                        y: parent.height - self.height;
+                        height: Theme.hairline;
+                        background: Theme.line;
                     }
                 }
             }
 
-            Rectangle {
-                y: parent.height - self.height;
-                height: Theme.hairline;
-                background: Theme.line;
+            if root.asking == "" && !Theme.bevel: original-list := ListScroll {
+                content-y <=> root.scroll-y;
+                content-height: original-rows.preferred-height;
+
+                original-rows := VerticalLayout {
+                    padding-top: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: root.power-shown ? 0px : 12px;
+                    spacing: 2px;
+
+                    GroupLabel { text: "APPS"; }
+
+                    for app[i] in root.results: OriginalResultRow {
+                        app: app;
+                        selected: i == root.selected;
+                        clicked => { root.launch(app.id); }
+                        picked(y, h) => { original-list.reveal(i == 0, y, h); }
+                        right-clicked(x, y) => { root.app-menu(app, x, y); }
+                    }
+
+                    if root.results.length == 0: Text {
+                        height: Theme.control;
+                        text: "Nothing matches";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
             }
-        }
 
-        if root.asking == "": ListScroll {
-            content-y <=> root.scroll-y;
-            shown-height <=> root.list-height;
-            content-height: rows.preferred-height;
+            if root.asking == "" && Theme.bevel: list := ListScroll {
+                content-y <=> root.scroll-y;
+                content-height: rows.preferred-height;
 
-            rows := VerticalLayout {
+                rows := VerticalLayout {
+                    padding-left: Metrics.menu-pad;
+                    padding-right: Metrics.menu-pad;
+                    padding-bottom: Metrics.menu-pad;
+                    spacing: Metrics.row-gap;
+
+                    HorizontalLayout {
+                        padding-bottom: 4px;
+                        alignment: start;
+                        ZSectionHeader { text: "Apps"; }
+                    }
+
+                    for app[i] in root.results: ResultRow {
+                        app: app;
+                        selected: i == root.selected && root.foot < 0;
+                        clicked => { root.launch(app.id); }
+                        picked(y, h) => { list.reveal(i == 0, y, h); }
+                        right-clicked(x, y) => { root.app-menu(app, x, y); }
+                    }
+
+                    if root.results.length == 0: Text {
+                        height: Metrics.row;
+                        text: "Nothing matches";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Original's POWER, pinned at the bottom under its own line:
+            // only the list scrolls.
+            if root.asking == "" && root.power-shown && !Theme.bevel: VerticalLayout {
                 padding-top: 8px;
                 padding-left: 12px;
                 padding-right: 12px;
-                padding-bottom: root.power-shown ? 0px : 12px;
+                padding-bottom: 12px;
                 spacing: 2px;
 
-                GroupLabel { text: "APPS"; }
-
-                for app[i] in root.results: ResultRow {
-                    app: app;
-                    selected: i == root.selected;
-                    clicked => { root.launch(app.id); }
-                    picked(y, h) => { root.reveal(i, y, h); }
-                    right-clicked(x, y) => { root.app-menu(app, x, y); }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                GroupLabel { text: "POWER"; }
+                // Sleep asks nothing: the session wakes as it was.
+                PowerRow {
+                    text: "Sleep";
+                    clicked => { root.power("suspend"); }
                 }
+                PowerRow {
+                    text: "Power off";
+                    clicked => { root.ask("poweroff"); }
+                }
+                PowerRow {
+                    text: "Restart";
+                    clicked => { root.ask("reboot"); }
+                }
+            }
 
-                if root.results.length == 0: Text {
-                    height: Theme.control;
-                    text: "Nothing matches";
+            // Tight bevel's foot, pinned at the bottom under its dark rule:
+            // only the list scrolls.
+            if root.asking == "" && root.power-shown && Theme.bevel: VerticalLayout {
+                Rectangle { height: Theme.hairline; background: Theme.outline; }
+                HorizontalLayout {
+                    padding: Metrics.menu-pad;
+                    spacing: Metrics.foot-gap;
+
+                    VerticalLayout {
+                        alignment: center;
+                        ZSectionHeader { text: "Power"; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    // Sleep asks nothing: the session wakes as it was.
+                    FootKey {
+                        text: "Sleep";
+                        selected: root.foot == 0;
+                        clicked => { root.press-foot(0); }
+                    }
+                    FootKey {
+                        text: "Restart";
+                        selected: root.foot == 1;
+                        clicked => { root.press-foot(1); }
+                    }
+                    FootKey {
+                        text: "Power off";
+                        selected: root.foot == 2;
+                        clicked => { root.press-foot(2); }
+                    }
+                }
+            }
+
+            // The confirm sheet, in the list's place: the action and Cancel.
+            if root.asking != "": VerticalLayout {
+                padding: Theme.bevel ? Metrics.menu-pad : 12px;
+                spacing: Theme.bevel ? Metrics.menu-pad : 8px;
+
+                Text {
+                    text: (root.asking == "reboot" ? "Restart?" : "Power off?") + " Open windows will close.";
+                    wrap: word-wrap;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
-                    vertical-alignment: center;
+                    color: Theme.ink;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.bevel ? Metrics.foot-gap : 8px;
+                    alignment: end;
+
+                    ZButton {
+                        text: "Cancel";
+                        clicked => { root.asking = ""; }
+                    }
+                    ZButton {
+                        text: root.asking == "reboot" ? "Restart" : "Power off";
+                        active: true;
+                        clicked => { root.confirm(); }
+                    }
                 }
             }
         }
 
-        // Pinned at the bottom, under its own line: only the list scrolls.
-        if root.asking == "" && root.power-shown: VerticalLayout {
-            padding-top: 8px;
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-bottom: 12px;
-            spacing: 2px;
-
-            Rectangle { height: Theme.hairline; background: Theme.line; }
-            GroupLabel { text: "POWER"; }
-            // Sleep asks nothing: the session wakes as it was.
-            PowerRow {
-                text: "Sleep";
-                clicked => { root.power("suspend"); }
-            }
-            PowerRow {
-                text: "Power off";
-                clicked => { root.ask("poweroff"); }
-            }
-            PowerRow {
-                text: "Restart";
-                clicked => { root.ask("reboot"); }
-            }
-        }
-
-        // The confirm sheet, in the list's place: the action and Cancel.
-        if root.asking != "": VerticalLayout {
-            padding: 12px;
-            spacing: 8px;
-
-            Text {
-                text: (root.asking == "reboot" ? "Restart?" : "Power off?") + " Open windows will close.";
-                wrap: word-wrap;
-                font-size: Theme.text-sm;
-                color: Theme.ink;
-            }
-
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-
-                ZButton {
-                    text: "Cancel";
-                    clicked => { root.asking = ""; }
-                }
-                ZButton {
-                    text: root.asking == "reboot" ? "Restart" : "Power off";
-                    active: true;
-                    clicked => { root.confirm(); }
-                }
-            }
+        // Tight bevel's body's inset edge.
+        if Theme.bevel: Rectangle {
+            border-width: Theme.hairline;
+            border-color: Theme.outline;
         }
     }
 
-    // Three sides at 100%; the fourth is the taskbar's own line.
-    Rectangle { x: 0; width: Theme.hairline; background: Theme.ink; }
-    Rectangle { x: parent.width - self.width; width: Theme.hairline; background: Theme.ink; }
-    Rectangle { y: 0; height: Theme.hairline; background: Theme.ink; }
+    // Tight bevel's outline round the frame.
+    if Theme.bevel: Rectangle {
+        border-radius: Theme.corner;
+        border-width: Theme.hairline;
+        border-color: Theme.outline;
+    }
+
+    // Original's three sides at 100%; the fourth is the taskbar's own line.
+    if !Theme.bevel: Rectangle { x: 0; width: Theme.hairline; background: Theme.ink; }
+    if !Theme.bevel: Rectangle { x: parent.width - self.width; width: Theme.hairline; background: Theme.ink; }
+    if !Theme.bevel: Rectangle { y: 0; height: Theme.hairline; background: Theme.ink; }
 }

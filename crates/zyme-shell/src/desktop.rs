@@ -851,12 +851,14 @@ impl Icons {
     fn launcher_row(&self) -> DesktopItem {
         let (col, row) = self.at(&Item::Launcher);
         // Drawn as the desktop's folder, the way into your folders, with
-        // Files' own glyph (its X-Zyme-Glyph) inside so it's told apart from
-        // one. Not `folder`: it takes no drops.
+        // Files' own icon (its X-Zyme-Icon, [338]) inside so it's told apart
+        // from one; its glyph (X-Zyme-Glyph) where the icon isn't drawn. Not
+        // `folder`: it takes no drops.
         DesktopItem {
             name: "Files".into(),
             launcher: true,
             glyph: "Fi".into(),
+            icon: "files".into(),
             selected: self.folder.is_selected(0),
             col,
             row,
@@ -886,6 +888,7 @@ impl Icons {
             name: entry.name.as_str().into(),
             folder: entry.dir,
             launcher: false,
+            icon: SharedString::new(),
             trash: false,
             full: false,
             glyph: SharedString::from(entry.glyph()),
@@ -1183,10 +1186,13 @@ mod tests {
         fs::create_dir_all(dir.join("f")).expect("folder");
         let icons = icons(&dir);
         let launcher = icons.rows.row_data(0).expect("the launcher's row");
-        // `launcher` draws FolderGlyph, the folder's own drawing, with the
-        // glyph in its body; not `folder`, so it takes no drops.
+        // `launcher` draws the folder with Files in its body: its glyph
+        // under Original, its mark cut into the folder under Tight bevel
+        // (`folder-` + its icon, [366]); not `folder`, so it takes no drops.
         assert!(launcher.launcher && !launcher.folder && !launcher.trash && !launcher.has_thumb);
         assert_eq!((launcher.name.as_str(), launcher.glyph.as_str()), ("Files", "Fi"));
+        assert_eq!(launcher.icon.as_str(), "files");
+        assert!(zyme_app::icons::is_app(&launcher.icon), "a drawn icon");
         assert_eq!(icons.at(&Item::Launcher), (0, 0), "still first on the grid");
         let f = icons.rows.row_data(index(&icons, &dir.join("f"))).expect("the folder's row");
         assert!(f.folder && !f.launcher, "a real folder is drawn without the glyph");

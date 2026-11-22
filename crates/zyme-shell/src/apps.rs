@@ -4,7 +4,9 @@
 //! `applications/` under the XDG data directories, so a `.deb` makes an app
 //! appear by installing one file (`zyme_io::installed` finds them). Only
 //! entries carrying `X-Zyme-Glyph` count: the start menu offers Zyme apps,
-//! not everything the host has installed.
+//! not everything the host has installed. An entry's `X-Zyme-Icon` names its
+//! drawn icon ([338]), which the shell draws in the glyph's place where
+//! `zyme_app::icons` knows the name.
 //!
 //! An app's documentation entry ([264]) is named by its `.desktop` file the
 //! way Docs' own test names it: `zyme-z.desktop` is entry `z`, Docs'
@@ -26,6 +28,10 @@ pub struct AppInfo {
     pub desktop: String,
     pub name: String,
     pub glyph: String,
+    /// Its drawn icon ([338]): the `X-Zyme-Icon` it names, where
+    /// `zyme_app::icons` knows it; "" where it names none or one with no
+    /// drawing, and the glyph stands in.
+    pub icon: String,
     /// Its documentation entry (`z`), where Docs has one: the start menu's
     /// "Show documentation" opens `zyme-docs <docs>`.
     pub docs: Option<String>,
@@ -70,7 +76,7 @@ pub fn discover() -> Vec<AppInfo> {
 /// Reads the `[Desktop Entry]` group. Returns `None` for anything that is
 /// not a visible Zyme application.
 pub(crate) fn parse(id: &str, text: &str) -> Option<AppInfo> {
-    let (mut name, mut glyph, mut exec, mut window) = (None, None, None, None);
+    let (mut name, mut glyph, mut exec, mut window, mut icon) = (None, None, None, None, String::new());
     let mut application = false;
     for (key, value) in zyme_io::installed::desktop_entry(text) {
         match (key, value) {
@@ -78,6 +84,7 @@ pub(crate) fn parse(id: &str, text: &str) -> Option<AppInfo> {
             ("Name", value) => name = Some(value.to_owned()),
             ("Exec", value) => exec = Some(exec_args(value)),
             ("X-Zyme-Glyph", value) => glyph = Some(value.to_owned()),
+            (zyme_io::installed::ICON_KEY, value) if zyme_app::icons::is_app(value) => icon = value.to_owned(),
             ("StartupWMClass", value) => window = Some(value.to_owned()),
             ("NoDisplay" | "Hidden", "true") => return None,
             _ => {}
@@ -87,7 +94,7 @@ pub(crate) fn parse(id: &str, text: &str) -> Option<AppInfo> {
     let docs = docs_entry(id);
     let desktop = id.to_owned();
     let id = window.unwrap_or_else(|| id.to_owned());
-    application.then_some(AppInfo { id, desktop, name: name?, glyph: glyph?, docs, exec })
+    application.then_some(AppInfo { id, desktop, name: name?, glyph: glyph?, icon, docs, exec })
 }
 
 /// The entry, where Docs has it (a few file checks, at discovery).
@@ -127,6 +134,27 @@ mod tests {
         assert_eq!(app.glyph, "He");
         assert_eq!(app.exec, ["zyme-hello", "--window"]);
         assert_eq!(app.docs.as_deref(), Some("hello"));
+        assert_eq!(app.icon, "", "no X-Zyme-Icon: the glyph stands in");
+    }
+
+    /// An app names its drawn icon ([338]); a name with no drawing is no
+    /// icon, and the glyph stands in.
+    #[test]
+    fn an_app_names_its_icon() {
+        let entry = |icon: &str| {
+            let text =
+                format!("[Desktop Entry]\nType=Application\nName=Z\nExec=zyme-z\nX-Zyme-Glyph=Z\nX-Zyme-Icon={icon}\n");
+            parse("zyme-z", &text).expect("a Zyme app").icon
+        };
+        assert_eq!(entry("z"), "z");
+        assert_eq!(entry("brush-designer"), "brush-designer");
+        assert_eq!(entry("composter"), "");
+        assert_eq!(entry("move"), "", "a tool's icon isn't an app's");
+        // The source tree's apps: Z and Deck have their icons.
+        let apps = discover();
+        let icon = |id: &str| apps.iter().find(|app| app.id == id).map(|app| app.icon.clone());
+        assert_eq!(icon("zyme-z").as_deref(), Some("z"));
+        assert_eq!(icon("zyme-deck").as_deref(), Some("deck"));
     }
 
     #[test]

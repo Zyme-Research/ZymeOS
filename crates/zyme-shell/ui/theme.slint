@@ -1,20 +1,84 @@
 // The shared tokens live in zyme-app (Paper: "Desktop language v0"). The shell
 // re-exports them and adds its own measurements, which no app needs.
-import { Theme } from "@zyme/theme.slint";
-export { Theme }
+import { Theme, ThemeLook } from "@zyme/theme.slint";
+export { Theme, ThemeLook }
 
+// The shell's measures, all of them, in one place. Each look has its own
+// ([354]): Original's are the desktop language's (44px bars, 44px cells,
+// a 52px start button, the start menu on the taskbar's line), Tight
+// bevel's the "04 Shell" board ([352], `core/tight-bevel.md` §3.5). Where
+// the two disagree the measure is `Theme.bevel ? <Tight bevel> : <Original>`;
+// the rest are Tight bevel's alone (Original's components don't read them).
+// The shades are `Theme`'s (the metal, keys, channels, `lit`, `outline`,
+// `line`, `wash`); the shell has no colour of its own.
 export global Metrics {
-    out property <length> bar: 44px;
-    out property <length> taskbar: 44px;
-    out property <length> task-cell: 44px;
+    // The top bar: Original's 44px of ground; Tight bevel's 28px of metal,
+    // 6px in at each side.
+    out property <length> bar: Theme.bevel ? 28px : 44px;
+    out property <length> bar-pad: 6px;
+    // Its workspaces: one channel, 2px padding, five 22 × 16px cells 2px
+    // apart with a 2px corner, their numbers in 10px mono.
+    out property <length> micro-cell: 22px;
+    out property <length> micro-cell-height: 16px;
+    out property <length> micro-pad: 2px;
+    out property <length> micro-gap: 2px;
+    out property <length> micro-corner: 2px;
+    // Its battery and clock: one 16px channel, 8px in, a 1 × 8px divider
+    // 8px from each, in 10px mono caps.
+    out property <length> status: 16px;
+    out property <length> status-pad: 8px;
+    out property <length> status-divider: 8px;
+    out property <length> bar-text: 10px;
+    // The taskbar: Original's 44px; Tight bevel's 40px of metal, 5px in at
+    // each side, 6px between the start key, the rule and the cells.
+    out property <length> taskbar: Theme.bevel ? 40px : 44px;
+    out property <length> taskbar-pad: 5px;
+    out property <length> taskbar-gap: 6px;
+    // The start key: Original's 52px button the bar's height; Tight
+    // bevel's 44 × 30px key, its logo at 22px.
+    out property <length> start: Theme.bevel ? 44px : 52px;
+    out property <length> key-height: 30px;
+    out property <length> logo: 22px;
+    // The rule after it: 22px tall, 1px dark and 1px lit.
+    out property <length> start-rule: 22px;
+    // Where the cells start: the start key, the rule and a gap each side.
+    out property <length> cells-x: taskbar-pad + start + taskbar-gap + 2 * Theme.hairline + taskbar-gap;
+    // The cells: Original's 44px, the bar's height; Tight bevel's 38 ×
+    // 30px, 3px apart, their icon at 20px.
+    out property <length> task-cell: Theme.bevel ? 38px : 44px;
+    out property <length> task-gap: 3px;
     // A crowded taskbar's cells shrink to this, two letters still whole,
-    // and scroll past it ([307]); the scroll's arrows; the open mark.
+    // and scroll past it ([307]); the scroll's arrows, 20 × 30px keys.
     out property <length> task-cell-min: 28px;
     out property <length> task-arrow: 20px;
+    // Original's open mark: a short muted rule at a running cell's foot.
     out property <length> open-mark: 12px;
-    out property <length> start: 52px;
-    out property <length> micro-cell: 22px;
+    // A bare pin's icon: ink at 60% over the metal.
+    out property <float> pin-ink: 0.6;
+    // The start menu, 380px: Original's stands on the taskbar's line at
+    // the screen's left edge; Tight bevel's is a window's frame (3px of
+    // metal, no bar, no rail), 4px above the taskbar and from the edge.
     out property <length> start-menu: 380px;
+    out property <length> menu-frame: 3px;
+    out property <length> menu-margin: Theme.bevel ? 4px : 0;
+    out property <length> menu-pad: 8px;
+    // Its search: a 24px channel, 6px above the list.
+    out property <length> search: 24px;
+    out property <length> search-gap: 6px;
+    // Its rows: 26px, 2px apart, 8px in, a 24px icon slot (the icon at
+    // 20px, ink at 70% until hovered or picked) and 10px before the name.
+    out property <length> row: 26px;
+    out property <length> row-gap: 2px;
+    out property <length> icon-slot: 24px;
+    out property <length> icon-gap: 10px;
+    out property <float> row-ink: 0.7;
+    // A picked row's Enter key.
+    out property <length> enter-key: 16px;
+    // The list's scroll bar: a 4px square channel at the right.
+    out property <length> scroll-bar: 4px;
+    // The foot's keys (Sleep, Restart, Power off), 22px tall, 6px apart.
+    out property <length> foot-key: 22px;
+    out property <length> foot-gap: 6px;
 }
 
 export struct AppEntry {
@@ -22,8 +86,13 @@ export struct AppEntry {
     // windows carry. Callbacks pass this, never the display name.
     id: string,
     name: string,
-    // Two letters of JetBrains Mono: the iconography. Apps carry no colour.
+    // Two letters of JetBrains Mono: the iconography where an app has no
+    // drawn icon. Apps carry no colour.
     glyph: string,
+    // Its Pebble icon ([338], `@zyme/icons.slint`), drawn at 20px in the
+    // glyph's place; "" where it has none. (Rust names only an app's own
+    // icons here, never the logo.)
+    icon: string,
     // Its documentation entry (`z`, Docs' `z/index`), or "" where it has
     // none: the start menu offers "Show documentation" only with one.
     docs: string,
@@ -58,9 +127,12 @@ export struct DesktopItem {
     name: string,
     // Drawn as a folder: real folders. Bundles are files here.
     folder: bool,
-    // Files' launcher: drawn as the folder too, its app's glyph inside the
-    // body, but never a drop target (it isn't `folder`).
+    // Files' launcher: drawn as the folder too, its app's icon (or, with
+    // none, its glyph) inside the body, but never a drop target (it isn't
+    // `folder`).
     launcher: bool,
+    // The launcher's Pebble icon ([338]), or "" for its glyph.
+    icon: string,
     // The Trash: drawn as a bin, empty or `full`.
     trash: bool,
     full: bool,

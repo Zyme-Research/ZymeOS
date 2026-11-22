@@ -69,11 +69,13 @@
 // opens the Keys sheet. Every key-down goes to Rust's one dispatcher
 // (src/keys.rs), F10 opening the menu bar; a control with a key names it
 // on hover. What the last thing done said is on the status line along the
-// bottom.
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+// bottom under Original, and under Tight bevel on the status rail
+// (`AppWindow`'s, [337]), in place of the tool, size, zoom and layers it
+// shows otherwise.
+import { Theme, AppWindow, SaveState, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZDocsMenu, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZToolKey, ZDocsMenu, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZMenuItem, ZSlider, ZSizeSheet, SizePreset, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 // A tool in the settings panel's TOOLBAR list ([105]), shared with Promise;
 // and the size sheet's presets ([223]), filled from Rust.
 export { ToolbarRow, ShapeTile, SizePreset, ZBrush }
@@ -354,50 +356,18 @@ component Greys inherits Rectangle {
     }
 }
 
-// A tool: its key large, its name small. Nothing runs out.
-component ToolTile inherits Rectangle {
+// A tool (`ZToolKey`): under Original its key large and its name small, as
+// it always was; under Tight bevel its Pebble icon in a tool key ([338]),
+// the active one solid ink, its name and key in the hover tip. Nothing
+// runs out.
+component ToolTile inherits ZToolKey {
     in property <ToolButton> tool;
-    out property <bool> hovered: touch.has-hover;
-    callback clicked();
-    // A right-click, at its point in the window ([265]).
-    callback menu(length, length);
 
-    height: 56px;
-    border-width: Theme.hairline;
-    border-color: root.tool.active ? Theme.ink : touch.has-hover ? Theme.line : transparent;
-    background: root.tool.active ? Theme.wash : transparent;
-    accessible-role: button;
+    key: root.tool.key;
+    name: root.tool.name;
+    active: root.tool.active;
     // Select's tile is named apart from the menu bar's Select.
     accessible-label: root.tool.group ? "Select tool" : root.tool.name;
-    accessible-action-default => { root.clicked(); }
-
-    VerticalLayout {
-        padding: 6px;
-        Text {
-            text: root.tool.key;
-            font-family: Theme.mono;
-            font-size: 18px;
-            color: Theme.ink;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: root.tool.name;
-            font-family: Theme.mono;
-            font-size: Theme.text-xs;
-            color: Theme.muted;
-            horizontal-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
 }
 
 // One folder in the settings panel: its name, the path and Choose…, and a
@@ -545,7 +515,18 @@ export component App inherits AppWindow {
     // layers or more show.
     in property <bool> can-merge-down;
     in property <bool> can-merge-visible;
+    // What the last thing done said, "" once something else is done.
     in property <string> status;
+    // The status rail ([337], `AppWindow`'s): what the last thing done
+    // said while it says something, else the tool in hand, the canvas's
+    // size, the zoom and how many layers; on the right, unsaved or saved,
+    // with the dot. A piece never saved and unchanged has neither.
+    rail-state: root.status != "" ? root.status
+        : root.layers.length == 0 ? root.tool-name
+        : root.tool-name + " · " + root.size-label + " · " + Math.round(CanvasState.zoom * 100) + "% · "
+            + root.layers.length + (root.layers.length == 1 ? " layer" : " layers");
+    rail-save: root.unsaved ? SaveState.unsaved : root.file-name != "Untitled" ? SaveState.saved : SaveState.none;
+    rail-place: root.rail-save == SaveState.unsaved ? "Unsaved" : root.rail-save == SaveState.saved ? "Saved" : "";
     // The Keys sheet is open, and what it lists; Mod's name ("Ctrl", "Cmd").
     in-out property <bool> keys-open;
     in property <[KeyRow]> key-rows;
@@ -1382,9 +1363,11 @@ export component App inherits AppWindow {
             HorizontalLayout {
                 // The tools.
                 VerticalLayout {
-                    width: 72px;
+                    // Tight bevel's tool keys ([338]); Original's tiles,
+                    // their names under their keys.
+                    width: Theme.bevel ? 40px : 72px;
                     padding: 8px;
-                    spacing: 4px;
+                    spacing: Theme.bevel ? 3px : 4px;
                     alignment: start;
                     for tool in root.tools: ToolTile {
                         tool: tool;
@@ -1929,10 +1912,10 @@ export component App inherits AppWindow {
 
                 }
             }
-            HRule { }
-
-            // The status line: what the last thing done said.
-            HorizontalLayout {
+            // Original's status line ([354]): what the last thing done said.
+            // Under Tight bevel it's on the status rail instead.
+            if !Theme.bevel: HRule { }
+            if !Theme.bevel: HorizontalLayout {
                 height: 24px;
                 padding-left: 16px;
                 padding-right: 16px;

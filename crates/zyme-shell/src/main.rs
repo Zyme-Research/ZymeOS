@@ -114,11 +114,20 @@ mod workspaces {
 
 /// An app as the start menu lists it, or as a taskbar cell; `pinned` is
 /// whether it's pinned to the taskbar (there, whether the cell is the pin).
+/// The look Settings keeps ([354]), as the shell's `Theme` names it.
+fn shell_look(look: zyme_settings::theme::Look) -> ThemeLook {
+    match look {
+        zyme_settings::theme::Look::Original => ThemeLook::Original,
+        zyme_settings::theme::Look::TightBevel => ThemeLook::TightBevel,
+    }
+}
+
 fn entry(app: &AppInfo, pinned: bool) -> AppEntry {
     AppEntry {
         id: app.id.as_str().into(),
         name: app.name.as_str().into(),
         glyph: app.glyph.as_str().into(),
+        icon: app.icon.as_str().into(),
         docs: app.docs.as_deref().unwrap_or_default().into(),
         pinned,
     }
@@ -135,7 +144,14 @@ fn foreign_entry(app_id: &str) -> AppEntry {
         .into_iter()
         .chain(letters.next().map(|c| c.to_ascii_lowercase()))
         .collect();
-    AppEntry { id: app_id.into(), name: word.into(), glyph: glyph.into(), docs: SharedString::new(), pinned: false }
+    AppEntry {
+        id: app_id.into(),
+        name: word.into(),
+        glyph: glyph.into(),
+        icon: SharedString::new(),
+        docs: SharedString::new(),
+        pinned: false,
+    }
 }
 
 /// The windows as they cross from a listener's thread to the UI's.
@@ -194,15 +210,43 @@ impl Surfaces {
         let bar = BarPanel::new()?;
         let taskbar = TaskbarPanel::new()?;
         let menu = MenuPanel::new()?;
-        // Heights come from the components, so the theme stays the one source.
-        let px = |length: f32| length.round() as u32;
+        // Heights come from the components, so the theme stays the one
+        // source; the look ([354]) first, as the bars' heights are its.
+        let look = shell_look(wallpaper::stored_look());
+        for theme in [wallpaper.global::<Theme>(), bar.global(), taskbar.global(), menu.global()] {
+            theme.set_look(look);
+        }
         placer.place(wallpaper.window(), Spec::wallpaper());
-        placer.place(bar.window(), Spec::top_bar(px(bar.get_surface_height())));
-        placer.place(taskbar.window(), Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())));
         placer.place(menu.window(), Spec::menu());
         // Power off and Restart are the session's alone (`power.rs`).
         menu.global::<ShellState>().set_power_shown(true);
-        Ok(Self::Panels { placer, wallpaper, bar, taskbar, menu })
+        let surfaces = Self::Panels { placer, wallpaper, bar, taskbar, menu };
+        surfaces.place_bars();
+        Ok(surfaces)
+    }
+
+    /// Gives the bars' layer surfaces the heights their components have in
+    /// the look now: at the start, and again when the look changes ([354]),
+    /// so the windows keep clear of the bars as they stand.
+    fn place_bars(&self) {
+        #[cfg(target_os = "linux")]
+        if let Self::Panels { placer, bar, taskbar, .. } = self {
+            use panels::Spec;
+            let px = |length: f32| length.round() as u32;
+            placer.place(bar.window(), Spec::top_bar(px(bar.get_surface_height())));
+            placer.place(taskbar.window(), Spec::taskbar(px(taskbar.get_surface_height()), px(taskbar.get_reserved())));
+        }
+    }
+
+    /// Puts the panels, the wallpaper and its icons with the bars, on the
+    /// output chosen as primary while it's present, else on the first
+    /// present ([372]). The window shape is one window wherever it is.
+    fn set_primary(&self, primary: Option<&str>) {
+        match self {
+            Self::Window(_) => {}
+            #[cfg(target_os = "linux")]
+            Self::Panels { placer, .. } => placer.set_primary(primary),
+        }
     }
 
     /// The wallpaper takes files dragged from other programs; `hook` hears
@@ -395,6 +439,8 @@ struct Shell {
     wallpaper_wanted: Cell<u64>,
     /// The theme's ground the windows were last given ([219]).
     ground: Cell<Option<[u8; 3]>>,
+    /// The look the surfaces were last given ([354]).
+    look: Cell<Option<zyme_settings::theme::Look>>,
     /// The bars' opacity in percent they were last given ([243]).
     bars: Cell<Option<u8>>,
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
@@ -862,6 +908,17 @@ impl Shell {
             let [r, g, b] = ground;
             self.surfaces.each_theme(|theme| theme.set_ground(slint::Color::from_rgb_u8(r, g, b)));
         }
+        // The look ([354]), at once on every surface, and the bars' layer
+        // surfaces their new heights.
+        let look = self.wallpaper.borrow().look();
+        if self.look.replace(Some(look)) != Some(look) {
+            self.surfaces.each_theme(|theme| theme.set_look(shell_look(look)));
+            self.surfaces.place_bars();
+        }
+        // The primary display ([372]): the panels go on it while it's
+        // present, else on the first output present.
+        let primary = self.wallpaper.borrow().primary();
+        self.surfaces.set_primary(primary.as_deref());
         let bars = self.wallpaper.borrow().bars();
         if self.bars.replace(Some(bars)) != Some(bars) {
             self.surfaces.each(|state| state.set_bars_opacity(f32::from(bars) / 100.0));
@@ -1058,8 +1115,8 @@ fn with(shell: &Weak<Shell>, act: impl FnOnce(&Shell)) {
     }
 }
 
-/// The compositor owns global shortcuts, so the session binds one (Ctrl+Space,
-/// say) to `pkill -USR1 -x zyme-shell`, and the start menu toggles.
+/// The compositor owns global shortcuts, so the session binds one (Super+Space)
+/// to `pkill -USR1 -x zyme-shell`, and the start menu toggles.
 #[cfg(unix)]
 fn toggle_start_on_signal(hop: Hop) {
     let mut signals = match signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1]) {
@@ -1188,6 +1245,7 @@ fn main() -> Result<(), PlatformError> {
         wallpaper: RefCell::new(wallpaper::Follower::new(zyme_settings::Store::open())),
         wallpaper_wanted: Cell::new(0),
         ground: Cell::new(None),
+        look: Cell::new(None),
         bars: Cell::new(None),
         wallpaper_worker,
         ending: Timer::default(),

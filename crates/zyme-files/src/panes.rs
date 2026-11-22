@@ -627,7 +627,10 @@ impl Panes {
 
     /// What a drop in pane `pane` on target `kind` number `index` means, for
     /// what the active pane is dragging (a drag starts with a press, which
-    /// makes its pane the active one). Places belong to no pane.
+    /// makes its pane the active one). Places and drives belong to no pane:
+    /// a drive's row (`kind` "drive", [371]) takes the files into its top
+    /// folder. A drive not mounted, or read-only, takes nothing, wherever
+    /// on it the drop lands, and the bottom bar says why.
     pub(crate) fn drop_onto(
         &mut self,
         pane: usize,
@@ -643,8 +646,28 @@ impl Panes {
             }
             return None;
         }
-        let target = if kind == "place" { self.active } else { pane };
-        let landing = self.panes.get(target)?.landing(kind, index)?;
+        if paths.is_empty() || !self.active().can_drag() {
+            return None;
+        }
+        let landing = if kind == "drive" {
+            let drive = self.drives.drives().get(index)?;
+            let Some(mount) = &drive.mount else {
+                let refused = format!("{} isn't mounted: click it in DRIVES to mount it", drive.name);
+                self.active_mut().error = refused;
+                return None;
+            };
+            Landing::Folder(mount.clone())
+        } else {
+            let target = if kind == "place" { self.active } else { pane };
+            self.panes.get(target)?.landing(kind, index)?
+        };
+        if let Landing::Folder(dest) = &landing
+            && let Some(drive) = self.drives.drives().iter().find(|drive| drive.read_only && drive.holds(dest))
+        {
+            let refused = format!("{} is read-only: right-click it in DRIVES to make it writable", drive.name);
+            self.active_mut().error = refused;
+            return None;
+        }
         self.active_mut().drop_onto(paths, landing, how)
     }
 

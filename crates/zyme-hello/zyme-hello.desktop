@@ -6,3 +6,4 @@ Exec=zyme-hello --window
 Terminal=false
 Categories=System;
 X-Zyme-Glyph=He
+X-Zyme-Icon=hello

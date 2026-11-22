@@ -6,3 +6,4 @@ Exec=zyme-deck
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Dk
+X-Zyme-Icon=deck

@@ -2747,6 +2747,23 @@ mod tests {
     // A first run's size, 4:5, what these tests' pieces are.
     use zyme_canvas::size::DEFAULT as SIZE;
 
+    /// Renders the window on Qt in each look ([354]), to compare Original with
+    /// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+    /// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-promise -- --ignored the_window_rendered_in_each_look`.
+    #[test]
+    #[ignore = "renders on Qt, by hand"]
+    fn the_window_rendered_in_each_look() {
+        if std::env::var("ZYME_LOOK_SHOT").is_err() {
+            return;
+        }
+        zyme_app::init("zyme-promise").expect("Qt");
+        let app = App::new().expect("window");
+        app.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+        let studio = studio_with_a_layer();
+        show(&app, &studio);
+        zyme_app::testing::render_each_look(&app, "promise");
+    }
+
     fn studio_with_a_layer() -> Studio {
         let mut studio = Studio::new(None, Remembered::open(None));
         land(&mut studio, [90, 90, 90, 255], 200);

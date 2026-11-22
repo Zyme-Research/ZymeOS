@@ -172,9 +172,11 @@ export global Drops {
     // The pane the drag started in (0 or 1).
     in-out property <int> from-pane;
     pure callback carries-files(data-transfer) -> bool;
-    // Let go in pane `pane` on target `kind` ("row", "place", "crumb",
-    // "pane") number `index`, with Ctrl (copy). Places belong to no pane.
-    callback dropped(int, string, int, data-transfer, bool);
+    // Let go in pane `pane` on target `kind` ("row", "place", "drive",
+    // "crumb", "pane") number `index`, with Ctrl (copy). Places and drives
+    // belong to no pane. True when it's copied: with Ctrl, or onto another
+    // drive ([371]), where a drop always copies.
+    callback dropped(int, string, int, data-transfer, bool) -> bool;
 
     // What a target offers while a drag is over it: nothing for a drag with
     // no paths, a move for the trash, else move, or copy with Ctrl.
@@ -189,8 +191,11 @@ export global Drops {
         return into-trash || !root.active ? DragAction.move : proposed;
     }
 
+    // A copy is answered as one, so no source deletes what it sent.
     public function drop(pane: int, kind: string, index: int, data: data-transfer, proposed: DragAction) -> DragAction {
-        root.dropped(pane, kind, index, data, root.active && proposed == DragAction.copy);
+        if root.dropped(pane, kind, index, data, root.active && proposed == DragAction.copy) {
+            return DragAction.copy;
+        }
         return root.active ? proposed : DragAction.move;
     }
 
@@ -1553,7 +1558,8 @@ component MetaLine inherits VerticalLayout {
         font-family: Theme.mono;
         font-size: Theme.text-xs;
         color: Theme.muted;
-        wrap: word-wrap;
+        // By character: raw XMP holds words (a base64 thumbnail) longer than the panel.
+        wrap: char-wrap;
     }
 }
 
@@ -1645,10 +1651,14 @@ component Inspector inherits VerticalLayout {
     padding: 16px;
     spacing: 10px;
 
-    // Everything above Pull scrolls where it is longer than the window.
-    Flickable {
+    // Everything above Pull scrolls where it is longer than the window, and
+    // never sideways: the viewport is the panel's width, so a long word
+    // (raw XMP, a URL) is wrapped or elided to it and cannot widen it (#599).
+    scroller := Flickable {
         vertical-stretch: 1;
+        content-width: self.width;
         VerticalLayout {
+            width: scroller.width;
             alignment: start;
             spacing: 10px;
 
@@ -1859,7 +1869,15 @@ export component App inherits AppWindow {
     in property <bool> can-up;
     in property <int> selected-count;
     in property <bool> can-paste;
+    // How many items and what's selected, or a note in their place: on the
+    // line along the bottom under Original.
     in property <string> status;
+    // The status rail's two under Tight bevel ([337], `AppWindow`'s): the
+    // status with the space free after it, and where the active pane is.
+    in property <string> rail-status;
+    in property <string> place;
+    rail-state: root.rail-status;
+    rail-place: root.place;
     in property <string> error;
     // Pick mode: `zyme-files --pick`, which is how apps choose a file.
     in property <bool> picking;
@@ -2460,8 +2478,13 @@ export component App inherits AppWindow {
                             }
                             if root.drives-open: VerticalLayout {
                                 spacing: 2px;
+                                // A drop on one goes into its top folder,
+                                // boxed in ink as a place is ([371]).
                                 for drive[index] in root.drives: PlaceRow {
                                     name: drive.name;
+                                    accepts: !root.picking;
+                                    kind: "drive";
+                                    index: index;
                                     dim: !drive.mounted;
                                     ejectable: drive.mounted;
                                     count: drive.read-only ? "read-only" : "";
@@ -2694,10 +2717,12 @@ export component App inherits AppWindow {
                     }
 
                     // A failure is the one thing in the alarm hue, and it stays
-                    // until the next action replaces it.
+                    // until the next action replaces it. What's selected is
+                    // here too under Original, and on the status rail under
+                    // Tight bevel ([337]).
                     Text {
                         horizontal-stretch: 1;
-                        text: root.error != "" ? root.error : root.replacing != "" || root.asking != "" ? "" : root.status;
+                        text: root.error != "" || Theme.bevel ? root.error : root.replacing != "" || root.asking != "" ? "" : root.status;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
                         color: root.error != "" ? Theme.alarm : Theme.muted;

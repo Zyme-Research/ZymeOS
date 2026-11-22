@@ -12,6 +12,431 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [372] #649 — Shell: the bars go on the display chosen as primary (21 November 2026)
+
+**What:** In `--panels` the top bar, the taskbar, the start menu and the wallpaper go on the output named by `settings.json`'s `displays.primary` while it's present, else the first output present, and move back when it returns; a change in Settings ▸ Displays applies on the shell's 500 ms tick, with no restart.
+
+**Where:** `feature/372-bars-on-primary-display`
+
+**Choices:**
+- The outputs are learned from the `wl_output`s smithay-client-toolkit already tracks on the panels' own connection (names from `wl_output` v4 / `xdg-output`), not Wayfire's IPC: a layer surface takes a `wl_output` object, and the connection already hears outputs come and go. One round trip at start names them before the first panel maps.
+- A layer surface can't change output, so a shown panel on the wrong output (or closed with its output) has its surface made again on the home; its Slint window is untouched and the configure gives the new size and scale. A hidden start menu maps there when next opened.
+- The wallpaper and the desktop icons follow the primary with the bars (one set on one output): the bars' frost is cut from the wallpaper at its size and the icons' cells are saved for one screen. What the other display shows stays #399's.
+- `displays.primary` is read through `zyme_settings::displays::Displays` on the wallpaper's existing follower; `panels::home` is the pure choice (the primary while present, else the first in the compositor's order) and is what the tests drive.
+- The 15-second Keep countdown gets no special case: choosing the primary isn't risky, a new mode on the home only resizes the bars, and an output turned off and reverted moves them away and back as the outputs present say.
+
+**Files:** `crates/zyme-shell/src/panels.rs`, `crates/zyme-shell/src/wallpaper.rs`, `crates/zyme-shell/src/main.rs`, `crates/zyme-shell/Cargo.toml` (0.30.0), `Cargo.lock`, `core/shell.md`, `apps/settings.md`, `components.md`
+
+
+## [371] #648 — Files: drop files onto a drive in DRIVES, and a drop across drives copies (21 November 2026)
+
+**What.** A mounted drive's row in DRIVES takes a drop into its top folder, and every drop in Files now moves on one drive (Ctrl copies) but copies across drives, Ctrl or not. A read-only or unmounted drive refuses the drop, and the bottom bar says why.
+
+**Where.** `fix/371-files-drop-on-drive`
+
+**Choices.**
+- "Different drive" means a different device id (`st_dev`). Each dragged thing is checked as itself, not through a link (so a link counts on its own filesystem, and a drive's top folder counts as the drive). That id is compared with the landing folder's, after links are resolved. The rule is `zyme_filing::ops::drop_how`, which the desktop can use too. One thing from another drive makes the whole drop a copy. Where a device can't be read (off Unix), a drop moves as before.
+- The desktop's own drops still move as before (zyme-shell is untouched). This narrows a [decided] item in `core/drag-and-drop.md` §2 (#41, drops from outside move), as the issue asks. The item is amended in place.
+- `Drops.dropped` now returns whether the drop copied, and the window answers the source with a copy. That way no Qt source takes the drop as leave to delete the originals.
+- A drop onto a drive that isn't mounted is refused ("… isn't mounted: click it in DRIVES to mount it") rather than mounting it. A read-only drive refuses a drop on its row and on any folder on it, with its usual words.
+- In tests, Browser holds the device lookup as a `fn` field (`ops::device`, or a stand-in), so the cross-drive case runs on temporary folders.
+
+**Files.** `crates/zyme-filing/src/ops.rs`, `crates/zyme-files/src/{browser,panes,wire,tests}.rs`, `crates/zyme-files/ui/app.slint`, both `Cargo.toml`s (zyme-files 0.34.0, zyme-filing 0.8.0), `Cargo.lock`, `apps/files.md`, `core/drag-and-drop.md`, `components.md`
+
+## [365] #630 — Orb: Tight bevel, the panel as bevel controls and a status rail (21 November 2026)
+
+**What:** Under Tight bevel, Orb's status rail now carries the picture count, the look in use (a preset's name, DEFAULT LOOK or OWN LOOK) and the folder's name, with any status shown in its place, as Z's and Files' rails do. The keys hint sits in a hint channel. [363] had already done the frame, the bevel widgets and the outlined chosen row; Original renders pixel-identical to [363].
+
+**Where:** `feature/365-orb-tight-bevel`
+
+**Choices:**
+- The rail's left side shows the status while there is one, and otherwise `N PICTURES · <look>`. The look is the first preset (by name) that the current look matches exactly, else DEFAULT LOOK (the source's, which R restores), else OWN LOOK. The right side shows the folder's last step (`~` for home); the panel's Folder row still shows the whole path. There is no save dot, because Orb has no document.
+- Under Tight bevel the status lives only in the rail, so the floating status sheet over the wall is drawn under Original only, as with Z's and Brush designer's status lines.
+- Under Tight bevel the keys hint sits in a `ZChannel`, following the spec's "Channel (… hints …)". Under Original it keeps the muted lines.
+- The rail text is computed in `Orb::rail_state` / `rail_place` (plus `panel::folder_name`) and tested without a window, so the window and `--screenshot` share it.
+- `core/tight-bevel.md` §2's [decided] line said "Gallery and Orb are outside it". With the author's approval of [363] and [365] I rewrote it in place: only Gallery is outside (its move is parked, [364]), and Orb is inside since [363] and [365].
+
+**Files:** `crates/zyme-orb/ui/app.slint`, `crates/zyme-orb/src/{orb,panel,window,shot}.rs`, `crates/zyme-orb/Cargo.toml` (0.9.0), `Cargo.lock`, `apps/orb.md`, `components.md`, `core/tight-bevel.md` (one line)
+
+Headless renders of each look (Qt offscreen, the ignored `the_window_rendered_in_each_look`) were made on the build host but could not be attached from the CLI.
+
+## [363] #628 — Orb: into Slint, its menus in the design system's type and widgets (21 November 2026)
+What: Orb is a Zyme window (Slint on Qt through `zyme_app::init`); its wall is drawn by wgpu off-screen and handed to Slint as a picture each frame, its Tab panel is `ZSlider`s, a `ZField` and preset rows, its right-click menu `ZMenu`; the bitmap face is gone.
+The off-screen route is clearly slower on the build host (Orb's frame 2.4 ms where it was 0.6–1.8, plus Qt's paint of the picture, about 4–5 ms each time it paints, `apps/orb.md` §6); the author accepted the cost on 21 November 2026, and the reference machine's measurement is still owed.
+Where: feature/363-orb-into-slint
+Choices:
+- The frame is read back on the CPU into two `SharedPixelBuffer`s used in turn and handed over as premultiplied RGBA (opaque), not shared as a wgpu texture: Qt has no wgpu surface, and Slint's texture import exists only on the femtovg-wgpu winit fallback.
+- The panel lies over the wall's top-left corner (Tab doesn't resize the wall), as a layout so the window's minimum follows it; every control is a `ZSlider` (a value in a range, which a jog strip doesn't hold), the chosen row a wash under Original and an ink outline under Tight bevel.
+- Frames are paced by Slint timers now there's no swapchain: events coalesced into a frame at most every 8 ms, drift a frame every 16 ms; `--bench` reports the frame and frame to frame (which holds Qt's paints), and `--screenshot` is the window taken from Slint (`QT_QPA_PLATFORM=offscreen` with no display).
+- Wayfire no longer keeps its own bar on Orb (`zyme_settings::title_bars::KEEP_WAYFIRES`, Settings 0.33.0, `core/title-bar.md`): an `AppWindow` app draws its own, and Orb would otherwise have two.
+- `unsafe_code` is denied rather than forbidden, and Slint's generated module is let unwrap, since the generated code allows both for itself.
+Files: crates/zyme-orb/ (ui/app.slint, build.rs, src/window.rs, src/gpu.rs, src/panel.rs, src/orb.rs, src/shot.rs, src/bench.rs, src/render.rs, src/mesh.rs, src/look.rs, src/main.rs, src/font.rs removed, docs/orb/index.md, Cargo.toml), Cargo.lock, crates/zyme-settings/src/title_bars.rs, apps/orb.md, components.md, core/title-bar.md
+
+
+## [358] #611 — Deck: the Plinth at the Coda, as a flat presentation (21 November 2026)
+
+**What:** When the Coda lands, Deck's canvas area gives way to Zyme Draw's Plinth, flat: the finished piece large on a plain ground, C leafing back through the states each commit kept, with Zyme Draw's FINISHED panel beside it (Saved to:, the path, Open output folder, Start a new composition / Enter). Leaving returns to the opening grid of a new composition, as Zyme Draw's restart does.
+
+**Where:** `feature/358-deck-plinth`
+
+**Choices:**
+- States are kept as raw 960 px copies (the finished piece's plate 1500 px), not Zyme Draw's full-size JPEGs: `image` has no JPEG encoder enabled here, and that keeps a 20-commit session near 60 MB with no new feature or dependency.
+- The ground is the pasteboard, as Deck's grids over the canvas use; the piece is fitted at 1/1.2 of the area, the size Zyme Draw's camera opens on (1.2 × the fit distance). Face on, a box's depth edges are never seen, so there is no border.
+- Open output folder runs `zyme-files` on the folder written into (Nodes' way, copied into `main.rs`); a failure is said in the notice rather than swallowed as Zyme Draw's fetch does, as Deck reports Docs failing.
+- The Plinth owns the keys while it shows: Enter starts a new composition (Zyme Draw's COMPLETE binding), C (no Ctrl/Alt) leafs, the canvas under it takes no key, pointer or wheel. Not while the export is still being written, as before.
+- The thumbnail sits in the panel's scrolling area at a fixed 200 px tall (Zyme Draw's is up to 40vh; a window-relative height made a Slint layout binding loop).
+
+What the 3D carried that the flat view cannot: orbiting the piece as an object (grab to turn), its stretcher-bar edge in the UI grey seen at an angle, scroll to zoom into detail and right-drag to pan, the damped camera's drift, and the lossless master on the face.
+
+**Files:** `crates/zyme-deck/src/studio.rs`, `crates/zyme-deck/src/main.rs`, `crates/zyme-deck/src/tests.rs`, `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/docs/deck/index.md`, `crates/zyme-deck/Cargo.toml` (0.6.0), `Cargo.lock`, `apps/deck.md`, `components.md`
+
+Offscreen render (`the_plinth_rendered_in_each_look`): the piece on the Plinth with "C: step through earlier states" at the foot and the panel naming `deck-<stamp>.png`'s path, and leafed to "state 1 of 7 · the opening", in Original, Original with the bar, and Tight bevel.
+
+## [357] #610 — Deck: the deck editor, as Zyme Draw's (21 November 2026)
+
+**What.** Zyme Draw's deck editor, ported from `DeckEditor.jsx`. The opening page's Deck editor button opens it. Inside, you build a deck of 12 to 20 cards from the pool, save it to `deck.json`, and use it; Begin session then deals it. The house deck deals exactly as before when nothing is edited.
+
+**Where.** `feature/357-deck-editor`, onto `burn/2026-11-19-tight-bevel`.
+
+**Choices.**
+- **Unbuilt cards follow `cardAvailability.js`.** The pool lists all 23 designs. A card Deck hasn't built is treated the way Zyme Draw treats a card its machine can't run: dimmed, tagged "not on this machine", with + disabled. A deck that holds one (only possible by carrying in a saved deck) is turned back to the editor at Begin, with Zyme Draw's notice. Its explanatory note is my own wording: "Not built in Deck yet, so it can't be dealt here." Zyme Draw's default note talks about a missing service, which isn't true here.
+- **Storage and choice are Zyme Draw's.**
+  - Saved decks go under `decks` in `deck.json`. The whole list is rewritten on every save or delete, and cleaned the way `POST /api/decks` cleans it: at most 50 decks, names cut to 60 characters, at most 9 copies per line.
+  - The chosen deck is held only for the run, as in `App.jsx`, so Deck always opens on the house deck.
+  - "House deck" is Deck's own 13 built cards, and Use this deck recognises the house deck by its counts, as `sameSpec` does.
+- **How a custom deck is dealt.** Begin calls `Session::redeal` with the session's next seed, and only when the chosen spec differs from the session's current one. So:
+  - a seed still replays a session with a custom deck;
+  - the house path takes exactly the same random draws it took before (a window test checks this);
+  - the cap and the floor stay out of `deck`, as in `deck.js`.
+- **The room sits over the opening page.** Typed folder text survives a visit to the editor; in Zyme Draw, Setup remounts and loses it. Other details:
+  - The count line stays at the top while the pool scrolls, as Zyme Draw's sticky count does.
+  - The guide link opens a new Docs page, `deck/editor`.
+  - The editor has no keys, so Enter there never triggers Begin.
+- **Not ported:**
+  - the card zoom when a face is clicked (Deck has no zoom yet);
+  - the dashed border of an unavailable card (Slint can't draw dashes, so the card is only dimmed);
+  - Zyme Draw's shorter muted "(n)" after a saved deck's name (Deck shows "name (n)" as one line).
+  - Version 0.5.0.
+
+**Renders.** These are offscreen Qt renders from `the_editor_rendered_in_each_look`, in Original, Original with the bar, and Tight bevel. I looked at them but couldn't attach them from the CLI. They show:
+- **The editor as it opens:** ← back, guide, "Deck editor", the subtitle, "14 of 20 cards · minimum 12", House deck, and the pool. Each card has its face (or its name for unbuilt cards), the description and its stepper; unbuilt cards are dimmed and tagged.
+- **Scrolled:** the count line stays at the top over the pool.
+- **The whole page:** Searcher, Skim and Delay tagged "deck card", the saved list showing "bright (14)" with Load and Delete, the name field with Save deck, and Use this deck.
+- **The opening page after Use:** "bright · 14 cards" with the Deck editor button in the 2 : 1 row.
+- **Turned back (Tight bevel):** the Cure notice, "11 of 20 cards · minimum 12 Too few…" with a strong rule, and the emptied cards dimmed.
+
+**Files.** `crates/zyme-deck/`:
+- new: `src/editor.rs`, `src/editor/tests.rs`, `docs/deck/editor.md`
+- changed: `src/deck.rs` (`spec`, `redeal`), `src/deck/tests.rs`, `src/studio.rs`, `src/main.rs`, `src/opening.rs`, `src/opening/tests.rs`, `src/lib.rs`, `src/tests.rs`, `ui/app.slint`, `docs/deck/index.md`, `docs/deck/opening.md`, `Cargo.toml` (0.5.0)
+
+Outside the crate: `apps/deck.md` §3 and §4, `components.md` (Deck's row), `Cargo.lock` (Deck's version).
+
+
+## [355] #608 — Modes: Floating and Tiled, tiling on or off, live (21 November 2026)
+
+**What:** Tiled loads Wayfire's `simple-tile` through the generated config, and on a change of mode the follower tiles or floats the open windows over the IPC socket. Settings ▸ Windows & keys gets the Floating / Tiled choice, and Hello's step no longer says the choice is only remembered. Not yet seen in a running session.
+
+**Where:** `feature/355-modes`
+
+**Choices:**
+- The open windows are moved through `simple-tile/set-layout` (new `zyme_settings::tiling`), because the plugin can't do it alone. Its `init` tiles nothing already open, and its `fini` leaves tiled windows unable to move. So the follower floats the windows before writing the file that unloads the plugin. It tiles them after writing the file that loads it, waiting up to 5 s for the plugin to answer. The session starting moves nothing.
+- The IPC client lives in `zyme-settings` (behind `cfg(unix)`, with a stub elsewhere) next to `Regenerate`, so no new dependency is needed. Its framing repeats the shell's `workspaces.rs`.
+- `simple-tile`'s own keys (Super+T, H, L, J, K) are set to `none`, not left empty: wf-config 0.9.0 reads an empty value as invalid and keeps the default. There are no gaps and no animation, and the preview colours are `[move]`'s.
+- Super+drag is `[move] activate = <super> BTN_LEFT`, the plugin's default written out, plus `simple-tile`'s `button_move` for a tiled window. That one pair is allowed in the test that no activator is bound twice, which now checks both modes, because each plugin refuses the other's windows. Super+right-drag (`button_resize`) matches `resize`'s default.
+- The mode row sits in the WINDOWS section of Windows & keys, above NEW WINDOWS. Restore defaults leaves it alone, as it leaves placement. Versions: `zyme-settings` 0.32.0 and `zyme-session` 0.20.0. Hello's version is unchanged, since only its text changed.
+
+**Files:** `crates/zyme-settings/src/{tiling.rs (new), mode.rs, wayfire.rs, keys.rs, keys_page.rs, lib.rs, tests.rs}`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/docs/settings/index.md`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-session/{wayfire.ini, src/main.rs, Cargo.toml}`, `crates/zyme-hello/src/welcome.rs`, `crates/zyme-hello/docs/hello/index.md`, `apps/settings.md`, `apps/hello.md`, `core/distro.md`, `decisions-log.md`, `components.md`, `Cargo.lock`
+
+## [366] #631 — Desktop: the folder and the Trash in Tight bevel (21 November 2026)
+
+**What:** Under Tight bevel the desktop draws the approved flat 48px folder, Files' launcher and Trash (empty and full), their seams cut through to the wallpaper; Original is unchanged.
+
+**Where:** `fix/366-desktop-icons-tight-bevel`
+
+**Choices:**
+- Seams as real holes: `build/gen-icons` writes each source SVG (`ui/icons/desktop/*.svg`, seams `#1A1A1A` as Paper gives them) out again as a mask (`ui/icons/desktop/cut/`: ink white, seams black, in the source's order) and `ZDesktopIcon` draws it as an `Image` coloured the ink. The Pebble `IconLayer` route paints cut-outs in a colour, and the full Trash's seams cut through shapes beneath them, so no polygon booleans were needed (stdlib Python, no new dependencies).
+- Asset names `folder`, `folder-files`, `trash`, `trash-full`; the shell picks `folder-<icon>` for a launcher when `ZDesktopIcons.known` has one, else the bare folder.
+- Files' launcher composed as a fourth source SVG: the folder plus `apps/files.svg`'s three paths in a `<g>` at the given transform, the first and last paths (the back ring and the front pebble) as seams, the middle (the ground halo) as ink.
+- Under Tight bevel the launcher's 20px Pebble icon in a hairline folder ([354]) is replaced by `folder-files`; Original keeps its `Fi` glyph and hairline drawings.
+- `ui_tests::the_shell_rendered` gains a `desktop` shot (launcher, Trash empty and full, a folder, a selected folder, on a blue wallpaper) in both looks. Versions: zyme-shell 0.29.0, zyme-app 0.42.0 (new `ZDesktopIcon`).
+
+**Files:** `build/gen-icons`, `crates/zyme-app/ui/icons/desktop/{folder,folder-files,trash,trash-full}.svg`, `crates/zyme-app/ui/icons/desktop/cut/*.svg` (generated), `crates/zyme-app/ui/icons.slint` (generated), `crates/zyme-app/Cargo.toml`, `crates/zyme-shell/ui/desktop-icons.slint`, `crates/zyme-shell/src/ui_tests.rs`, `crates/zyme-shell/src/desktop.rs` (a comment), `crates/zyme-shell/Cargo.toml`, `Cargo.lock`, `core/shell.md`, `components.md`
+
+
+## [361] #626 — Session: a launch key for every app but Hello (21 November 2026)
+
+**What:** every app in the start menu but Hello now has a Super+letter launch key in the session's base `[command]` (`zyme-session` 0.19.0), each a row in Settings ▸ Windows & keys that changes like Files', Terminal's and Z's (`zyme-settings` 0.31.0). A test over the generated config holds every activator to one bind.
+
+**Where:** `fix/361-launch-keys`
+
+**Choices:**
+- The issue's table as written: no letter clashed with a session bind or with a default of any Wayfire plugin the base loads (`wm-actions`, `move`, `resize` and the rest bind no Super+letter; `grid`'s and `vswitch`'s defaults are already blanked), so no letter changed. Super+B Brush Designer, D Deck, G Gallery, H Docs, I Impress, L Look, M Matte, N Nodes, O Orb, P Promise, S Settings, V Viz, W Write, X Shotgun; E, T, Z unchanged.
+- The fourteen new rows sit right after Open Z, in alphabetical order by app name, so the three existing rows keep their places.
+- Row names follow the start menu's (`Open Brush Designer`, as its `.desktop` Name), ids and Wayfire keys the crate's slug (`brush_designer`, `binding_brush_designer`); each command is the binary its `.desktop` Exec names, no arguments.
+- A second test walks every `crates/*/zyme-*.desktop` with `X-Zyme-Glyph` (what the start menu offers) and fails if one but Hello lacks a launch bind, so a new app can't ship without a key.
+- Tests that moved binds onto letters now taken (Super+S for the start menu, Super+W for Close window's second key) use free ones (Super+A, Super+C); [360]'s "start_second is written nowhere" check counts Super+S once, as Settings'.
+
+**Files:** `crates/zyme-session/wayfire.ini`, `crates/zyme-session/Cargo.toml`, `crates/zyme-settings/src/keys.rs`, `crates/zyme-settings/src/keys_page.rs`, `crates/zyme-settings/src/tests.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-settings/docs/settings/index.md`, `core/distro.md`, `apps/settings.md`, `components.md`, `Cargo.lock`
+
+
+## [323] #564 — Orb: auto-orbit, the wall drifting on its own at a speed set in the panel (21 November 2026)
+
+**What:** An eighth control, `orbit` (0–200 px/s, 0 off and the default), sets the wall drifting under the lens the way it was last dragged or scrolled; O toggles it, keeping the speed. The pointer holds it; at 0 the loop sleeps as before.
+
+**Where:** `feature/323-orb-auto-orbit`
+
+**Choices:**
+- Speed is in logical pixels a second (× the window's scale factor), so a HiDPI window drifts as fast to the eye; the panel shows the bare number (no room for a unit by the bar).
+- O works with the panel open or closed (a letter while a name or path is typed); off remembers the speed O turned off, on with none starts at 20.
+- The direction is the whole drag's, from where the press began to where it was let go, not its last few pixels, which wobble as a hand stops; a scroll's own direction otherwise.
+- The step is held to 50 ms and is 0 on the first frame after a pause; no next frame is asked for while the surface gives no texture (a hidden window), so it never spins or jumps.
+- Held only by a press on the wall, a bar being dragged or the menu open (a press elsewhere in the panel doesn't hold it), as the spec lists.
+
+**Files:** `crates/zyme-orb/src/look.rs`, `src/orb.rs`, `src/window.rs`, `src/panel.rs`, `src/main.rs`, `crates/zyme-orb/docs/orb/index.md`, `crates/zyme-orb/Cargo.toml` (0.7.0), `Cargo.lock`, `apps/orb.md`, `components.md`
+
+## [362] #627 — Orb: the space between cells is black; the Ground controls go (21 November 2026)
+
+**What:** Reverts [345]: the ground between and beyond Orb's cells is black in every theme and both looks; the panel's hue, sat and light rows, `--set ground-*` and the theme following go. An `orb.json` carrying `ground-*` values loads, and the next save drops them.
+
+**Where:** `fix/362-orb-black-ground`
+
+**Choices:**
+- Done as a `git revert` of [345] (ed0fae6) and its [354] test follow-up (2a951b1), so the render, shader and window code are byte for byte what they were before [345], and a default `--screenshot` frame with them.
+- `src/theme.rs` is gone (nothing else in Orb read the theme), and with it Orb's `zyme-settings` dependency; `Cargo.lock` loses that line. Nothing in `crates/zyme-settings` was added for [345], so nothing there changes.
+- Old `ground-*` keys need no migration: `Look::from_json` reads only the seven controls, and `keep_look` and the presets' store write whole objects, so the keys go on the next save. A test holds this.
+- Version 0.6.0 (not back to 0.4.0), so apt sees it as newer than [345]'s 0.5.0.
+- The "why" (black reads as depth and scale) is a new bullet in `apps/orb.md` and two sentences in `docs/orb/index.md` under Moving; the controls table simply lost its Hue/Sat/Light row and "The ground" section.
+
+**Files:** `crates/zyme-orb/{Cargo.toml, docs/orb/index.md, src/cells.wgsl, src/look.rs, src/main.rs, src/mesh.rs, src/orb.rs, src/panel.rs, src/render.rs, src/window.rs}`, `crates/zyme-orb/src/theme.rs` (removed), `Cargo.lock`, `apps/orb.md`, `components.md`
+
+
+## [360] #625 — Session: Super+Space is the start menu's only key, in every mode (21 November 2026)
+
+What: the base binds the start menu to `<super> KEY_SPACE` alone; Ctrl+Space and the lone Super tap are gone, and Super does nothing on its own in Floating or Tiled. Reverses [decided] [216] (#363) and the Ctrl+Space default; `decisions-log.md` records the ruling and amends [355] (#608): a mode doesn't set the start menu's key.
+
+Where: `fix/360-super-space-start-menu`
+
+Choices:
+- Settings' second start-menu row (`start_second`) goes entirely, and so does `Combo`'s modifier-alone form (an empty key, `<super>`): it existed only for the lone tap, and nothing else could make one. `Combo::parse("<super>")` is now `None`; the capture still waits on a modifier for its key.
+- An older `settings.json`: a saved `start` (Ctrl+Space or any other) stays the person's choice; a saved `start_second` is no bind now and is written nowhere. One with nothing saved gets Super+Space. A test holds both.
+- Ctrl+Space is no longer the session's own, so the page now warns of it like any bare Ctrl key; Ctrl+Q stays the one exception.
+- Hello's mode step says "In either, Super+Space opens the start menu." in its body, and the two choices drop their key hints, so neither mode names a key.
+- Versions: `zyme-settings` 0.30.0 and `zyme-session` 0.18.0 (behaviour changed); `zyme-hello` and `zyme-shell` keep theirs (a line of text and comments only). Dated history (`decisions-log.md`'s older entries, `core/distro.md`'s 13 October test note) keeps the keys it tested then.
+
+Files:
+- `crates/zyme-session/wayfire.ini`, `crates/zyme-session/Cargo.toml`
+- `crates/zyme-settings/src/keys.rs`, `src/keys_page.rs`, `src/mode.rs`, `src/tests.rs`, `ui/app.slint`, `docs/settings/index.md`, `Cargo.toml`
+- `crates/zyme-hello/src/welcome.rs`, `docs/hello/index.md`
+- `crates/zyme-shell/src/main.rs`, `ui/start-menu.slint`, `docs/shell/start-menu.md`
+- `core/shell.md`, `core/distro.md`, `apps/settings.md`, `apps/hello.md`, `components.md`, `decisions-log.md`, `Cargo.lock` (the two version lines), `vm/README.md` (the live session's start key)
+
+
+## [356] #609 — Deck: the opening page and Setup, as Zyme Draw's (21 November 2026)
+
+**What.** Deck now opens on Zyme Draw's Setup page: input and output folders (checked with `validateFolder`'s rules and words, written to Deck's `io.json` entry only when both pass), card face sets, the deck line and Begin session (Enter too). "← setup" in the panel goes back to it from anywhere in a session, and from a finished piece.
+
+**Where.** `feature/356-deck-opening-page`, onto `burn/2026-11-19-tight-bevel`.
+
+**Choices.**
+- **One page, not a start page with Setup behind it.** In Zyme Draw, `App.jsx` opens straight on `Setup.jsx` (after the ML step), so that page is the opening page. "← setup" abandons with no confirm, as Zyme Draw's does. Start a new composition stays at the end, also as Zyme Draw has it.
+- **Where Deck departs, and why.**
+  - Zyme Draw lets the input folder be an http(s) URL (`image-source.js`). Deck can't do that yet: `zyme_io::Draw` reads only local folders, and a remote one needs a draw in `zyme-io` and a `ureq` dependency, both outside this issue. Deck refuses a URL with Zyme Draw's own words for a local-only folder.
+  - The guide sheet opens Docs at the new `deck/opening` page, and its link says "How Deck works", since the app is named Deck.
+  - The page's ZYME mark is the card back's.
+  - There's no "Checking…" step: the check runs on the spot.
+  - The ML row and `MlSetup.jsx` are left out, because Deck downloads nothing first.
+  - The Foundry door and the deck editor's button are left out until [357] and [359].
+  - The pull server isn't on the page: Zyme Draw's Setup has none, and Deck draws only from a folder.
+- **Card faces are stored in Deck's settings file.** The folder and the active set go under `faces` in `deck.json` (Zyme Draw kept the set in `localStorage`). A set's faces are worn in the order `cardArtSources` walks them: the set's copy face, its first face, then the built-in faces. The Active set select is a button that opens a `ZMenu`.
+- **How paths are read.** A relative path is taken from Home (Zyme Draw resolved it from its server's working directory). "Writable" is checked by writing a probe file and deleting it, since Rust has no `access(W_OK)`.
+- **The version is now 0.4.0**, because Deck's behaviour on start changed.
+
+**Renders.** These are offscreen Qt renders from `the_opening_rendered_in_each_look`, in Original, Original with the bar, and Tight bevel. I looked at them but couldn't attach them from the CLI. They show:
+- **The opening page:** the ZYME mark, CHOOSE YOUR FOLDERS, the guide link, the three folder fields with Browse…, the deck line "House deck · 13 cards", Begin session and the footnote.
+- **Setup:** a card faces folder taken, "charcoal (1)" chosen as the active set, and "Folder does not exist." under an output folder that Begin refused.
+
+**Files.** `crates/zyme-deck/` (`src/opening.rs` and `src/opening/tests.rs` new; `studio.rs`, `main.rs`, `faces.rs`, `lib.rs`, `tests.rs`, `ui/app.slint`, `docs/deck/opening.md` new, `docs/deck/index.md`, `Cargo.toml` 0.4.0), `apps/deck.md` §3 and §4, `components.md` (Deck's row), `Cargo.lock` (Deck's version).
+
+## [354] #607 — Look: a switch between Original and Tight bevel, so the branch can merge to master (20 November 2026)
+
+**What.** One setting, `theme.look` (`"original"` or `"tight-bevel"`, absent Original), chosen in Settings ▸ Background & Themes (APPEARANCE, above the theme); with nothing stored every app and the shell draw exactly as `master` does, and Tight bevel is everything [335]–[353] built, icons included. Open apps and the shell follow a change at once; only whether a window is frameless waits for it to reopen.
+
+**Where.** `feature/354-look-switch`, onto `burn/2026-11-19-tight-bevel`.
+
+**Why this structure.** The look is a property of `zyme-app`'s `Theme` global (`Theme.look`, `Theme.bevel`), and every measure and shade the two looks disagree on is read from it inside `zyme-app` (`Theme.corner`, `Theme.edge`, the sheets' shadow, `TitleBar.height`/`button`, the canvas well) or the shell's `Metrics`, so apps keep using `AppWindow` and the shared controls and never name a look. Where a component's structure differs (the frame, the tool key's tile, a slider's track, the shell's bars, taskbar and start menu) it branches on `Theme.bevel` inside, its Original side being master's markup. Slint gives each window its own copy of a global that only the app's generated code can name, so `zyme-app` tells `AppWindow` through a second hidden touch area (as the title bar's switch already does) and `AppWindow` hands it to its `Theme`; `theme::follow`, which every app already calls, reads and follows the setting, so no app gained a line. Only appearance is gated: behaviour fixes from this run hold in both looks ([346]'s inspector width, [347], and [351]'s reveal, which the start menu now shares through one `ListScroll`). App crates branch only where they fill the status rail (Z's and Brush designer's status line, Files' bottom bar) or size their tool column (Z, Promise). Proved by offscreen renders of Z (and its keys sheet), Files, Settings, Terminal, Brush designer, Promise, Hello and the shell, against renders from `master`: pixel-identical at rest but for Settings' new row (after arrow keys the Original start menu now keeps the picked row in view, where master scrolled it away).
+
+**Choices.**
+- The setting sits in the `theme` area as `look` (`zyme_settings::theme::Look`, mirrored by `zyme_app::look::Look`), written only once chosen; the Slint enum is `ThemeLook`, as Look and Viz already name a `Look`.
+- OWN TITLE BARS keeps one switch whose default is the look's: off under Original (master's), on under Tight bevel (whose frame is the bar); the session's base `wayfire.ini` is master's again (`ignore_views = none`) and the generated config writes the line whenever the switch is on.
+- Settings' row is named APPEARANCE (the logo's own LOOK row is further down), a pair of buttons with one line under it: "Open windows change at once. Their title bars change when they're opened again." It pushes the logo's LOOK row and the recent pictures past the page's foot at 760 × 460; the reach test now checks those after a scroll.
+- `ZToolKey` draws master's 56px tool tile under Original (the key large, the name under it), so Z and Promise only switch their column's width; Files keeps master's `status` for its bottom bar and gets a separate `rail-status` (with the free space) for the rail.
+- `assert_fits_at_minimum` now checks every window in both looks, bar off and on; each app has an ignored `the_window_rendered_in_each_look` render (`zyme_app::testing::render_each_look`, `ZYME_LOOK_SHOT`), and tests the branch rewrote for Tight bevel's sizes run in both looks.
+
+**Files.** `crates/zyme-app` (`src/look.rs`, `theme.rs`, `title_bar.rs`, `testing.rs`, `ui/theme.slint`, `ui/controls.slint`, `ui/canvas.slint`), `crates/zyme-settings` (`theme.rs`, `title_bars.rs`, `wayfire.rs`, `background_page.rs`, `ui/app.slint`, tests, docs page), `crates/zyme-shell` (`ui/*.slint`, `src/main.rs`, `panels.rs`, `wallpaper.rs`, `ui_tests.rs`, docs pages), `crates/zyme-session/wayfire.ini`, Z, Promise, Files and Brush designer (`ui/app.slint`, tests), Terminal's and Hello's tests (the render), `core/tight-bevel.md`, `core/title-bar.md`, `core/shell.md`, `apps/settings.md`, `decisions-log.md`, `components.md`, `Cargo.lock`.
+
+## [345] #598 — Orb: the space between cells takes the theme's colour, with a picker (20 November 2026)
+
+**What:** The space between and around Orb's cells is the theme's ground (read through `zyme-settings`' library, followed while open) unless the look chooses a colour: the Tab panel gains hue, sat and light bars with a swatch, kept in `look` and in presets; an old look loads as the theme's.
+
+**Where:** `fix/345-orb-ground-colour`
+
+**Choices:**
+- The cells' alpha now holds their share of each pixel (added, like the colour) and a ground pass adds the ground by one minus that, so two edges in a pixel still sum with no seam and a black ground leaves the default frame byte for byte as it was (checked on three frames).
+- The three bars are three `Control`s named `ground-hue`, `ground-sat`, `ground-light` (so `--set` takes them), shown as hue 0-360, sat and light 0-100, whole numbers; while following the theme they show its colour dimmed and the hue row reads THEME, and the first move starts from the theme's colour.
+- Back to the theme: R, and Delete with a ground bar chosen; all three keys are saved only for a ground of its own, and a missing or garbled one loads as the theme.
+- `src/theme.rs` follows `settings.json` with `zyme_settings::Follow` on a thread (one `stat` every 500 ms), as Folder is followed; `--bench` and `--screenshot` don't read it (black).
+- `--set ground-light=40` alone starts the ground from a dark grey with the others at 0; the panel's own bars start from the theme.
+
+**Files:** `crates/zyme-orb/` (`src/theme.rs` new; `look.rs`, `orb.rs`, `panel.rs`, `render.rs`, `mesh.rs`, `cells.wgsl`, `window.rs`, `main.rs`, `Cargo.toml` 0.5.0, `docs/orb/index.md`), `apps/orb.md`, `components.md` (Orb's row), `Cargo.lock` (Orb's version and its `zyme-settings` dependency).
+
+## [352] #605 — Shell: the start menu, top bar and taskbar in Tight bevel (20 November 2026)
+
+**What:** The shell takes the approved "04 Shell" board: a 28px metal top bar with channel-held workspaces and clock, a 40px taskbar whose start key (the logo's new vector) and cells are raised keys, and a 380px start menu in a window's frame with a search channel, outlined picks and Sleep, Restart and Power off as keys in its foot. Every window's corner mark is now the same logo path at 1.75×.
+
+**Where:** `feature/352-shell-tight-bevel`, into `burn/2026-11-19-tight-bevel`
+
+**Choices:**
+- Every measure lives in the shell's `Metrics` (`ui/theme.slint`) and every shade is `Theme`'s, so [354]'s switch of look changes one global. `zyme-app`'s private raised key is exported as `ZKey` (with a `radius` for the workspace cells' 2px), so the shell builds keys from the shared part rather than its own copy. No new Theme shade was needed.
+- The logo is a third group in `build/gen-icons` (`ui/icons/logo.svg`, the icon `logo`), so `ZIcon` draws it in any ink. `corner-mark.slint` keeps its own copy of the path, since it can't import the icons (they import `Theme`, which imports it). A test in `zyme_app::icons` checks the copy matches `logo.svg`.
+- Sleep is kept as a third foot key (Sleep, Restart, Power off), although the board shows only Restart and Power off, so [200]'s Sleep still works. Down past the last app moves the pick onto the keys, with the row's ink outline, so Restart and Power off are the last two stops. Enter presses the picked key. The keyboard's pick in the foot is its own index, so typing a query that matches nothing and pressing Enter never reaches Sleep.
+- The bars' transparency now applies to the metal: each gradient stop is drawn at the bars' opacity, over the frost strip when there is one. Channels, keys, edges, rules and text stay solid, and faded marks are mixed into the solid shade under them.
+- Readings of the board: "flat metal" taken as the frame's full gradient. Rows sit 8px in from the body with 8px of padding inside. Hovering a bare pin also brings its icon up to ink. The menu has the menus' drop shadow, stops 4px short of the top bar, and now keeps presses on its frame and padding (before, they fell through and closed it). Versions: zyme-app 0.40.0, zyme-shell 0.27.0.
+
+**Files:** `crates/zyme-shell/ui/{theme,bar,bar-ground,taskbar,start-menu,desktop,panels}.slint`, `crates/zyme-shell/src/ui_tests.rs`, `crates/zyme-shell/docs/shell/{taskbar,start-menu,workspaces}.md`, `crates/zyme-app/ui/{controls,corner-mark,icons}.slint`, `crates/zyme-app/ui/icons/logo.svg`, `crates/zyme-app/src/{icons,testing}.rs`, `build/gen-icons`, `core/tight-bevel.md`, `core/shell.md`, `core/title-bar.md`, `components.md`, the two `Cargo.toml`s and `Cargo.lock`.
+
+## [347] #600 — Gallery: its input folder is set in Settings ▸ Gallery (20 November 2026)
+
+**What:** Settings ▸ Gallery gains a Pictures folder field above Quality: a typed path (`~` understood) applied on Enter and on losing focus, as the Pull server's is. It writes Gallery's `io.json` input through `zyme-io`; a path that isn't a readable folder is refused with a status line and nothing is written. Nothing changes in `zyme-gallery`, which follows `io.json`.
+
+**Where:** `fix/347-gallery-folder-in-settings`
+
+**Choices:**
+- Written with `Config::change` rather than `Watch::set`, which refuses an app with no entry: if Gallery has never run, the entry is made with an input and no output, as Gallery's own first run makes it.
+- Empty text unlinks the input (the entry stays, the room is empty), matching "an unlinked input shows as empty"; the placeholder names `~/Zyme`.
+- A relative path is refused ("Type the whole path, starting with / or ~"); a good path is stored absolute, trailing slash dropped, and the field then shows it expanded.
+- The field is read when Settings opens, not while open, as the Pull server's is. No Reset or Test buttons.
+- Settings 0.27.0 to 0.28.0, with `Cargo.lock` and `components.md` to match.
+
+**Files:** `crates/zyme-settings/src/gallery_page.rs`, `ui/app.slint`, `src/tests.rs`, `Cargo.toml`, `docs/settings/index.md`; `crates/zyme-gallery/docs/gallery/index.md`; `apps/settings.md`, `apps/gallery.md`; `components.md`; `Cargo.lock`.
+
+
+## [344] #597 — Orb: choose the folder from the Tab panel (20 November 2026)
+
+**What:** The Tab panel has a Folder row (after the controls, before the presets) showing the folder in use; Enter or a click types a path as a preset is named, Enter takes it, Esc leaves it. A taken folder replaces the wall at once and is written as Orb's input in `io.json`; Orb follows `io.json` from then on, even if it began on a command-line folder. A bad path is refused on the row and the folder stays.
+
+**Where:** `fix/344-orb-folder-row`
+
+**Choices:**
+- Typing starts empty (as a preset's name does), keeps both cases, and accepts what the face can draw; a path must be absolute or begin `~`, so a relative one is never kept in io.json. A refused path stays in the row to be mended, the row reading NOT A READABLE FOLDER until the next key.
+- The row shows the folder with `~`, cut from the left with `...`, drawn a font pixel smaller than the labels (about 39 characters fit).
+- The choice goes to the folder thread over a channel (`Source::choose`), which writes io.json and switches at once; if io.json can't be written the folder shows for that run and the status line says so.
+- The face gained `~ _ + = @ # '`, so preset names may use them too; the old test that `_` was untypeable now uses `{`.
+- Orb 0.3.0 to 0.4.0; the Folder row sits after the controls, so [345]'s Ground colour control joins `Control::ALL` and the row indices follow from `FOLDER_ROW` and `PRESETS_AT`.
+
+**Files:** `crates/zyme-orb/src/{folder,font,main,orb,panel,shot,window}.rs`, `crates/zyme-orb/docs/orb/index.md`, `crates/zyme-orb/Cargo.toml`, `Cargo.lock` (Orb's line), `apps/orb.md`, `components.md` (Orb's row)
+
+## [353] #606 — Icons: a Pebble icon for Deck, and the icon generator (20 November 2026)
+
+**What:** Deck gets its approved Pebble icon (three fanned cards, a pip on the front one) in `icons::APPS`, `icons.slint` and its `.desktop` file. `icons.slint` now comes from `build/gen-icons`, which reproduces the old file byte for byte for the 26 existing icons.
+
+**Where:** `fix/353-deck-icon`
+
+**Choices:**
+- The generator is `build/gen-icons` (Python 3 stdlib; `--check` says if `icons.slint` is stale). A transform on a `<g>` is baked into the path points, and a path both filled and stroked becomes two layers (fill, then stroke), as Slint's `Path` takes neither.
+- `deck.svg` is the approved drawing with its colours put in the set's convention (`#E9E9E3` to `currentColor`, ground paths tagged `class="ground"`); geometry and transforms are as approved. The icons test skips the `d` check for a transformed SVG.
+- Deck sits after Terminal in `APPS`; versions: zyme-app 0.39.1, zyme-deck 0.3.1 (its `.desktop` changed).
+- Outside the footprint: two tests that asserted Deck has no icon (`zyme-io` `installed.rs`, `zyme-shell` `apps.rs`) now expect `deck`; `core/shell.md` says 18 apps.
+
+**Files:** `build/gen-icons`, `crates/zyme-app/ui/icons/apps/deck.svg`, `crates/zyme-app/ui/icons.slint`, `crates/zyme-app/src/icons.rs`, `crates/zyme-deck/zyme-deck.desktop`, `crates/zyme-io/src/installed.rs`, `crates/zyme-shell/src/apps.rs`, `core/tight-bevel.md`, `core/shell.md`, `components.md`, the two `Cargo.toml`s and `Cargo.lock`.
+
+
+## [346] #599 — Files: the info panel's contents stay inside the panel (20 November 2026)
+
+**What.** The inspector's scrolling part took its width from its widest content, so one long unbroken word (XMP's base64 thumbnail) widened the whole column past the panel: the picture, name, tag field, lineage and metadata were all cut at the right with no margin. The viewport is now the panel's width, and the metadata wraps by character.
+
+**Where.** `fix/346-files-info-panel`
+
+**Choices.**
+- Fixed in `Inspector` itself (`content-width: scroller.width`, the layout `width: scroller.width`), not in `zyme-app`'s controls, which are not the cause.
+- Raw metadata values wrap by character (`char-wrap`), not elide: they are read and copied, and nothing is lost.
+- Names and URLs keep their existing elide; with the width held they now end in an ellipsis. No new hover tips (the panel has none).
+- The test measures elements on the testing backend; the render (`the_inspector_rendered`, `#[ignore]`, Qt offscreen, `ZYME_FILES_SHOT=<prefix>`) is a by-hand check, as Files has no `--screenshot`.
+- Files 0.32.0 to 0.32.1.
+
+**Files.** `crates/zyme-files/ui/app.slint`, `crates/zyme-files/src/tests.rs`, `crates/zyme-files/Cargo.toml`, `Cargo.lock`, `apps/files.md`, `components.md`
+
+
+## [343] #596 — Orb: follows its folder while open, new pictures arrive by themselves (20 November 2026)
+
+**What:** Orb now watches its folder by Gallery's method (polled on a thread, a new picture joins once it has held still, a removed one leaves at once) and follows an `io.json` rewire unless started on a named folder. The window swaps the list in place: the view stays, made layers follow their pictures, the loader restarts on the new list.
+
+**Where:** `feature/343-orb-follows-folder`, into `burn/2026-11-19-tight-bevel`.
+
+**Choices:**
+- New `src/folder.rs` (`Source`, `watch`, `remap`); the folder listing and `join` moved there from `pictures.rs`. `Source::look(now)` takes the time, so the tests step a clock instead of sleeping; `Source::switch(folder)` is the hook for [344]'s "show this folder now".
+- Looks every 250 ms and waits for 500 ms still (Gallery: 100 / 400), as Orb is for folders of thousands where each look stats every file; io.json every 500 ms, as Gallery. A `.zyme` piece's stamp is its manifest's.
+- The watcher sends the whole new list; on a change the window remaps layers, failed pictures and the orb's menu/press by path (`folder::remap`), drops arrived-but-unsent layers and starts a fresh loader, rather than teaching the loader to swap lists.
+- A rewire says "showing NAME"; a folder going empty says "no pictures in NAME". A picture rewritten under the same name keeps its old layer (not asked for; noted in `apps/orb.md`). `--bench` and `--screenshot` don't follow.
+- Version 0.2.0 → 0.3.0 (behaviour change), with Orb's `components.md` row, `Cargo.lock`'s line and `docs/orb/index.md`.
+
+**Files:** `crates/zyme-orb/src/folder.rs`, `src/window.rs`, `src/orb.rs`, `src/mesh.rs`, `src/pictures.rs`, `src/main.rs`, `crates/zyme-orb/Cargo.toml`, `crates/zyme-orb/docs/orb/index.md`, `Cargo.lock`, `apps/orb.md`, `components.md`
+
+## [351] #604 — Start menu: the Down arrow keeps the selected row in view (20 November 2026)
+
+**What:** The start menu's reveal-on-select read a copied `list-height` that stayed 0 on the session's menu surface, so the first Down scrolled the row up under the search field. The list now reveals from its own height; a test walks 30 rows down and back up at several heights and asserts the picked row is whole in view at every step.
+
+**Where:** `fix/351-start-menu-selection-in-view`, into `burn/2026-11-19-tight-bevel`.
+
+**Choices:**
+- Master has the fault too, by reading the code (the scroll logic there is identical; the branch only adds icons). Fixed on the integration branch as instructed, not on master.
+- Moved the arithmetic into `ListScroll.reveal(first, y, h)`, which reads the list's own `height` and `content-y`, and dropped the `shown-height`/`list-height` copy. Row height still comes from `Theme.control`, and the reveal uses the row's own drawn y/h.
+- The test is a Slint UI test (`ui_tests.rs`) on `MenuPanel`, with and without icons, at 300/333/417px; the old `Desktop` test now asserts every step too. The Desktop shape passed before the fix, so only the surface test reproduced it.
+- Bumped `zyme-shell` to 0.26.1 with its four `components.md` rows and Cargo.lock; `core/shell.md` rewritten in place.
+- Not changed: wrapping (the menu doesn't wrap), Home/End (not bound in the menu).
+
+**Files:** `crates/zyme-shell/ui/start-menu.slint`, `crates/zyme-shell/src/ui_tests.rs`, `crates/zyme-shell/Cargo.toml`, `Cargo.lock`, `components.md`, `core/shell.md`
+
+
+## [350] #603 — App: the whole corner around the resize grip drags to resize (20 November 2026)
+
+**What:** The bottom-right resize area is now an 18 × 18px square from the window's outer corner (the grip, the rail's height and the frame), with the diagonal cursor, above the rail's content. Before, only the 4px margin's L (12px along each edge) took the press, so the dots themselves did nothing.
+
+**Where:** `fix/350-resize-corner`
+
+**Choices:**
+- The square is in `title_bar::edges` (Rust, tested) and as one more touch area for the cursor, named `GRIP_AREA` / `TitleBar.grip-area`; it checks first, so it wins over the margin Ls and returns right + bottom.
+- `grip-gap` went from 6px to 7px so the channel, and with it the rail text, ends exactly at the square's edge (18px); the dots did not move, the channel is 1px shorter.
+- No version bump: a small fix, no API change.
+- A test reads `theme.slint` to hold that the square is at least the rail's height and that frame + grip + gap reaches it. An old margin test point that now falls in the square moved to the top left.
+- Not tested with a real drag (no compositor here); headless tests and clippy only.
+
+**Files:** `crates/zyme-app/src/title_bar.rs`, `crates/zyme-app/ui/theme.slint`, `core/title-bar.md`, `core/tight-bevel.md`
+
+
+## [342] #595 — Orb: resizing the window keeps every cell's picture whole (20 November 2026)
+
+**What:** Each frame now takes the view's size from the surface texture it draws into. The cells are placed in that texture's pixels, so a texture still at the old size under a view at the new one drew each picture from the wrong place in it: slivers on black. This is my reading of the symptom, since the window could not be dragged here; it is not reproduced.
+**Where:** `fix/342-orb-resize`
+**Choices:**
+- The fault is in `window.rs`/`gpu.rs`, which need a device, so there is no unit test. `apps/orb.md`'s untested list says so. The CPU side was checked by rendering after a resize from 1280x720 to several sizes and aspects, which matches a fresh frame.
+- Added `--screenshot ... --size WxH` (default 1920x1080, so default output is byte-identical) to make that check possible.
+- No version bump: it would touch `Cargo.lock`, outside this issue's footprint.
+**Files:** `crates/zyme-orb/src/{window,gpu,shot,main}.rs`, `apps/orb.md`
+
+## [349] #602 — Branch: bring master's fixes into the Tight bevel branch (20 November 2026)
+
+**What:** A real merge of `master` (Hello's welcome, [341], #591) into `burn/2026-11-19-tight-bevel`, conflicts resolved keeping both sides. Hello builds and passes its tests against the branch's `zyme-app` with no change.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #613
+
+**Choices:**
+- **WORKLOG.md:** master's [341] entry on top, then the branch's [339]–[334], by [NN] descending; no new entry.
+- **components.md:** the four shell rows keep the branch's 0.26.0; File browser takes master's `--show-pull` sentence; Settings keeps the branch's title-bar wording (on by default since [335]) and gains master's `mode` area and `--page ID`. Files 0.32.0 and Settings 0.27.0 match `Cargo.toml` (both sides had made the same bump on their own); no version bumped here.
+- **decisions-log.md:** both 19 November entries kept, the Tight bevel one first, as the branch had it.
+- **The guard failure on #594 is its PR body, not a file:** `guard.py` takes the body's first `Closes #N` (#579) and requires the top WORKLOG.md entry to mention it; the top entry was [339] #584 (and after this merge is [341] #589). Left for the author or orchestrator: #594's body must name first an issue the top WORKLOG entry mentions.
+
+**Files:** WORKLOG.md, components.md, decisions-log.md (conflict resolution only; everything else came in from master by the merge)
+
 ## [341] #589 — Hello: the first-boot welcome, with theme, mode, network and a tutorial slot (20 November 2026)
 
 **What:** Hello opens once per home as a welcome: the theme, Floating or Tiled mode, a button to Settings ▸ Network, then Files with Pull marked for the first pull, and a slot for a tour; then the "this machine" page as before. The session starts `zyme-hello --welcome` at every login. Hello 0.7.0 → 0.8.0, Settings 0.26.0 → 0.27.0 (`--page`, the `mode` area), Files 0.31.0 → 0.32.0 (`--show-pull`). **Not seen in a booted session.**
@@ -31,6 +456,135 @@ The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verifie
 - `crates/zyme-files/src/{main.rs, run.rs, inspector.rs}`, `ui/app.slint`, `Cargo.toml` (0.32.0)
 - `crates/zyme-session/wayfire.ini` (`[autostart] welcome`)
 - `apps/hello.md`, `apps/settings.md`, `apps/files.md`, `components.md`, `Cargo.lock`
+
+## [339] #584 — Build: an ISO built off master carries its branch in its name (20 November 2026)
+
+**What** `zbuild iso` names an ISO built off `master` `dist/zyme-os-DATE-ARCH-<slug>.iso`, the slug from the branch's last path segment; `master` keeps the plain name. `zbuild iso-name` prints the path without building.
+
+**Where** `fix/339-iso-branch-name`
+
+**Choices**
+- Slug rule: last path segment, leading `YYYY-MM-DD-` dropped, lower-cased, non `[a-z0-9-]` to `-`, repeats collapsed, ends trimmed; `burn/2026-11-19-tight-bevel` gives `tight-bevel`. Detached HEAD or an empty slug gives the plain name.
+- `ZISO_SLUG=name` overrides the branch (sanitised the same way); an empty value forces the plain name.
+- `vm/zvm`'s newest-ISO filter excluded arm64 with `-arm64\.iso$`, which a slugged arm64 name would escape; it is now `-arm64[-.]`. `prune`'s `dist/*.iso` glob already matches slugged names.
+- `zvm`'s newest pick sorts by name, so on one date the plain ISO sorts after a slugged one and wins; pass the path to boot the slugged one.
+
+**Files** `build/zbuild`, `core/distro.md`, `vm/zvm` (outside the stated footprint)
+
+
+
+
+## [338] #583 — Icons: the Pebble set as assets, in the shell and in Z's and Promise's tool bars (20 November 2026)
+
+**What:** The 26 Pebble SVGs are in `zyme-app` (`ui/icons/`) and drawn in two theme colours by the new `ZIcon` (`@zyme/icons.slint`). The 17 apps name theirs with `X-Zyme-Icon`, and the shell draws it at 20px in the start menu, the taskbar and the Files launcher, with the glyph as the fallback. Z's and Promise's tools are 24 × 22 tool keys (`ZToolKey`) with 16px icons, the active one inverted. Versions: zyme-app 0.39.0, zyme-shell 0.26.0, zyme-z 0.55.0, zyme-promise 0.32.0, zyme-io 0.15.0.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #592
+
+**Choices:**
+- **Icons are Slint `Path`s, not images.** `icons.slint` holds each SVG's own `d` strings, in the SVG's order, each filled or stroked in `ink` or `ground`. So the cut-outs take whatever colour the icon sits on (`Image` + `colorize` has only one colour). The SVGs mark their ink `currentColor` and their cut-outs `class="ground"`. A test in `zyme_app::icons` checks that every SVG is listed and drawn with its own paths. Slint can't dash a stroke, so the two dotted rings (Matte, Select) are written out as dots. A stroked `Path` is made one stroke larger, because Slint fits the viewbox inside the stroke.
+- **Where the key is read:** `zyme_io::installed::ICON_KEY`, parsed in the shell's `apps.rs` beside the glyph. A name `zyme_app::icons::is_app` doesn't know counts as no icon, so the glyph stays.
+- **The desktop launcher keeps its folder** and holds Files' icon at 20px where `Fi` was. Nothing is drawn at the spec's 64px yet. `build/template/app.desktop` gets no hint, because it carries no comments.
+- **One shared `ZToolKey`** in `controls.slint`, which Z's and Promise's `ToolTile` now inherit. It finds the icon by the tool's key and falls back to the letter. At rest the icon is ink mixed 70% into the channel (opaque, so overlapping paths don't double up). The tool column is 40px with 3px gaps and shows icons only, as in the reference window. Names stay in the hover tip. Both windows' minimum heights drop (Z 426 × 506 and Promise 417 × 413 without the bar and rail).
+- **Taskbar and start-menu cut-outs use `Theme.ground`,** even where the bars are see-through.
+
+**Files:**
+- `crates/zyme-app/ui/icons/` (26 SVGs), `ui/icons.slint`, `ui/controls.slint` (`ZToolKey`), `src/icons.rs`, `src/lib.rs`, `Cargo.toml`
+- `crates/zyme-io/src/installed.rs`, `Cargo.toml`
+- `crates/zyme-shell/src/apps.rs`, `main.rs`, `desktop.rs`, `ui_tests.rs`, `ui/theme.slint`, `ui/start-menu.slint`, `ui/taskbar.slint`, `ui/desktop-icons.slint`, `Cargo.toml`
+- `crates/zyme-z/ui/app.slint`, `src/tests.rs`, `Cargo.toml`; `crates/zyme-promise/ui/app.slint`, `src/main.rs` (its tests), `Cargo.toml`
+- the 17 apps' `.desktop` files
+- `core/tight-bevel.md`, `core/shell.md`, `apps/z.md`, `apps/promise.md`, `components.md`, `Cargo.lock` (the five versions)
+
+
+
+
+## [337] #582 — App: the status rail and resize grip in AppWindow; Z, Files and Brush designer fill it (20 November 2026)
+
+**What:** `AppWindow`'s frame now ends in an 18px status rail instead of 3px of metal. The rail is a sunken channel holding state text, place text and a save dot, with a three-dot resize grip that is only a picture. Apps fill it through `rail-state`, `rail-place` and `rail-save` (`SaveState`: none, unsaved, saved). Z, Files and Brush designer fill it, and their own status strips are gone. Versions: zyme-app 0.38.0, zyme-z 0.54.0, zyme-files 0.32.0, zyme-brush-designer 0.8.0.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #590
+
+**Choices:**
+- **The rail does the caps.** It upper-cases both texts (as the title bar does), so apps pass their words as written. The place text elides at half the channel, so a deep folder can't push the state out. The grip sits a frame's width (3px) from the right edge even while maximised. The rail draws `ZChannel`'s look itself, because `controls.slint` imports `theme.slint`.
+- **The state text is either a message or a summary.** While the app's last message is set (Z's `status`, the designer's `status`, Files' note), it fills the state text. Once the message clears, the summary returns: tool · size · zoom · layers in Z, name · steps · size in the designer, count · selection · free in Files. Z and the designer build that summary in their `.slint`, so Z's zoom updates live without a Rust sync.
+- **When the dot shows.** There is no dot when nothing can be lost: Z with no picture or a never-saved, unchanged piece, or a new, untouched brush. In the designer, "unsaved" means the recipe differs from the one last opened, saved or started (a new `Designer::clean` and `changed()`), or the name differs from the saved one, or the bundle was deleted while open.
+- **Files' free space comes from `df -Pk`, as Hello's does.** It is read again whenever the folder is read, and is absent in the trash, in tag views, and wherever `df` is missing. The place text is the folder written the way people say it (`~/Pictures`), or Trash, or the tag. The bottom bar keeps failures (in the alarm hue), questions, the pickers' buttons and the SIZE slider. Only the summary moved.
+- **The designer's `build.rs` now compiles with debug info in debug builds,** as Z's and Files' do, so its test can find the rail texts with `ElementHandle`.
+
+**Files:**
+- `crates/zyme-app/ui/theme.slint` (`StatusRail`, `SaveState`, the three properties), `src/testing.rs` (bar-on minimum +40px, overlay and maximised numbers, a rail test), `Cargo.toml`
+- `crates/zyme-z/ui/app.slint`, `src/tests.rs`, `Cargo.toml`
+- `crates/zyme-files/ui/app.slint`, `src/browser.rs`, `src/main.rs`, `src/tests.rs`, `Cargo.toml`
+- `crates/zyme-brush-designer/ui/app.slint`, `src/main.rs`, `build.rs`, `Cargo.toml`
+- `core/tight-bevel.md`, `core/title-bar.md`, `apps/z.md`, `apps/files.md`, `core/brush-format.md` (the designer's piece file), `components.md`, `Cargo.lock` (the four versions)
+
+
+
+
+## [336] #581 — App: Tight bevel across the shared controls (channels, keys, fields, selection) (19 November 2026)
+
+**What:** `zyme-app`'s shared controls are in the Tight bevel language, so every app gets it with no change of its own. Buttons are raised keys (the new `primary` is solid ink). Fields, section headers and slider/jog tracks are sunken channels, and selection is a 1px ink outline. Menus, flyouts and sheets have the 3px corner and the outline. New shared `ZChannel`, `ZSectionHeader` and `ZSegmented`. zyme-app 0.36.0 → 0.37.0.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #587
+
+**Choices:**
+- **Outer sizes are unchanged.** `ZButton`'s key and `ZField`'s channel are 22px tall, centred in the 30px they always took, and `ZCombineButton`'s 24 × 22 tool key sits in its 30 × 30. No app's layout or minimum size moves. Button text is 10px mono caps. `ZButton` now carries `accessible-role: button` and its own label (the text as given, not the caps), so tests still find "Save".
+- **New Theme shades follow [335]'s rule** (the ground with an Oklch lightness offset): `channel` −0.031, `well` −0.040 (the work area, which `CanvasView` now paints in place of the pasteboard), `key-top` +0.131, `key-high` +0.191 and `key-bottom` +0.067. `lit` is ink at 20% and `inset` (the channel's top shadow) is `etch` at 80%. `Theme.corner` is 3px. `pasteboard` itself is unchanged, because Viz's default board and its tests pin #0e0e0e.
+- **`active` vs `primary`:** `active` (the current choice) is the brighter key ringed in ink. The sheets' leading actions (Close's Save, Feather, Size's Make/Resize) moved from `active` to `primary`. Panel and sheet rules and menu separators are `outline`, and the sheets' headings are `ZSectionHeader`s. Sheets gained the menus' drop shadow so they stand off a ground-coloured window.
+- **Slider and jog strip:** the slider keeps a faint ink (`line`) over the stretch from `origin`, so centred values still read. The jog strip gets the 4px channel track with its ticks across it, and no knob ([236]: no handle).
+- **Outside the footprint:** `crates/zyme-settings/src/tests.rs`, where the Pull server tests measure the text against the field's edges. They now allow for the field's 6px text inset (`FIELD_PAD`).
+
+Left alone (apps' own one-off widgets, out of scope):
+- Z's and Promise's `ToolTile` (tool keys), `AdjustSlider`, `BarSlider` and `FolderSetting`.
+- Impress's `ToolsetChooser`. The `Hint` and `FolderSetting` of Matte, Impress and Shotgun.
+- Settings' `ChoiceLine` and `ThemeTile`. Files' `TagLine` and `StepRow`.
+- The shell's `StartMenu`, `PinMenu`, `TaskCell` and `WorkspaceCell`.
+- Every app's own `Label` (its section-header text).
+
+All of these can adopt `ZChannel`, `ZSectionHeader` and `ZSegmented` later.
+
+**Files:**
+- `crates/zyme-app/ui/controls.slint`, `ui/theme.slint`, `ui/canvas.slint`, `Cargo.toml`
+- `crates/zyme-settings/src/tests.rs` (the field's text inset)
+- `core/tight-bevel.md` (shade rule, §7), `components.md` (App template row: 0.37.0), `Cargo.lock` (the version)
+
+
+
+
+## [335] #580 — App: the Tight bevel frame in AppWindow (22px bar, etched corner mark, 3px frame), on by default (19 November 2026)
+
+**What:** `AppWindow`'s Slint title bar is now the Tight bevel frame: a 22px flat metal bar with the etched corner mark and mono-caps title from 25px in, muted glyph buttons, 3px of metal left, right and below, a 3px outer corner, every shade derived from the theme's ground. The bar is on by default (only `"apps_draw": false` turns it off) and the base `wayfire.ini` ignores Zyme's apps. zyme-app 0.35.0 → 0.36.0, zyme-settings 0.26.0 → 0.27.0.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #586
+
+**Choices:**
+- **The metal is the ground with an Oklch lightness offset** (`Theme.metal-top/-middle/-bottom` +0.099/+0.043/+0.030; `outline` −0.073, `etch` −0.096), as `pasteboard` is, so a hued ground gives hued metal. The spec's black-60% bottom edge is `outline` at 85%. Framed, the window's own background is transparent for the outer corners and the ground is painted under the app.
+- **The corner mark is a Slint `Path`** in a new `ui/corner-mark.slint`, with the SVG's commands copied in and drawn twice (the lip with its viewbox 1px higher). That way it takes theme colours, which an SVG image would not. It has no press handler yet; a drag on it still moves the window.
+- **Unfocused:** title muted, metal flat (its top stop set to its middle), no lit top edge, lip at 5% instead of 10%. Buttons are 18 × 22 areas with 10px glyphs, ink under the pointer.
+- **Wayfire's default lives in the base:** `wayfire.ini` itself carries the `ignore_views` matcher. Switching off makes the generated config write `none`, and a test keeps the base's line equal to `title_bars::ignore_views()`. A missing settings file or a non-bool field counts as on, in both `zyme_app::title_bar::stored` and `TitleBars::own`.
+- **`AppWindow` gains `out property frame-width`** beside `bar-height`, so window-coordinate placements can take the frame off. No app uses it yet.
+
+**Files:**
+- `crates/zyme-app/ui/theme.slint`, `ui/corner-mark.slint` (new), `src/title_bar.rs`, `src/testing.rs`, `Cargo.toml`
+- `crates/zyme-settings/src/title_bars.rs`, `src/wayfire.rs`, `src/tests.rs`, `ui/app.slint` (comments), `Cargo.toml`
+- `crates/zyme-session/wayfire.ini`, `Cargo.lock` (the two version bumps)
+- `core/title-bar.md` (rewritten), `core/distro.md`, `components.md` (App template and Settings rows)
+
+
+
+
+## [334] #579 — Records: Tight bevel and the Pebble icons, as an experiment ruling (19 November 2026)
+
+**What:** `core/tight-bevel.md` holds the locked theme spec (anatomy, controls, colour, type, icons) as [leaning], status experiment. `decisions-log.md` records the experiment and the icon ruling.
+
+**Where:** burn/2026-11-19-tight-bevel via PR #585
+
+**Choices:**
+- The decisions-log entry tags the adoption [leaning] (an experiment) and "master keeps the flat look" [decided].
+- Piece file sections follow the `core/` shape; §2 Decided holds only the experiment's existence, the rest of the spec sits in §3 Leaning.
+- Two open questions added: the author's ruling after the ISO, and how the 22px bar sits with `core/title-bar.md`'s 20px bar.
+
+**Files:** core/tight-bevel.md, decisions-log.md, core/title-bar.md
 
 ## [322] #563 — Deck: the window, the opening pick, placement and the first six cards (19 November 2026)
 

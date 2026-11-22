@@ -242,6 +242,44 @@ pub enum Paste {
     Move,
 }
 
+/// How a drop of `sources` into `dest` is done ([371]): on the same drive a
+/// move, or a copy with Ctrl (`ctrl`); onto another drive always a copy,
+/// Ctrl or not, so a picture dragged onto a flash drive stays where it was,
+/// as it does in every file manager. One source on another drive makes the
+/// whole drop a copy. Files' drops all choose by this; the desktop's still
+/// move.
+pub fn drop_how(sources: &[PathBuf], dest: &Path, ctrl: bool) -> Paste {
+    drop_how_by(sources, dest, ctrl, device)
+}
+
+/// [`drop_how`], with the drive each path is on told by `device`.
+pub fn drop_how_by(sources: &[PathBuf], dest: &Path, ctrl: bool, device: impl Fn(&Path) -> Option<u64>) -> Paste {
+    if ctrl {
+        return Paste::Copy;
+    }
+    // The folder's own filesystem, through a link to it.
+    let dest = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_owned());
+    let Some(there) = device(&dest) else { return Paste::Move };
+    let across = sources.iter().any(|source| device(source).is_some_and(|here| here != there));
+    if across { Paste::Copy } else { Paste::Move }
+}
+
+/// The filesystem `path` itself is on (a link's own, not its target's; a
+/// drive's top folder the drive's), as its device id; `None` where it can't
+/// be read, or off Unix, where a drop moves as it always has.
+pub fn device(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(path).ok().map(|meta| meta.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Copies or moves each source into `dest`, giving each a free name. Moving
 /// a file into the folder it's already in leaves it alone. Returns where
 /// everything landed, or the first failure.
@@ -376,6 +414,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// [371]: the same drive moves and Ctrl copies; another drive copies,
+    /// Ctrl or not, from it or onto it, and one source from another drive
+    /// makes the whole drop a copy. The drives are given by path: `/media`
+    /// is the stick, anything else home's disk.
+    #[test]
+    fn a_drop_moves_on_the_same_drive_and_copies_across_drives() {
+        let device = |path: &Path| Some(if path.starts_with("/media/user/STICK") { 2 } else { 1 });
+        let home = |name: &str| PathBuf::from("/home/user").join(name);
+        let stick = PathBuf::from("/media/user/STICK");
+        let how = |sources: &[PathBuf], dest: &Path, ctrl| drop_how_by(sources, dest, ctrl, device);
+
+        assert_eq!(how(&[home("Pictures/a.png")], &home("Desktop"), false), Paste::Move);
+        assert_eq!(how(&[home("Pictures/a.png")], &home("Desktop"), true), Paste::Copy);
+        assert_eq!(how(&[home("Pictures/a.png")], &stick, false), Paste::Copy, "onto the stick");
+        assert_eq!(how(&[home("Pictures/a.png")], &stick.join("scans"), true), Paste::Copy);
+        assert_eq!(how(&[stick.join("b.png")], &home("Pictures"), false), Paste::Copy, "off the stick");
+        assert_eq!(how(&[stick.join("b.png")], &stick.join("scans"), false), Paste::Move, "within the stick");
+        assert_eq!(how(&[home("a.png"), stick.join("b.png")], &home("Pictures"), false), Paste::Copy);
+        // Where a drive can't be told, a drop moves, as it always has.
+        assert_eq!(drop_how_by(&[stick.join("b.png")], &home("x"), false, |_| None), Paste::Move);
+    }
+
+    /// The real thing, on the one disk a test can count on: the same.
+    #[cfg(unix)]
+    #[test]
+    fn folders_side_by_side_are_on_the_same_drive() {
+        let scratch = Scratch::new("same-drive");
+        let (from, to) = (scratch.0.join("from"), scratch.0.join("to"));
+        fs::create_dir_all(&from).expect("from");
+        fs::create_dir_all(&to).expect("to");
+        fs::write(from.join("a.png"), "a").expect("a");
+        assert!(device(&from.join("a.png")).is_some());
+        assert_eq!(drop_how(&[from.join("a.png")], &to, false), Paste::Move);
+        assert_eq!(device(&scratch.0.join("gone")), None);
     }
 
     /// A folder renamed, then moved, through ops is followed in the config.

@@ -162,10 +162,12 @@ export component MenuPanel inherits Window {
             clicked => { ShellState.set-start-open(false); }
         }
 
+        // On the taskbar's line at the screen's left edge (Original), or
+        // 4px from both (Tight bevel, [352]): `Metrics.menu-margin`.
         menu := StartMenu {
-            x: 0;
-            y: parent.height - self.height;
-            room: parent.height;
+            x: Metrics.menu-margin;
+            y: parent.height - Metrics.menu-margin - self.height;
+            room: parent.height - 2 * Metrics.menu-margin;
             results: ShellState.results;
             query-changed(query) => { ShellState.query-changed(query); }
             launch(id) => { ShellState.launch(id); }

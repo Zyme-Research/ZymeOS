@@ -27,8 +27,9 @@ use std::path::Path;
 
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
+use zyme_settings::displays::Displays;
 use zyme_settings::taskbar::Taskbar;
-use zyme_settings::theme::{GREY, Theme};
+use zyme_settings::theme::{GREY, Look, Theme};
 use zyme_settings::transparency::Transparency;
 use zyme_settings::{Follow, Store};
 use zyme_thumbs::RgbaImage;
@@ -66,6 +67,13 @@ pub struct Follower {
     generation: u64,
 }
 
+/// The look stored now ([354]), read once before the session's bars are
+/// placed, as their heights are the look's: Original with no store.
+#[cfg(target_os = "linux")]
+pub fn stored_look() -> Look {
+    Store::open().and_then(|store| store.read().ok()).map_or(Look::Original, |settings| Theme::read(&settings).look())
+}
+
 impl Follower {
     /// Follows `store`; with none (no config folder) it's the defaults.
     pub fn new(store: Option<Store>) -> Follower {
@@ -82,6 +90,11 @@ impl Follower {
         self.follow.as_ref().map_or(GREY.ground, |follow| Theme::read(follow.settings()).ground())
     }
 
+    /// The look as stored now ([354]): Original with none.
+    pub fn look(&self) -> Look {
+        self.follow.as_ref().map_or(Look::Original, |follow| Theme::read(follow.settings()).look())
+    }
+
     /// The transparency as stored now: the defaults with none.
     fn transparency(&self) -> Transparency {
         self.follow.as_ref().map(|follow| Transparency::read(follow.settings())).unwrap_or_default()
@@ -96,6 +109,13 @@ impl Follower {
     /// in the order pinned: none with no store.
     pub fn pins(&self) -> Vec<String> {
         self.follow.as_ref().map(|follow| Taskbar::read(follow.settings()).pins).unwrap_or_default()
+    }
+
+    /// The output chosen as primary in Settings ▸ Displays as stored now
+    /// ([372]): the session's panels go on it while it's present. None with
+    /// no store or none chosen.
+    pub fn primary(&self) -> Option<String> {
+        self.follow.as_ref().and_then(|follow| Displays::read(follow.settings()).primary)
     }
 
     /// The store followed, for the shell's own writes to it (the pins).
@@ -313,6 +333,32 @@ mod tests {
                 })
                 .expect("write");
         }
+    }
+
+    #[test]
+    fn the_primary_display_is_followed() {
+        let scratch = Scratch::new("primary");
+        let mut follower = Follower::new(Some(scratch.store()));
+        assert_eq!(follower.primary(), None, "none chosen");
+        let choose = |primary: Option<&str>| {
+            scratch
+                .store()
+                .change(|settings| {
+                    let displays = Displays { primary: primary.map(str::to_owned), ..Displays::default() };
+                    settings.set_area(zyme_settings::displays::AREA, &displays).expect("serialise");
+                })
+                .expect("write");
+        };
+        choose(Some("HDMI-A-1"));
+        follower.poll((1920, 1080));
+        assert_eq!(follower.primary().as_deref(), Some("HDMI-A-1"), "a choice is taken on the next poll");
+        choose(Some("eDP-1"));
+        follower.poll((1920, 1080));
+        assert_eq!(follower.primary().as_deref(), Some("eDP-1"), "and a new one");
+        choose(None);
+        follower.poll((1920, 1080));
+        assert_eq!(follower.primary(), None, "cleared");
+        assert_eq!(Follower::new(None).primary(), None, "no store");
     }
 
     impl Drop for Scratch {
@@ -708,6 +754,30 @@ mod tests {
             .expect("write");
         follower.poll((1920, 1080));
         assert_eq!(follower.ground(), [0x2e, 0x5e, 0x3a]);
+    }
+
+    /// The look ([354]): Original with nothing stored, and each way as
+    /// Settings writes it, seen on the next poll, as the ground is.
+    #[test]
+    fn the_look_is_original_until_stored_and_follows_the_store() {
+        use zyme_settings::theme::AREA as THEME;
+        assert_eq!(Follower::new(None).look(), Look::Original, "no store: the default");
+        let scratch = Scratch::new("theme-look");
+        let mut follower = Follower::new(Some(scratch.store()));
+        follower.poll((1920, 1080));
+        assert_eq!(follower.look(), Look::Original, "nothing stored");
+        for look in [Look::TightBevel, Look::Original] {
+            scratch
+                .store()
+                .change(|settings| {
+                    let mut theme = Theme::read(settings);
+                    theme.set_look(look);
+                    settings.set_area(THEME, &theme).expect("serialise");
+                })
+                .expect("write");
+            follower.poll((1920, 1080));
+            assert_eq!(follower.look(), look);
+        }
     }
 
     #[test]

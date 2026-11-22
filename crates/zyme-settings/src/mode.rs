@@ -1,19 +1,27 @@
-//! The `"mode"` area ([341]): Floating mode or Tiled mode, as Hello's
-//! welcome writes it on first boot.
+//! The `"mode"` area: Floating mode or Tiled mode ([341], made real by
+//! [355]), chosen in Hello's welcome on first boot or on Settings ▸
+//! Windows & keys.
 //!
 //! ```json
 //! "mode": { "preset": "tiled" }
 //! ```
 //!
 //! `preset` is `"floating"` or `"tiled"`. Nothing saved (no area, no field,
-//! or a word that's neither) is Floating, which is the session as it is
-//! today: windows float and a lone Super tap opens the start menu.
+//! or a word that's neither) is Floating.
 //!
-//! **Only the choice is stored here; nothing reads it yet.** What each
-//! preset sets (simple-tile on or off, the start menu's key) is [340]'s to
-//! settle (#588). When it is, the Wayfire config `zyme-session` makes
-//! ([`wayfire`](crate::wayfire)) reads this area beside `"keys"`, and
-//! Settings gains the same choice. Until then the welcome says so.
+//! **A mode is whether windows tile, and nothing else.** Floating is the
+//! session as it was: windows float. Tiled loads Wayfire's `simple-tile`
+//! plugin ([`wayfire::generate`](crate::wayfire::generate) adds it to
+//! `[core] plugins`; its options are the base's `[simple-tile]` section): a
+//! window that opens takes the most room there is, each new one splits the
+//! room with those open, and one closed gives its room back. A mode sets no
+//! key (Super+Space opens the start menu in either, [360]; Super+drag moves
+//! a window in either) and doesn't choose the look (Original or Tight bevel
+//! is its own setting, [354]).
+//!
+//! A change applies at once: the session makes its Wayfire config again,
+//! Wayfire loads or unloads the plugin, and the windows already open are
+//! tiled or floated through Wayfire's socket ([`tiling`](crate::tiling)).
 
 use serde::{Deserialize, Serialize};
 
@@ -26,15 +34,15 @@ pub const AREA: &str = "mode";
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
-    /// Windows float; a lone Super tap opens the start menu. The default.
+    /// Windows float. The default.
     #[default]
     Floating,
-    /// Windows tile with simple-tile; Super+Space opens the start menu.
+    /// Windows tile with simple-tile.
     Tiled,
 }
 
 impl Preset {
-    /// The two, in the order Hello offers them.
+    /// The two, in the order Hello and Settings offer them.
     pub const ALL: [Preset; 2] = [Preset::Floating, Preset::Tiled];
 
     /// As the welcome names it.
@@ -43,6 +51,18 @@ impl Preset {
             Preset::Floating => "Floating mode",
             Preset::Tiled => "Tiled mode",
         }
+    }
+
+    /// The word stored, which Settings' buttons name it by too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Floating => "floating",
+            Preset::Tiled => "tiled",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Preset> {
+        Preset::ALL.into_iter().find(|preset| preset.name() == name)
     }
 }
 
@@ -84,5 +104,10 @@ mod tests {
         let mut settings = Settings::default();
         settings.set_area(AREA, &Mode { preset: Some(Preset::Tiled) }).expect("set");
         assert_eq!(settings.get(AREA, "preset"), Some(&serde_json::json!("tiled")));
+        for preset in Preset::ALL {
+            assert_eq!(Preset::named(preset.name()), Some(preset));
+            assert_eq!(serde_json::to_value(preset).expect("serialise"), serde_json::json!(preset.name()));
+        }
+        assert_eq!(Preset::named("custom"), None, "two modes, no third");
     }
 }

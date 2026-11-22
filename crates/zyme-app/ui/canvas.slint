@@ -290,7 +290,7 @@ export component CanvasView inherits Rectangle {
         return dx * dx + dy * dy <= 14 * 14;
     }
 
-    background: Theme.pasteboard;
+    background: Theme.bevel ? Theme.well : Theme.pasteboard;
     clip: true;
     changed width => { CanvasState.view-resized(self.width / 1px, self.height / 1px); }
     changed height => { CanvasState.view-resized(self.width / 1px, self.height / 1px); }
@@ -327,7 +327,7 @@ export component CanvasView inherits Rectangle {
         height: parent.height;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        fill: Theme.pasteboard.with-alpha(0.62);
+        fill: (Theme.bevel ? Theme.well : Theme.pasteboard).with-alpha(0.62);
         fill-rule: evenodd;
         MoveTo { x: 0; y: 0; }
         LineTo { x: root.width / 1px; y: 0; }

@@ -284,3 +284,18 @@ fn the_welcome_walks_its_steps_then_shows_the_machine() {
     assert!(welcome::welcomed(&store));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Renders the window on Qt in each look ([354]), to compare Original with
+/// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
+/// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-hello -- --ignored the_window_rendered_in_each_look`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_window_rendered_in_each_look() {
+    if std::env::var("ZYME_LOOK_SHOT").is_err() {
+        return;
+    }
+    zyme_app::init("zyme-hello").expect("Qt");
+    let hello = Hello::new().expect("window");
+    hello.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+    zyme_app::testing::render_each_look(&hello, "hello");
+}

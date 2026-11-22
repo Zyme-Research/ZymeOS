@@ -14,12 +14,18 @@
 //! - [`registry`]: each card's id to its behaviour, and the deck dealt.
 //! - [`studio`]: a session at the table: the rules, the canvas, the card
 //!   in hand, the grids and the folders, with no window.
-//! - [`faces`]: Zyme Draw's card faces, built in.
+//! - [`faces`]: Zyme Draw's card faces, built in, and a set's in their place.
+//! - [`opening`]: the opening page ([356]), Zyme Draw's Setup: the folders,
+//!   the card faces and the way into a session.
+//! - [`editor`]: the deck editor ([357]), Zyme Draw's: the next session's
+//!   deck built under the cap, and the decks saved on this machine.
 
 pub mod card;
 pub mod cards;
 pub mod deck;
+pub mod editor;
 pub mod faces;
+pub mod opening;
 pub mod registry;
 pub mod studio;
 pub mod text;

@@ -38,6 +38,7 @@
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
+import { ZDesktopIcon, ZDesktopIcons } from "@zyme/icons.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -81,8 +82,9 @@ component NameEditor inherits Rectangle {
     }
 }
 
-// A folder drawn in hairlines: a tab over a body, ink on the ground. The
-// launcher's carries Files' glyph in its body, in the type glyphs are set in.
+// Original's folder ([354]), drawn in hairlines: a tab over a body, ink on
+// the ground. The launcher's carries Files' glyph in its body, in the type
+// glyphs are set in. (Under Tight bevel the tile draws `ZDesktopIcon`.)
 component FolderGlyph inherits Rectangle {
     in property <string> label;
     width: 56px;
@@ -120,8 +122,8 @@ component FolderGlyph inherits Rectangle {
     }
 }
 
-// The Trash, drawn in hairlines as the folder is: a bin with a lid. Full, the
-// lid sits lifted on what's inside, which shows under it.
+// Original's Trash, drawn in hairlines as the folder is: a bin with a lid.
+// Full, the lid sits lifted on what's inside, which shows under it.
 component TrashGlyph inherits Rectangle {
     in property <bool> full;
     width: 44px;
@@ -243,10 +245,19 @@ component DesktopTile inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            if root.item.folder || root.item.launcher: FolderGlyph {
+            if !Theme.bevel && (root.item.folder || root.item.launcher): FolderGlyph {
                 label: root.item.launcher ? root.item.glyph : "";
             }
-            if root.item.trash: TrashGlyph { full: root.item.full; }
+            if !Theme.bevel && root.item.trash: TrashGlyph { full: root.item.full; }
+            // Under Tight bevel ([366]): the approved drawings, flat ink at
+            // 48px with their seams cut through to the wallpaper. The
+            // launcher is the folder with its app's mark cut into it where
+            // the set has one (`folder-files`), else the bare folder.
+            if Theme.bevel && (root.item.folder || root.item.launcher || root.item.trash): ZDesktopIcon {
+                name: root.item.trash ? (root.item.full ? "trash-full" : "trash")
+                    : root.item.launcher && ZDesktopIcons.known("folder-" + root.item.icon) ? "folder-" + root.item.icon
+                    : "folder";
+            }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {
                 width: parent.width;

@@ -6,5 +6,6 @@ Exec=zyme-gallery
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Ga
+X-Zyme-Icon=gallery
 X-Zyme-Input=true
 X-Zyme-Wants-GPU=true

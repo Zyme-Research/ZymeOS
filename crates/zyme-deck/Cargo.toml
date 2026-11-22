@@ -1,6 +1,6 @@
 [package]
 name = "zyme-deck"
-version = "0.3.0"
+version = "0.6.0"
 description = "Deck: card-deck collage, a slim Rust Zyme Draw on zyme-canvas (experiment)"
 edition.workspace = true
 license.workspace = true

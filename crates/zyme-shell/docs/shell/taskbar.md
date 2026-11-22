@@ -1,9 +1,10 @@
 # The taskbar
 
-The bar along the foot of the screen. The Zyme logo at its left opens the [start menu](shell/start-menu); after it come the apps you've pinned, then one cell for each other app with a window open.
+The bar along the foot of the screen. The Zyme logo at its left opens the [start menu](shell/start-menu); after it come the apps you've pinned, then one cell for each other app with a window open. How it's drawn follows the look chosen in [Settings](settings) ▸ Background & Themes: **Original** or **Tight bevel**.
 
-- Each app shows as its two letters. Hold the pointer over one to see its name.
-- **A short line under a cell** means the app has a window open. The app you're typing into has a line the whole width of its cell. A pin with no line isn't running.
+- Each app shows as its two letters; in Tight bevel, as its icon where it has one. Hold the pointer over one to see its name.
+- **Original:** a short line under a cell means the app has a window open. The app you're typing into has a line the whole width of its cell. A pin with no line isn't running.
+- **Tight bevel:** a raised key means the app has a window open. The app you're typing into is the brighter key with a light outline. A pin shown as a bare, faint icon isn't running.
 - **Click** a cell to bring that app's window to the front.
 - Only the [workspace](shell/workspaces) you're on is shown.
 

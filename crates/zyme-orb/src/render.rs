@@ -1,36 +1,16 @@
 //! Drawing, the part that needs a GPU (and so has no tests): the cells, all
 //! in one instanced draw of a rectangle each, their pictures in one texture
 //! array and their outlines in a small table the fragment shader measures
-//! against; then the panel's rectangles over them. Not multisampled: the
-//! cells' edges are antialiased by the shader, from the distance it lights
-//! the rim by.
+//! against. Into a texture of Orb's own (`gpu.rs`), which Slint is handed as
+//! a picture; the panel and the menu are Slint's, drawn over it. Not
+//! multisampled: the cells' edges are antialiased by the shader, from the
+//! distance it lights the rim by.
 
 use crate::mesh::{Globals, Placed, Scene, TABLE_ROWS, TABLE_WIDTH, Table};
-use crate::panel;
 use crate::pictures::LAYER;
 
 /// The most texture layers kept: 256 pictures of 256 × 256, 64 MB.
 const LAYERS: u32 = 256;
-
-const OVERLAY_SHADER: &str = "
-struct VsOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) color: vec4<f32>,
-}
-
-@vertex
-fn vs_main(@location(0) position: vec2<f32>, @location(1) color: vec4<f32>) -> VsOut {
-    var out: VsOut;
-    out.clip = vec4<f32>(position, 0.0, 1.0);
-    out.color = color;
-    return out;
-}
-
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return in.color;
-}
-";
 
 /// A vertex buffer that grows to what it's given.
 struct Growing {
@@ -64,7 +44,6 @@ impl Growing {
 
 pub struct Renderer {
     cells: wgpu::RenderPipeline,
-    overlay: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
     bind: wgpu::BindGroup,
     pictures: wgpu::Texture,
@@ -73,7 +52,6 @@ pub struct Renderer {
     table: wgpu::Texture,
     rows: u32,
     placed: Growing,
-    overlay_vertices: Growing,
 }
 
 /// What a pipeline draws, and how it lands on what's already there.
@@ -110,7 +88,9 @@ fn pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(drawn.blend),
-                write_mask: wgpu::ColorWrites::ALL,
+                // The frame stays opaque (cleared with an alpha of 1), so
+                // Slint can take it as it is.
+                write_mask: wgpu::ColorWrites::COLOR,
             })],
         }),
         multiview_mask: None,
@@ -253,35 +233,8 @@ impl Renderer {
             },
         );
 
-        let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("overlay"),
-            source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
-        });
-        let overlay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("overlay"),
-            bind_group_layouts: &[],
-            immediate_size: 0,
-        });
-        let overlay = pipeline(
-            device,
-            &overlay_shader,
-            &overlay_layout,
-            format,
-            Drawn {
-                label: "overlay",
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<panel::Vertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
-                })],
-                blend: wgpu::BlendState::ALPHA_BLENDING,
-            },
-        );
-
         Renderer {
             cells,
-            overlay,
             globals,
             bind,
             pictures,
@@ -289,7 +242,6 @@ impl Renderer {
             table,
             rows: 0,
             placed: Growing::new(device, "placed", 16 * 1024),
-            overlay_vertices: Growing::new(device, "overlay", 64 * 1024),
         }
     }
 
@@ -336,12 +288,11 @@ impl Renderer {
         );
     }
 
-    /// One frame into `view` (the window's surface, or a texture).
+    /// One frame into `view` (Orb's texture).
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, scene: &Scene) {
-        let Scene { globals, placed, overlay } = scene;
+        let Scene { globals, placed } = scene;
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(globals));
         self.placed.write(device, queue, bytemuck::cast_slice(placed));
-        self.overlay_vertices.write(device, queue, bytemuck::cast_slice(overlay));
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         {
@@ -366,11 +317,6 @@ impl Renderer {
                 pass.set_bind_group(0, &self.bind, &[]);
                 pass.set_vertex_buffer(0, self.placed.buffer.slice(..));
                 pass.draw(0..4, 0..placed.len() as u32);
-            }
-            if !overlay.is_empty() {
-                pass.set_pipeline(&self.overlay);
-                pass.set_vertex_buffer(0, self.overlay_vertices.buffer.slice(..));
-                pass.draw(0..overlay.len() as u32, 0..1);
             }
         }
         queue.submit([encoder.finish()]);

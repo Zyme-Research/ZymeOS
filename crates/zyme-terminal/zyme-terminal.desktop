@@ -6,3 +6,4 @@ Exec=zyme-terminal
 Terminal=false
 Categories=System;TerminalEmulator;
 X-Zyme-Glyph=Te
+X-Zyme-Icon=terminal
