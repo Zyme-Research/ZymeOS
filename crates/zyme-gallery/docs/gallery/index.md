@@ -25,9 +25,11 @@ A small mark in the middle of the view is where you're looking.
 
 **F3** shows how fast the room is drawing, and the quality it is drawn at.
 
+**Right-click** the room while you have the mouse pointer for a menu: look around, the frame times, the Quality levels, and close. Gallery's window has the same title bar and frame as every other Zyme window, in the look chosen in Settings: drag the bar to move it, an edge or corner to resize it, double-click the bar to make it fill the screen.
+
 ## Quality
 
-How much detail the room is drawn with is one choice, in **Settings**, under **Gallery**:
+How much detail the room is drawn with is one choice, in **Settings**, under **Gallery**, or in Gallery's own right-click menu under **Quality**:
 
 - **Auto**, to begin with, picks for you from the computer's graphics: **High** on a graphics card of its own, **Medium** on graphics built into the processor or in a virtual machine, **Low** where there is no graphics hardware at all. Settings says which it picks on this computer.
 - **High** is the room at its best: smooth edges, sharp pictures and floor, drawn at the window's full size.

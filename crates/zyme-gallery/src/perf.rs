@@ -53,6 +53,11 @@ impl PerfHud {
         self.text_accum = TEXT_INTERVAL_MS;
     }
 
+    /// Whether F3's numbers are on.
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
     /// The text to draw, if the overlay is showing.
     pub fn text(&self) -> Option<&str> {
         (self.visible && !self.text.is_empty()).then_some(self.text.as_str())

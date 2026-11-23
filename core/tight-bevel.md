@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [design-system, title-bar, app-feel, shell]
-updated: 2026-11-20
+updated: 2026-11-22
 ---
 
 # Tight bevel
@@ -19,7 +19,18 @@ The name: a squared rectangle with a few-pixel corner, no slants and no pills.
 
 - **[decided]** Two looks, one setting ([354], the author's ruling): `look` in `settings.json`'s `theme` area, beside the theme's colours, `"original"` or `"tight-bevel"`; absent is **Original**, so a fresh install and every existing one look as before. Set in Settings ▸ Background & Themes (APPEARANCE, above the theme). → `decisions-log.md`, 20 November 2026.
 - **[decided]** Icons are part of the Tight bevel look; type glyphs remain the Original look's. Both ship; there is no separate icon switch. → `decisions-log.md`, 20 November 2026.
-- **[decided]** Gallery is outside it: its own window, as before. Orb is inside it, a Slint window since [363] (#628) with its panel and status rail since [365] (#630).
+- **[decided]** Gallery is inside it, drawing it itself ([383], #663; `decisions-log.md`, 22 November 2026): still its own winit window and wgpu renderer, with the frame, the bar, the rail, the menus and the type drawn in its overlay to `AppWindow`'s measures (`apps/gallery.md` §2). Orb is inside it, a Slint window since [363] (#628) with its panel and status rail since [365] (#630). *Until [383] this line read "Gallery is outside it: its own window, as before"; the author's issue rewrote it.*
+
+### 2.1 Where a look lives
+
+For whoever designs the next theme or look: every place a look has to be drawn, and why there is more than one.
+
+- **`zyme-app`'s `AppWindow` and shared widgets (Slint):** every ordinary app, and Orb, which is a Slint window showing its own wgpu picture. `crates/zyme-app/ui/theme.slint` (`Theme`, `TitleBar`, `AppWindow`, `StatusRail`), `corner-mark.slint`, `controls.slint` (keys, channels, menus, fields, sliders), `icons.slint`. One switch, `Theme.look`, reaches all of it.
+- **Gallery's own overlay (wgpu):** the frame, the bar, the rail, the menus, the start card and the type, drawn by hand in `crates/zyme-gallery/src/frame.rs`, `menu.rs`, `overlay.rs` and `palette.rs` (the tokens worked out from the ground in Rust), because a walkable 3D room keeps its own window and renderer for speed and pointer hold. The comparison test (`src/likeness.rs`, against `AppWindow` rendered on Qt) is what catches drift: a new look, or a changed measure, needs its reference pictures rendered again and the overlay made to match.
+- **The shell (Slint, its own surfaces):** the top bar, the taskbar, the start menu and the desktop's icons, `crates/zyme-shell/ui/` with its own `Metrics` and the shared `Theme` (§3.5); the wallpaper's logo is still pre-scaled PNGs.
+- **Wayfire's restyled bar, for windows that aren't Zyme's** (a Debian app, Calamares, and any Zyme app while OWN TITLE BARS is off): `[decoration]` in `crates/zyme-session/wayfire.ini` and the colours the session's generated config writes from the theme (`zyme_settings::theme`). It takes a colour for the focused and the unfocused bar, a font, the title's height, the border's width and the buttons' order, and nothing more: no metal gradient, no corner mark, no mono caps or tracking, its own button shapes, no status rail. A look reaches it only as far as those keys go.
+
+*The rule behind it:* an app that draws 3D at frame rate keeps its own renderer, and takes the look by drawing it itself (Gallery, [383]) or by sitting inside a Slint window only where that was measured and accepted (Orb, [363]).
 
 The spec below carries [leaning], as the look's details may still move.
 

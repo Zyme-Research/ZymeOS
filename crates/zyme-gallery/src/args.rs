@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use zyme_settings::gallery::Quality;
+use zyme_settings::theme::Look;
 
 /// A fixed camera: position and yaw / pitch in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +74,19 @@ pub struct Args {
     pub hang: bool,
     /// With `--screenshot`: draw the HUD as it looks with the pointer captured.
     pub hud: bool,
+    /// With `--screenshot`: what of Gallery's own chrome to draw ([383]).
+    pub shown: Shown,
+}
+
+/// What `--screenshot` draws over the room besides the HUD ([383]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// `--frame <look>`: Gallery's own frame and bar in that look.
+    pub frame: Option<Look>,
+    /// `--card`: the start card, the pointer free.
+    pub card: bool,
+    /// `--menu`: the right-click menu open on its Quality submenu.
+    pub menu: bool,
 }
 
 /// The saved-state file for a FOLDER named on the command line: the one the
@@ -102,6 +116,12 @@ usage: zyme-gallery [options] [FOLDER]
                       the pose (face a wall to see the placement ghost)
   --hang              with --carry: click at the pose to hang it, then resize it
   --hud               with --screenshot: draw the crosshair, hint and F3 text
+  --frame <original|tight-bevel>
+                      with --screenshot: draw Gallery's own frame and title
+                      bar in that look, focused, in the Grey theme
+  --card              with --screenshot: draw the start card (pointer free)
+  --menu              with --screenshot: draw the right-click menu, open on
+                      its Quality levels
   --compare <a.png> <b.png>
                       print how far apart two same-sized images are
   --bench             run a scripted 20 s walk through FOLDER with vertical sync
@@ -176,6 +196,7 @@ impl Args {
         let mut view_only = false;
         let mut msaa = None;
         let mut quality = None;
+        let mut shown = Shown::default();
         while let Some(arg) = args.next() {
             let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
             match arg.as_str() {
@@ -220,6 +241,19 @@ impl Args {
                     hang = true;
                 }
                 "--hud" => hud = true,
+                "--frame" => {
+                    shown.frame = Some(match value("--frame")?.as_str() {
+                        "original" => Look::Original,
+                        "tight-bevel" => Look::TightBevel,
+                        other => {
+                            return Err(format!(
+                                "--frame takes original or tight-bevel, got {other:?}"
+                            ));
+                        }
+                    });
+                }
+                "--card" => shown.card = true,
+                "--menu" => shown.menu = true,
                 other if other.starts_with('-') => {
                     return Err(format!("unknown argument {other:?}"));
                 }
@@ -243,6 +277,7 @@ impl Args {
                 carry,
                 hang,
                 hud,
+                shown,
             }));
         }
         let size = size.unwrap_or((1280, 720));
@@ -259,6 +294,7 @@ impl Args {
                 carry,
                 hang,
                 hud,
+                shown,
             }));
         }
         let command = match (screenshot, pose) {
@@ -279,6 +315,7 @@ impl Args {
             carry,
             hang,
             hud,
+            shown,
         }))
     }
 }

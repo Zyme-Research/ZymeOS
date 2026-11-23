@@ -8,11 +8,14 @@
 //! Followed by Gallery's method (`apps/gallery.md`, "The folder"): the folder
 //! is looked at on a short interval, a picture that's gone leaves at once,
 //! and a new one is announced only once it has held still, so a half-written
-//! file is never loaded. io.json is looked at too (one `stat`), and when the
-//! input moves the new folder is shown in place of the old; a folder named on
-//! the command line is kept whatever io.json says, until a folder is chosen
-//! in the panel: that is written as the input ([`Source::choose`]), and from
-//! then on io.json is followed as on any start. [`Source`] does this with
+//! file is never loaded. A picture shown and then saved over in place (same
+//! name, a new stamp) is held back the same way and then announced as
+//! changed, so the window makes its layer again. io.json is looked at too
+//! (one `stat`), and when the input moves the new folder is shown in place
+//! of the old; a folder named on the command line is kept whatever io.json
+//! says, until a folder is chosen in the panel: that is written as the input
+//! ([`Source::choose`]), and from then on io.json is followed as on any
+//! start. [`Source`] does this with
 //! no thread and no clock of its own (the time is handed in, so it's tested
 //! without sleeping); [`watch`] runs it on a thread of its own for the window.
 
@@ -84,6 +87,7 @@ fn scan(folder: &Path) -> Vec<(PathBuf, Stamp)> {
 
 /// The pictures directly in `folder`, by name: PNG, JPEG and WebP files and
 /// `.zyme` pieces. A folder that can't be read has none.
+#[cfg(test)]
 pub fn list(folder: &Path) -> Vec<PathBuf> {
     scan(folder).into_iter().map(|(path, _)| path).collect()
 }
@@ -102,6 +106,9 @@ pub struct Update {
     pub pictures: Vec<PathBuf>,
     /// The folder itself is another (an io.json rewire, or a choice).
     pub moved: bool,
+    /// Pictures still in the list whose files were saved over since the
+    /// last update, by name: their layers are made again.
+    pub changed: Vec<PathBuf>,
     /// A folder was chosen and io.json could not be written: it is shown,
     /// but not remembered.
     pub unsaved: bool,
@@ -118,7 +125,10 @@ pub struct Source {
     folder: Option<PathBuf>,
     /// The pictures on the wall, by name.
     shown: Vec<PathBuf>,
-    /// New pictures waiting to hold still: their stamp and since when.
+    /// The stamp each picture on the wall was shown at.
+    stamps: HashMap<PathBuf, Stamp>,
+    /// New pictures, and shown ones saved over, waiting to hold still:
+    /// their stamp and since when.
     pending: HashMap<PathBuf, (Stamp, Instant)>,
 }
 
@@ -138,7 +148,14 @@ impl Source {
     }
 
     fn new(io: Option<AppIo>, folder: Option<PathBuf>, now: Instant) -> Self {
-        let mut source = Source { io, followed: now, folder: None, shown: Vec::new(), pending: HashMap::new() };
+        let mut source = Source {
+            io,
+            followed: now,
+            folder: None,
+            shown: Vec::new(),
+            stamps: HashMap::new(),
+            pending: HashMap::new(),
+        };
         source.switch(folder);
         source
     }
@@ -154,7 +171,9 @@ impl Source {
     /// Shows `folder` (`None`: nothing) from now on, its pictures listed at
     /// once, as on start: they're already there, not arriving.
     pub fn switch(&mut self, folder: Option<PathBuf>) {
-        self.shown = folder.as_deref().map(list).unwrap_or_default();
+        let present = folder.as_deref().map(scan).unwrap_or_default();
+        self.shown = present.iter().map(|(path, _)| path.clone()).collect();
+        self.stamps = present.into_iter().collect();
         self.pending.clear();
         self.folder = folder;
     }
@@ -203,7 +222,7 @@ impl Source {
     }
 
     fn update(&self, moved: bool) -> Update {
-        Update { folder: self.folder.clone(), pictures: self.shown.clone(), moved, unsaved: false }
+        Update { folder: self.folder.clone(), pictures: self.shown.clone(), moved, changed: Vec::new(), unsaved: false }
     }
 
     /// One look at io.json (when it's due) and the folder. What changed, if
@@ -217,18 +236,39 @@ impl Source {
         let present = scan(folder);
         let before = self.shown.len();
         // What's gone leaves at once, and stops waiting.
-        self.shown.retain(|path| present.binary_search_by(|(other, _)| other.cmp(path)).is_ok());
-        self.pending.retain(|path, _| present.binary_search_by(|(other, _)| other.cmp(path)).is_ok());
-        let mut changed = self.shown.len() != before;
-        // What's new joins once it has held still for long enough.
+        let here = |path: &PathBuf| present.binary_search_by(|(other, _)| other.cmp(path)).is_ok();
+        self.shown.retain(here);
+        let mut listed = self.shown.len() != before;
+        if listed {
+            self.stamps.retain(|path, _| here(path));
+        }
+        self.pending.retain(|path, _| here(path));
+        let mut rewritten = Vec::new();
+        // What's new joins once it has held still for long enough, and what's
+        // shown and saved over (its stamp moved: a tool's Save, which may
+        // truncate and then write) is announced once it has held still too.
         for (path, stamp) in present {
-            let Err(at) = self.shown.binary_search(&path) else { continue };
+            let at = self.shown.binary_search(&path);
+            if at.is_ok() && self.stamps.get(&path) == Some(&stamp) {
+                // As shown (the usual case, kept cheap); a save that went
+                // back to it is no change.
+                if !self.pending.is_empty() {
+                    self.pending.remove(&path);
+                }
+                continue;
+            }
             match self.pending.get(&path) {
                 Some(&(seen, since)) if seen == stamp => {
                     if now.saturating_duration_since(since) >= STILL_FOR {
                         self.pending.remove(&path);
-                        self.shown.insert(at, path);
-                        changed = true;
+                        match at {
+                            Ok(_) => rewritten.push(path.clone()),
+                            Err(at) => {
+                                self.shown.insert(at, path.clone());
+                                listed = true;
+                            }
+                        }
+                        self.stamps.insert(path, stamp);
                     }
                 }
                 _ => {
@@ -236,7 +276,7 @@ impl Source {
                 }
             }
         }
-        changed.then(|| self.update(false))
+        (listed || !rewritten.is_empty()).then(|| Update { changed: rewritten, ..self.update(false) })
     }
 }
 
@@ -351,6 +391,59 @@ mod tests {
         assert_eq!(source.look(at(5300)), None, "back, and waiting from now");
         assert_eq!(source.look(at(5600)), None);
         assert_eq!(names(&source.look(at(5300) + STILL_FOR).expect("joins").pictures), ["a.png", "c.png"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shown_picture_saved_over_is_announced_as_changed_once_it_has_held_still() {
+        let dir = scratch("saved-over");
+        fs::write(dir.join("a.png"), b"first").expect("file");
+        fs::write(dir.join("b.png"), b"x").expect("file");
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut source = Source::open(Some(&dir), start);
+        assert_eq!(source.look(at(100)), None, "nothing changed");
+
+        // A Save that truncates, then writes: neither is announced until the
+        // file has held still, so a half-written one is never loaded.
+        fs::write(dir.join("a.png"), b"").expect("truncated");
+        assert_eq!(source.look(at(200)), None, "seen, not yet still");
+        fs::write(dir.join("a.png"), b"second, longer").expect("written");
+        assert_eq!(source.look(at(400)), None, "it changed again: the wait starts again");
+        assert_eq!(source.look(at(800)), None, "still for less than long enough");
+        let update = source.look(at(400) + STILL_FOR).expect("announced");
+        assert_eq!((names(&update.pictures), update.moved), (vec!["a.png".to_owned(), "b.png".to_owned()], false));
+        assert_eq!(names(&update.changed), ["a.png"], "only the one saved over");
+        assert_eq!(source.look(at(2000)), None, "announced once");
+
+        // Saved over again later: announced again.
+        fs::write(dir.join("a.png"), b"third, longer still").expect("written");
+        assert_eq!(source.look(at(2100)), None);
+        assert_eq!(names(&source.look(at(2100) + STILL_FOR).expect("again").changed), ["a.png"]);
+
+        // A new picture and a changed one in the same look: one update says both.
+        fs::write(dir.join("b.png"), b"rewritten").expect("written");
+        fs::write(dir.join("c.png"), b"new").expect("file");
+        assert_eq!(source.look(at(3000)), None);
+        let update = source.look(at(3000) + STILL_FOR).expect("both");
+        assert_eq!(
+            (names(&update.pictures), names(&update.changed)),
+            (vec!["a.png".to_owned(), "b.png".to_owned(), "c.png".to_owned()], vec!["b.png".to_owned()])
+        );
+
+        // Saved over and then removed before it held still: it just leaves.
+        fs::write(dir.join("c.png"), b"half").expect("written");
+        assert_eq!(source.look(at(4000)), None);
+        fs::remove_file(dir.join("c.png")).expect("removed");
+        let update = source.look(at(4100)).expect("it leaves");
+        assert_eq!((names(&update.pictures), update.changed), (vec!["a.png".to_owned(), "b.png".to_owned()], vec![]));
+        assert_eq!(source.look(at(6000)), None);
+
+        // A picture's stamp is taken afresh when its folder is switched to.
+        fs::write(dir.join("a.png"), b"while away").expect("written");
+        source.switch(Some(dir.clone()));
+        assert_eq!(source.look(at(7000)), None);
+        assert_eq!(source.look(at(7000) + STILL_FOR), None, "shown as it is: nothing to make again");
         let _ = fs::remove_dir_all(&dir);
     }
 

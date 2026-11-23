@@ -28,11 +28,13 @@ use crate::wayfire::Overlay;
 /// The area's name in `settings.json`.
 pub const AREA: &str = "title_bars";
 
-/// Zyme's windows that draw no bar of their own, so keep Wayfire's: Gallery
-/// (winit and wgpu, not `AppWindow`). The terminal was here while it was
-/// foot under Zyme's app id, and Orb while it was winit; since [316] and
-/// [363] both are `AppWindow` apps and draw their own.
-pub const KEEP_WAYFIRES: [&str; 1] = ["zyme-gallery"];
+/// Zyme's windows that draw no bar of their own, so keep Wayfire's: none
+/// now. The terminal was here while it was foot under Zyme's app id, Orb
+/// while it was winit, and Gallery until [383]: since [316] and [363] the
+/// first two are `AppWindow` apps, and Gallery, still a winit and wgpu
+/// window of its own, draws `AppWindow`'s frame itself (`apps/gallery.md`),
+/// so every Zyme app draws its own.
+pub const KEEP_WAYFIRES: &[&str] = &[];
 
 /// The area as stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,11 +78,19 @@ impl TitleBars {
 
 /// The `[decoration] ignore_views` the switch writes: every window whose app
 /// id starts Zyme's (each app's is its package name, `zyme_app::init`) but
-/// those in [`KEEP_WAYFIRES`]. Wayfire 0.9's view matcher (wf-utils:
+/// those in [`KEEP_WAYFIRES`], if any. Wayfire 0.9's view matcher (wf-utils:
 /// `contains`, `is`, `&`, `|`, `!`).
 pub fn ignore_views() -> String {
-    let kept: Vec<String> = KEEP_WAYFIRES.iter().map(|id| format!("app_id is \"{id}\"")).collect();
-    format!("app_id contains \"zyme-\" & !({})", kept.join(" | "))
+    ignore_views_but(KEEP_WAYFIRES)
+}
+
+fn ignore_views_but(kept: &[&str]) -> String {
+    let zyme = "app_id contains \"zyme-\"".to_owned();
+    if kept.is_empty() {
+        return zyme;
+    }
+    let kept: Vec<String> = kept.iter().map(|id| format!("app_id is \"{id}\"")).collect();
+    format!("{zyme} & !({})", kept.join(" | "))
 }
 
 #[cfg(test)]
@@ -129,7 +139,15 @@ mod tests {
 
     #[test]
     fn wayfire_leaves_the_apps_alone_and_keeps_the_strays() {
-        assert_eq!(ignore_views(), "app_id contains \"zyme-\" & !(app_id is \"zyme-gallery\")");
+        // Gallery draws its own since [383], so no Zyme window keeps
+        // Wayfire's.
+        assert_eq!(ignore_views(), "app_id contains \"zyme-\"");
+        assert!(!KEEP_WAYFIRES.contains(&"zyme-gallery"));
+        // Were one to keep it again, it would be left out by its id.
+        assert_eq!(
+            ignore_views_but(&["zyme-x", "zyme-y"]),
+            "app_id contains \"zyme-\" & !(app_id is \"zyme-x\" | app_id is \"zyme-y\")"
+        );
         // The session's base leaves every window Wayfire's bar, Original's
         // default; the generated config writes the line once they're on.
         let base = include_str!("../../zyme-session/wayfire.ini");

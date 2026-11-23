@@ -7466,8 +7466,9 @@ dependencies = [
 
 [[package]]
 name = "zyme-gallery"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "ab_glyph",
  "bytemuck",
  "dirs",
  "glam 0.33.12",
@@ -7475,8 +7476,10 @@ dependencies = [
  "log",
  "pollster 1.0.1",
  "serde_json",
+ "slint",
  "wgpu",
  "winit",
+ "zyme-app",
  "zyme-gallery-core",
  "zyme-gallery-render",
  "zyme-io",
@@ -7654,7 +7657,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "chrono",
  "dirs",

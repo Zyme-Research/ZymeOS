@@ -173,6 +173,23 @@ impl Chooser {
         self.choice
     }
 
+    /// A choice made in Gallery's own menu ([383]): written to
+    /// settings.json, as Settings ▸ Gallery writes it, while the file is
+    /// followed; for this run alone under `--quality`. Returns whether it
+    /// changed.
+    pub fn choose(&mut self, choice: Quality) -> bool {
+        if let Some(follow) = &self.follow
+            && let Err(err) = follow
+                .store()
+                .change(|settings| zyme_settings::gallery::set_quality(settings, choice))
+        {
+            eprintln!("[gallery] could not keep the quality: {err}");
+        }
+        let changed = choice != self.choice;
+        self.choice = choice;
+        changed
+    }
+
     /// Looks at settings.json if it's been [`FOLLOW_EVERY`] since the last
     /// look. Returns whether the choice changed.
     pub fn poll(&mut self, now: Instant) -> bool {

@@ -1,20 +1,24 @@
 [package]
 name = "zyme-gallery"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 # An experiment ([283], apps/gallery.md §2) and an accepted exception to the
-# portability rule, for it alone and no precedent: no Slint, no zyme-app. The
-# window is the port's own winit window drawn with wgpu. stewratt/zymeGallery's
+# portability rule, for it alone and no precedent: no Slint, no zyme-app in
+# the binary (both are test-only, [383]). The window is the port's own winit
+# window drawn with wgpu, wearing the desktop's frame it draws itself ([383]). stewratt/zymeGallery's
 # `gallery` binary, copied unchanged but for `src/zyme.rs` (the folder from
 # io.json, the room in <config>/zyme) and the few lines that reach it, and for
 # the Quality levels ([309]: `src/quality.rs`, `src/upscale.rs` and what
 # reaches them), each edit listed in apps/gallery.md §2.
 [lints.rust]
-unsafe_code = "forbid"
+# The port's "forbid", eased to "deny" ([383]) only so the code Slint's
+# macro generates for the frame's reference test (src/likeness.rs, a test
+# alone) may allow itself what it needs; Gallery's own code still has none.
+unsafe_code = "deny"
 
 [lints.clippy]
 unwrap_used = "deny"
@@ -26,6 +30,9 @@ glam = "0.33"
 wgpu = { workspace = true, features = ["vulkan", "gles", "wgsl"] }
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 bytemuck = { version = "1", features = ["derive"] }
+# Inter and JetBrains Mono, the files zyme-app embeds, set by Gallery itself
+# in its overlay ([383]).
+ab_glyph.workspace = true
 serde_json.workspace = true
 winit = "0.30"
 pollster.workspace = true
@@ -38,6 +45,13 @@ dirs.workspace = true
 # Auto's rule, zyme-settings' library alone (no Slint, no Qt), as the shell
 # and the session link it.
 zyme-settings.workspace = true
+
+# Tests only, never the binary ([383]): `AppWindow` itself, rendered on Qt
+# by the ignored `app_window_rendered` to make the reference pictures that
+# `the_frame_matches_app_window` holds Gallery's own frame to.
+[dev-dependencies]
+slint.workspace = true
+zyme-app.workspace = true
 
 # The .desktop file is how the shell's start menu finds it. winit opens
 # Wayland and xkbcommon, and wgpu Vulkan and EGL, at run time, so $auto can't

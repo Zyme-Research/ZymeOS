@@ -76,8 +76,10 @@ done | xargs sudo apt install -y --allow-downgrades
 
 ```sh
 ../build/zbuild iso       # → dist/zyme-os-YYYYMMDD-amd64.iso
-./zvm live                # boots the newest amd64 one with no disk, fresh UEFI vars; ssh on 2223
+./zvm live                # boots the amd64 one built last with no disk, fresh UEFI vars; ssh on 2223
 ```
+
+With no ISO named, `zvm live` and `zvm bare` take the amd64 ISO in `dist/` modified last and print its name (`zvm: booting dist/…`); `./zvm live PATH` boots that one. *Not the last by name: off `master` an ISO's name ends in a branch slug, which sorts after the date, and differently in each locale.*
 
 The live system auto-logs in as `user` on tty1, which starts the Zyme session (Wayfire + the shell). For a shell, switch to tty2 (`sendkey ctrl-alt-f2`, user `user`, password `live`); the session's log is `~/.local/state/zyme/session.log`. SSH only accepts keys (live-config refuses passwords, because every live image shares the password "live"). To test without a keyboard:
 
@@ -88,7 +90,7 @@ The live system auto-logs in as `user` on tty1, which starts the Zyme session (W
 ## Installing a Zyme ISO to a disk
 
 ```sh
-ZVM_GL=0 ./zvm bare       # the newest amd64 ISO beside a blank 32G disk (images/bare.qcow2, made anew); ssh on 2225
+ZVM_GL=0 ./zvm bare       # the amd64 ISO built last beside a blank 32G disk (images/bare.qcow2, made anew); ssh on 2225
 ZVM_GL=0 ./zvm bare-run   # afterwards: that disk alone, with the UEFI vars the install wrote; ssh on 2224
 ```
 

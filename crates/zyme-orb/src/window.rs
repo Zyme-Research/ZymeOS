@@ -9,9 +9,10 @@
 //! folder taken. When the folder changes (`folder.rs` watches it on a thread
 //! of its own) the pictures are swapped in place: the view stays, the layers
 //! already made follow their pictures, and the loader starts again on the
-//! new list. Needs a display and a GPU, so nothing here is tested but the
-//! window's layout; what it decides is in `orb.rs`, `panel.rs`, `lens.rs`
-//! and `mesh.rs`.
+//! new list; a picture saved over in place keeps its layer, showing what it
+//! was until its new thumbnail is made and replaces it. Needs a display and
+//! a GPU, so nothing here is tested but the window's layout; what it decides
+//! is in `orb.rs`, `panel.rs`, `lens.rs` and `mesh.rs`.
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
@@ -194,8 +195,12 @@ struct Running {
     done: Receiver<Loaded>,
     /// Arrived and not yet sent to the GPU.
     arrived: VecDeque<Loaded>,
-    /// Pictures that couldn't be read: not asked for again.
+    /// Pictures that couldn't be read: not asked for again until their
+    /// file is saved over.
     failed: HashSet<usize>,
+    /// Pictures held in a layer whose file was saved over: asked for again,
+    /// the old layer shown until the new one replaces it.
+    stale: HashSet<usize>,
     status: Option<(String, Instant)>,
     /// What the folder's watcher has seen change, and where a folder chosen
     /// in the panel is sent (when the folder is followed).
@@ -266,10 +271,14 @@ impl Running {
     fn follow(&mut self) {
         let Some(updates) = &self.updates else { return };
         // Each update is the whole list: the last is what's there now.
+        // What was saved over is said once, so it's gathered from them all.
         let mut last: Option<Update> = None;
-        for update in updates.try_iter() {
-            let moved = update.moved || last.as_ref().is_some_and(|last| last.moved);
-            last = Some(Update { moved, ..update });
+        for mut update in updates.try_iter() {
+            if let Some(last) = last {
+                update.moved |= last.moved;
+                update.changed.extend(last.changed);
+            }
+            last = Some(update);
         }
         let Some(update) = last else { return };
         let new: Arc<[PathBuf]> = update.pictures.into();
@@ -280,6 +289,13 @@ impl Running {
         self.arrived.clear();
         self.layers.remap(to);
         self.failed = self.failed.iter().filter_map(|&picture| to(picture)).collect();
+        self.stale = self.stale.iter().filter_map(|&picture| to(picture)).collect();
+        // Saved over: tried again (a file that failed half-written too), and
+        // made again if it's held.
+        for picture in update.changed.iter().filter_map(|path| new.binary_search(path).ok()) {
+            self.failed.remove(&picture);
+            self.stale.insert(picture);
+        }
         let had_menu = self.orb.menu.is_some();
         self.orb.repictured(new.len(), to);
         if had_menu
@@ -332,6 +348,7 @@ impl Running {
         self.arrived.extend(self.done.try_iter());
         for loaded in self.arrived.drain(..self.arrived.len().min(UPLOADS_A_FRAME)).collect::<Vec<_>>() {
             self.loader.taken(loaded.picture);
+            self.stale.remove(&loaded.picture);
             match loaded.pixels {
                 Some(pixels) => {
                     if let Some(layer) = self.layers.place(loaded.picture) {
@@ -341,6 +358,7 @@ impl Running {
                         }
                     }
                 }
+                // A layer already held keeps what it showed.
                 None => {
                     self.failed.insert(loaded.picture);
                 }
@@ -353,7 +371,8 @@ impl Running {
         let mut wanted: Vec<(f32, usize)> = Vec::new();
         for (instance, picture) in self.orb.instances.iter().zip(&showing) {
             let Some(picture) = *picture else { continue };
-            if self.failed.contains(&picture) || self.layers.layer(picture).is_some() {
+            let held = self.layers.layer(picture).is_some();
+            if self.failed.contains(&picture) || (held && !self.stale.contains(&picture)) {
                 continue;
             }
             let centre = self.orb.tile.cells.get(instance.cell as usize).map_or([0.0; 2], |cell| cell.centroid);
@@ -605,6 +624,7 @@ pub fn run(options: Options) -> Result<(), String> {
             done,
             arrived: VecDeque::new(),
             failed: HashSet::new(),
+            stale: HashSet::new(),
             status,
             updates,
             choose,

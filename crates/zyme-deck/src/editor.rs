@@ -44,6 +44,8 @@ const DECKS: &str = "decks";
 const MOST_DECKS: usize = 50;
 const LONGEST_NAME: usize = 60;
 const MOST_STORED_COPIES: u32 = 9;
+/// What a save says when the list already holds the most decks.
+const FULL: &str = "The list is full: 50 decks are saved. Delete one, then save this deck.";
 
 /// The house deck's name, Zyme Draw's.
 pub const HOUSE_DECK: &str = "House deck";
@@ -256,12 +258,19 @@ impl Editor {
     }
 
     /// Save deck: kept under its name, replacing a deck saved under it
-    /// before, at the end of the list.
+    /// before, at the end of the list. A new name with the list full is
+    /// refused and said so, the deck left in the room: Zyme Draw's server
+    /// cuts the list to its first 50, which drops the deck just saved with
+    /// nothing said, and no saved deck is dropped to make room either.
     pub fn save(&mut self, settings: Option<&Path>) {
         if !self.can_save() {
             return;
         }
         let name = self.name.trim().to_owned();
+        if self.decks.len() >= MOST_DECKS && !self.decks.iter().any(|deck| deck.name == name) {
+            self.save_error = Some(FULL.to_owned());
+            return;
+        }
         let mut decks: Vec<Saved> = self.decks.iter().filter(|deck| deck.name != name).cloned().collect();
         decks.push(Saved { name, cards: self.spec() });
         self.persist(decks, settings);

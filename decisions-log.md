@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-22 — Gallery keeps its own window and draws the desktop's look itself
+
+*The author's issue [383] (#663), on the ruling of 21 November 2026 that performance comes before matched chrome unless a way exists that isn't a trade-off. Replaces the route of [364] (#629, Gallery into Slint) and the experiment [370] (#647); #629, #645 and #650 are left for the author to close.*
+
+- **[decided]** **Gallery stays its own winit window with its own wgpu renderer and device choice** (Vulkan or OpenGL, `WGPU_BACKEND` honoured), with nothing of Slint between the room and the screen. *[370] found Slint's wgpu renderer Vulkan-only, so in the VM (virgl, OpenGL only) the room fell to the CPU; [364] found Slint on Qt can't hold the pointer for mouse-look.* It adds no exception to the portability rule: Gallery already was one. → `apps/gallery.md`
+- **[decided]** **It takes the look by drawing it:** `AppWindow`'s frame and title bar in both looks, its menus' look and the design system's type (Inter and JetBrains Mono, the bitmap face gone), in its own overlay, following the look, the theme and OWN TITLE BARS as the apps do; Wayfire draws no bar on it (`title_bars::KEEP_WAYFIRES` is empty). *The frame's shapes now exist twice, in `zyme-app` and in Gallery: the known cost of this route, caught by a test that holds Gallery's frame to `AppWindow`'s.* → `core/title-bar.md`, `core/tight-bevel.md`
+- **[decided]** `core/tight-bevel.md`'s "Gallery is outside it" becomes "Gallery is inside it, drawing it itself"; the places a look has to be drawn are listed there ("Where a look lives"). *The rule behind it: an app that draws 3D at frame rate keeps its own renderer, and takes the look by drawing it itself or by sitting inside a Slint window only where that was measured and accepted (Orb, [363]).*
+
+---
+
 ## 2026-11-21 — Two modes: Floating and Tiled, tiling on or off, live
 
 *The author's issue [355] (#608), settled from [340] (#588) on 20 November and amended on 21 November after [360] (#625). Replaces [78] (#121)'s tiling switch; drops [325] (#566)'s pairing of a look with each mode.*
@@ -56,13 +66,23 @@
 
 ---
 
+## 2026-11-19 — Deck replaces desktop Zyme's Tauri migration, and the JS app retires
+
+*The author's rulings of 19 November 2026, closing rumination [320] (#561); recorded in [327] (#571). Revises two [decided] lines in `CONTEXT.md` §4.5 and settles #107's last point, where Zyme Draw's rebuild fits.*
+
+- **[decided]** **Desktop Zyme's Rust rebuild is Deck, and the Tauri migration is dropped.** Deck replaces both "don't refactor desktop Zyme now" and "desktop Zyme migrates from Electron to Tauri". *The rebuild is a port, not a rewrite: the feel was already in `core/app-feel.md` and half the house deck in Z's crates; and as a Slint app, Deck leaves nothing needing a webview.* → `CONTEXT.md` §4.5
+- **[decided]** **The canvas is fixed at 2400 × 3000**, Zyme Draw's. **The card set is every Zyme Draw card that needs no external package or runtime:** the house deck and the light pool cards (Gwarp, Smieer, Lift, Fracture, Subliminal Etch). Nothing that needs the ONNX runtime, Python or torch; Stamp's cutout is Matte's. **Deeper is an experiment through `tract`** ([333]). → `apps/deck.md` §2
+- **[decided]** **The full JS app retires once Deck is good**, Splatt, Transfer and Shattered Transfer with it; it isn't kept as the `zyme-draw` extra for them. → `apps/deck.md` §2, `components.md`
+
+---
+
 ## 2026-11-19 — Zyme Draw's Rust rebuild starts, as Deck
 
 *The author's ruling of 19 November 2026, after the read of 18 November (inventory in `apps/deck.md` §3). Opens rumination [320] (#561).*
 
 - **[decided]** **The slim Rust Zyme Draw is named Deck** (`zyme-deck`). *Zyme Draw called itself Deck inside; `zyme-draw` stays the full JS app's package.*
 - **[decided]** **It's a separate app on `zyme-canvas`, staged in this workspace on `experiment/320-deck`**, with the essential tools only and no heavy runtime. zymeDraw is left as it is, as the source to port from. → `apps/deck.md`, `components.md`
-- **[open]** What it revises in `CONTEXT.md` §4.5 ("don't refactor desktop Zyme now"; "migrates to Tauri"), the essential set, the canvas size and the JS app's future: [320].
+- **[open]** What it revises in `CONTEXT.md` §4.5 ("don't refactor desktop Zyme now"; "migrates to Tauri"), the essential set, the canvas size and the JS app's future: [320]. *Settled the same day: the entry above.*
 
 ## 2026-11-19 — The terminal is built in-house, on alacritty_terminal
 

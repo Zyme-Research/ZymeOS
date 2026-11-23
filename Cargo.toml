@@ -45,6 +45,9 @@ dirs = "7"
 fastrand = "2"
 wgpu = "30"
 pollster = "1"
+# Glyph outlines to coverage, for the one app that sets its own type
+# (Gallery's overlay, [383]); already in the tree under winit's title bars.
+ab_glyph = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = "3"
 # ureq's TLS, named only to read its certificate errors (zyme-io's `pull`);

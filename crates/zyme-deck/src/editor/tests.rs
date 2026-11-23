@@ -151,6 +151,45 @@ fn a_save_with_nowhere_to_go_says_so() {
 }
 
 #[test]
+fn a_save_with_the_list_full_is_refused_and_says_so() {
+    let scratch = Scratch::new("full");
+    let file = scratch.settings();
+    let mut editor = Editor::new(&Chosen::default(), Vec::new(), Vec::new());
+    for at in 0..MOST_DECKS {
+        editor.name = format!("deck {at}");
+        editor.save(Some(&file));
+    }
+    assert_eq!((editor.decks.len(), editor.save_error.as_deref()), (MOST_DECKS, None));
+
+    // A new name: refused and said, nothing stored or dropped, the deck
+    // still in the room.
+    editor.step(row("blur"), true);
+    editor.name = "one more".into();
+    editor.save(Some(&file));
+    assert_eq!(editor.save_error.as_deref(), Some(FULL));
+    let stored = saved(Some(&file));
+    assert_eq!(stored.len(), MOST_DECKS);
+    assert!(stored.iter().all(|deck| deck.name != "one more"));
+    assert_eq!(stored[0].name, "deck 0", "no saved deck is dropped to make room");
+    assert_eq!((editor.name.as_str(), editor.total()), ("one more", 14));
+
+    // A name already saved still replaces its deck, the list no longer.
+    editor.name = "deck 7".into();
+    editor.save(Some(&file));
+    assert_eq!(editor.save_error, None);
+    let stored = saved(Some(&file));
+    assert_eq!(stored.len(), MOST_DECKS);
+    assert_eq!(stored.last().map(Saved::label).as_deref(), Some("deck 7 (14)"));
+
+    // One deleted, the new deck goes in.
+    editor.delete(0, Some(&file));
+    editor.name = "one more".into();
+    editor.save(Some(&file));
+    assert_eq!(editor.save_error, None);
+    assert_eq!(saved(Some(&file)).last().map(|deck| deck.name.as_str()), Some("one more"));
+}
+
+#[test]
 fn the_stored_list_is_cleaned_as_zyme_draws_server_cleans_it() {
     let scratch = Scratch::new("clean");
     let file = scratch.settings();

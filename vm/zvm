@@ -12,7 +12,7 @@
 #   zvm wake        wake a VM put to sleep (Sleep in the start menu; add 'live', 'bare'
 #                   or 'bare-run' as for screenshot)
 #   zvm live [ISO]  boot a Zyme live ISO with no disk, like a USB stick in a bare
-#                   machine (default: newest amd64 dist/zyme-os-*.iso; ssh on port 2223)
+#                   machine (default: the amd64 dist/zyme-os-*.iso built last; ssh on port 2223)
 #   zvm bare [ISO]  the same, beside a blank disk (images/bare.qcow2, made anew each time)
 #                   to install Zyme OS onto; ssh on port 2225
 #   zvm bare-run    boot that disk alone, as the installed machine; ssh on port 2224
@@ -83,10 +83,26 @@ boot() {
     "$@"
 }
 
-# The ISO to boot: $1, or the newest that isn't an arm64 one (zyme-os-DATE-amd64.iso,
-# or zyme-os-DATE.iso from before arm64 builds existed). This VM is x86.
+# The live ISO in directory $1 built last, by modification time, that isn't an arm64
+# one (zyme-os-DATE-amd64[-BRANCH].iso, or zyme-os-DATE.iso from before arm64 builds
+# existed). This VM is x86. Not by name: a branch slug after the date ([339]) sorts
+# by the slug, and differently in each locale. A glob and -nt, so no name is parsed.
+newest_iso() {
+  local iso newest=''
+  for iso in "$1"/zyme-os-*.iso; do
+    [[ -f "$iso" && "$iso" != *-arm64[-.]* ]] || continue
+    [[ -z "$newest" || "$iso" -nt "$newest" ]] && newest="$iso"
+  done
+  printf '%s' "$newest"
+}
+
+# The ISO to boot: $1, or the newest in dist/, said on stderr.
 live_iso() {
-  LIVE_ISO="${1:-$(ls -1 "$REPO"/dist/zyme-os-*.iso 2>/dev/null | grep -v -- '-arm64[-.]' | sort | tail -1 || true)}"
+  LIVE_ISO="${1:-}"
+  if [[ -z "$LIVE_ISO" ]]; then
+    LIVE_ISO="$(newest_iso "$REPO/dist")"
+    [[ -n "$LIVE_ISO" ]] && echo "zvm: booting ${LIVE_ISO#"$REPO"/}" >&2
+  fi
   [[ -f "$LIVE_ISO" ]] || die "no live ISO — run: build/zbuild iso"
 }
 

@@ -253,6 +253,12 @@ pub fn drop_how(sources: &[PathBuf], dest: &Path, ctrl: bool) -> Paste {
 }
 
 /// [`drop_how`], with the drive each path is on told by `device`.
+///
+/// Folders are set against folders ([373]): a dragged folder by its own
+/// device id, a dragged file or link by the folder it's in. On overlayfs,
+/// which the live ISO runs from, a file can report the device id of the
+/// layer underneath while every folder reports the overlay's, so a file
+/// set against a folder would read as on another drive.
 pub fn drop_how_by(sources: &[PathBuf], dest: &Path, ctrl: bool, device: impl Fn(&Path) -> Option<u64>) -> Paste {
     if ctrl {
         return Paste::Copy;
@@ -260,8 +266,23 @@ pub fn drop_how_by(sources: &[PathBuf], dest: &Path, ctrl: bool, device: impl Fn
     // The folder's own filesystem, through a link to it.
     let dest = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_owned());
     let Some(there) = device(&dest) else { return Paste::Move };
-    let across = sources.iter().any(|source| device(source).is_some_and(|here| here != there));
+    let across = sources.iter().any(|source| device(&folder_of(source)).is_some_and(|here| here != there));
     if across { Paste::Copy } else { Paste::Move }
+}
+
+/// The folder `source` is told by in a drop: itself when it's a folder (a
+/// drive's top folder the drive's, not that of the folder it's mounted
+/// in), else the folder it's in, through a link to that folder as `dest`.
+fn folder_of(source: &Path) -> PathBuf {
+    if fs::symlink_metadata(source).is_ok_and(|meta| meta.is_dir()) {
+        return source.to_owned();
+    }
+    match source.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned())
+        }
+        _ => source.to_owned(),
+    }
 }
 
 /// The filesystem `path` itself is on (a link's own, not its target's; a
@@ -436,6 +457,53 @@ mod tests {
         assert_eq!(how(&[home("a.png"), stick.join("b.png")], &home("Pictures"), false), Paste::Copy);
         // Where a drive can't be told, a drop moves, as it always has.
         assert_eq!(drop_how_by(&[stick.join("b.png")], &home("x"), false, |_| None), Paste::Move);
+    }
+
+    /// [373]: on overlayfs (the live ISO) a file reports another device id
+    /// than the folders around it: 28 against Home's 27. A file is told by
+    /// the folder it's in, so a drag within Home still moves and one onto
+    /// the stick still copies.
+    #[test]
+    fn a_file_is_told_by_its_folder_not_its_own_device_id() {
+        let device = |path: &Path| {
+            Some(if path.starts_with("/media/user/STICK") {
+                2
+            } else if path.extension().is_some() {
+                28
+            } else {
+                27
+            })
+        };
+        let home = |name: &str| PathBuf::from("/home/user").join(name);
+        let stick = PathBuf::from("/media/user/STICK");
+        let how = |sources: &[PathBuf], dest: &Path| drop_how_by(sources, dest, false, device);
+
+        assert_eq!(device(&home("Pictures/a.png")), Some(28), "the file's own id differs");
+        assert_eq!(how(&[home("Pictures/a.png")], &home("Desktop")), Paste::Move, "within Home");
+        assert_eq!(how(&[home("a.png")], &home("Pictures")), Paste::Move, "from Home's top");
+        assert_eq!(how(&[home("Pictures/a.png")], &stick), Paste::Copy, "onto the stick");
+        assert_eq!(how(&[stick.join("b.png")], &home("Pictures")), Paste::Copy, "off the stick");
+    }
+
+    /// A dragged folder is told by itself, not the folder it's in: a
+    /// drive's top folder dragged into Home copies, though the folder it's
+    /// mounted in is on Home's disk. Real folders, since a folder is known
+    /// as one from the disk; the drive is told by path.
+    #[cfg(unix)]
+    #[test]
+    fn a_dragged_folder_is_told_by_itself() {
+        let scratch = Scratch::new("folder-itself");
+        let stick = scratch.0.join("media/STICK");
+        let (pictures, desktop) = (scratch.0.join("home/Pictures"), scratch.0.join("home/Desktop"));
+        for dir in [&stick, &pictures, &desktop] {
+            fs::create_dir_all(dir).expect("folder");
+        }
+        let device = |path: &Path| Some(if path.components().any(|part| part.as_os_str() == "STICK") { 2 } else { 1 });
+        let how = |source: &Path, dest: &Path| drop_how_by(&[source.to_owned()], dest, false, device);
+
+        assert_eq!(how(&stick, &pictures), Paste::Copy, "the stick's top folder into Home");
+        assert_eq!(how(&pictures, &stick), Paste::Copy, "a folder onto the stick");
+        assert_eq!(how(&pictures, &desktop), Paste::Move, "a folder within Home");
     }
 
     /// The real thing, on the one disk a test can count on: the same.

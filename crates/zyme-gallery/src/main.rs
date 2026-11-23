@@ -7,13 +7,19 @@
 
 mod args;
 mod assets;
+mod atlas;
 mod bench;
 mod capture;
 mod folder;
-mod font;
+mod frame;
 mod gpu;
+#[cfg(test)]
+mod likeness;
 mod logger;
+mod menu;
 mod overlay;
+mod paint;
+mod palette;
 mod perf;
 mod quality;
 mod session;

@@ -12,6 +12,80 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [378] #658 — zvm: live boots the ISO built last, not the last by name (22 November 2026)
+
+**What:** `zvm live` and `zvm bare` with no ISO named now boot the non-arm64 `dist/zyme-os-*.iso` modified last, not the last by name, and print which (`zvm: booting dist/…`, on stderr). An ISO named on the command line is booted as before.
+**Where:** fix/378-zvm-live-newest-iso
+**Choices:**
+- The newest is found with a glob and bash's `-nt` in a small `newest_iso` function, not `ls -t` or `find -printf`: no file name is parsed, so spaces are safe, and no sort or locale is involved.
+- The arm64 filter is the same pattern as before (`-arm64-` or `-arm64.`), as a glob match.
+- The chosen name is printed only when zvm chose it, so an explicit path behaves exactly as now; it goes to stderr, as `die` does.
+- The netinst ISO's `sort -V` is left: Debian's version numbers are its build order. `build/zbuild prune` already orders ISOs by time (`ls -1t`), so nothing under `build/` needed reporting.
+**Files:** `vm/zvm`, `vm/README.md`, `core/distro.md`
+
+
+## [327] #571 — Deck: record what [320] settled (22 November 2026)
+
+**What:** [320]'s rulings written into the records: `CONTEXT.md` §4.5's two desktop Zyme lines now say Deck is the Rust rebuild and the Tauri migration is dropped; `apps/deck.md` §2 gains the card set, Deeper as a `tract` experiment and the JS app's retirement.
+**Where:** fix/327-deck-records
+**Choices:**
+- The canvas size was already in `apps/deck.md` §2, so it isn't written there again. It appears only in the decisions-log entry, beside the other rulings.
+- The route ruling ("Deck stays on `experiment/320-deck`, one PR to `master`") is left out: Deck has since landed on `master` ([321]–[322], #578).
+- The new decisions-log entry is dated 19 November, the date of the rulings, and sits just above the entry that opened [320]. That entry's [open] line now points to it, and nothing else in it changed.
+- §4.5's "Electron, later Tauri" mentions are rewritten. Deck's tier stays [open]. The contained-world question now names Deck as how desktop Zyme lives in the shell.
+- `apps/deck.md` §5 is emptied of [320]'s points, and it records that #107's last point is settled.
+**Files:** `CONTEXT.md`, `apps/deck.md`, `decisions-log.md`, `components.md`
+
+## [383] #663 — Gallery: its own window, with the Tight bevel frame and the design system's type drawn by itself (22 November 2026)
+
+**What:** Gallery keeps its winit window, wgpu renderer and device choice, and draws `AppWindow`'s frame and title bar in both looks, a right-click menu with the Quality levels, the start card and the HUD in Inter and JetBrains Mono itself, in its overlay pass, following the look, the theme and OWN TITLE BARS live. Wayfire draws no bar on it (`KEEP_WAYFIRES` is empty), and a test holds its frame to `AppWindow`'s as rendered on Qt.
+**Where:** feature/383-gallery-own-frame
+**Choices:**
+- The rasteriser is `ab_glyph`. It is pure Rust, Apache-2.0 and already in the tree under winit, so `cargo deny` sees nothing new. It rasterises glyphs once per size into one 2048² R8 coverage atlas, with no hinting and quarter-pixel placement. The corner mark (filled even-odd from `logo.svg`'s path), the rounded corners, the button strokes and the grip are sampled 8 × 8 into the same atlas. Everything is drawn as quads in the HUD's existing pass, laid out again only when what is shown changes.
+- The look reaches Gallery through `zyme-settings`' library, which reads the same `theme` and `title_bars` areas every app reads, polled every 500 ms. `Theme`'s tokens are derived in Rust with theme.slint's Oklch offsets, and a test checks Grey and Research blue against the documented values. No Slint is linked into the binary. The frame is read once as the window opens, as every app's bar is.
+- The room is still drawn over the whole window, so the renderer is untouched, and the bar and rail cover its edge rows. The surface stays opaque, so Tight bevel's 3px outer corners are painted the outline's colour. The bench now draws the overlay and the frame every frame, so their cost shows in its numbers.
+- The comparison test uses committed references: `AppWindow` itself at 480 × 320 in both looks, rendered on Qt offscreen by an ignored test, which follows the repository's pattern for Qt renders. A CPU rasteriser draws the same quads the GPU draws, so the test runs in CI with no GPU or display. It fails beyond a mean of 2/255 or 1.5% of far pixels, and a second test shows that the wrong look, theme, focus or title is caught. This needed Slint and `zyme-app` as dev-dependencies, and `unsafe_code` eased from forbid to deny so Slint's generated test code compiles.
+- The menu holds Look around, Frame times, Quality ▸ (Auto, High, Medium, Low) and Close. Choosing a level writes `settings.json` as Settings ▸ Gallery does. The menu takes the pointer only, with no arrow keys yet.
+
+**Files:** `crates/zyme-gallery/src/{atlas,paint,palette,frame,menu,likeness}.rs` (new), `src/font.rs` (removed), `src/{overlay,window,bench,shot,args,quality,perf,main}.rs`, `testdata/app-window-{original,tight-bevel}.png`, `docs/gallery/index.md`, `crates/zyme-gallery/Cargo.toml` (0.3.0), `crates/zyme-settings/src/title_bars.rs`, `crates/zyme-settings/Cargo.toml` (0.34.0), `crates/zyme-session/wayfire.ini` (a comment), `Cargo.toml`, `Cargo.lock`, `apps/gallery.md`, `apps/settings.md` (one line), `core/tight-bevel.md`, `core/title-bar.md`, `core/distro.md`, `components.md`, `decisions-log.md`
+
+
+## [376] #656 — Orb: a shown picture saved over in place is reloaded (22 November 2026)
+
+**What:** Orb's folder watcher keeps each shown picture's stamp, and a picture saved over in place is held back until still, then announced as changed; the window uploads its new thumbnail over the layer it already had, the other cells untouched.
+**Where:** fix/376-orb-reload-saved-over
+**Choices:**
+- The change is told by the stamp the poll already takes (modified time and size, a `.zyme` piece's manifest's): no read is added to a look. The usual case, a shown picture as it was, costs one map lookup more than before.
+- A half-written file is told as a new one is: a moved stamp must hold still 500 ms before it's announced, so a Save that truncates and then writes is waited out; a stamp that goes back to the shown one is no change.
+- The cell keeps showing the old layer until the new thumbnail arrives (a `stale` set in the window, asked for again though held); a thumbnail that fails all the same leaves the old layer shown and is tried again on the file's next change (`failed` is cleared for it).
+- `Update` gains `changed` (paths), gathered across coalesced updates in the window; the loader restarts as for any update. The polling itself is left as it is ([381]).
+- No version bump: a fix, not a behaviour worth naming.
+**Files:** `crates/zyme-orb/src/folder.rs`, `crates/zyme-orb/src/window.rs`, `apps/orb.md`, `components.md`
+
+## [377] #657 — Deck: saving a deck past the limit of 50 never drops it silently (22 November 2026)
+
+**What:** With 50 decks saved, Save deck under a new name is refused and the editor's error line says the list is full and one must be deleted first; the deck stays in the room, and no saved deck is dropped.
+**Where:** fix/377-deck-save-at-limit
+**Choices:**
+- Zyme Draw does nothing at its limit: `backend/server.js`'s `POST /api/decks` keeps `decks.slice(0, 50)`, and `DeckEditor.jsx` puts the new deck last, so it is dropped with nothing said. Not followed there, per the issue's spec: the save is refused instead.
+- The refusal is checked in `Editor::save` before anything is written, so the file is untouched; `clean` still cuts a hand-edited list to 50 when it's read.
+- A name already saved still replaces its deck at the limit, since the list doesn't grow.
+- The words go in the existing `save_error` line (the one "Could not save:" uses), so no new UI: "The list is full: 50 decks are saved. Delete one, then save this deck."
+- No version bump: a bug fix, not a behaviour worth naming.
+**Files:** `crates/zyme-deck/src/editor.rs`, `crates/zyme-deck/src/editor/tests.rs`, `apps/deck.md`
+
+
+## [373] #653 — Files: a drag between folders on the live ISO moves, not copies (22 November 2026)
+
+**What:** `ops::drop_how_by` now sets folders against folders: a dragged file or link is told by the device id of the folder it's in, a dragged folder by its own, so on the live ISO's overlayfs (a file 28, its folder 27) a drag within Home moves, while a drop onto a flash drive still copies.
+**Where:** fix/373-files-drag-on-overlay
+**Choices:**
+- Parent folder over mount identity: on overlayfs every folder reports the overlay's `st_dev`, and a real second filesystem still differs; parsing `/proc/self/mountinfo` would be Linux-only and a second source of truth.
+- A dragged folder is told by itself, not its parent, so a drive's top folder dragged into Home copies (its parent, `/media/user`, is on Home's disk).
+- Whether a source is a folder is read from the disk (`symlink_metadata`, so a link to a folder counts as a link); the source's parent is canonicalized, as the destination already was.
+- No version bump: a fix of [371]'s rule, not a new behaviour, and a bump would touch `Cargo.lock`.
+**Files:** `crates/zyme-filing/src/ops.rs`, `apps/files.md`, `components.md`
+
 ## [372] #649 — Shell: the bars go on the display chosen as primary (21 November 2026)
 
 **What:** In `--panels` the top bar, the taskbar, the start menu and the wallpaper go on the output named by `settings.json`'s `displays.primary` while it's present, else the first output present, and move back when it returns; a change in Settings ▸ Displays applies on the shell's 500 ms tick, with no restart.

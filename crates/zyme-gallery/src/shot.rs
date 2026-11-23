@@ -13,7 +13,10 @@ use crate::args::{Args, Pose};
 use crate::assets;
 use crate::capture::{self, Offscreen};
 use crate::folder::FolderSource;
+use crate::frame::Frame;
+use crate::menu::{self, Menu};
 use crate::overlay::{Hud, Overlay};
+use crate::palette::Style;
 use crate::perf::PerfHud;
 use crate::quality;
 use crate::session::Session;
@@ -188,21 +191,55 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
         size,
         &scene,
     );
-    if args.hud {
+    let shown = args.shown;
+    if args.hud || shown.frame.is_some() || shown.card || shown.menu {
         let mut perf = PerfHud::default();
         perf.toggle();
         perf.update(16.67, 1, info, renderer.resources());
+        let look = shown.frame.unwrap_or_default();
+        let style = Style::fixed(look);
+        let free = shown.card || shown.menu;
+        let frame = shown.frame.map(|look| Frame {
+            look,
+            palette: style.palette,
+            title: crate::zyme::TITLE.to_owned(),
+            active: true,
+            maximised: false,
+            hover: None,
+            rail_state: format!("{} pictures", session.gallery.canvases().len()),
+            rail_place: "quality high".to_owned(),
+        });
+        let menu = shown.menu.then(|| {
+            // Open a third of the way in, on Quality, Medium under the
+            // pointer.
+            let mut menu = Menu::open(
+                ((size.0 / 3) as f32, (size.1 / 4) as f32),
+                menu::items(
+                    false,
+                    args.quality
+                        .unwrap_or(zyme_settings::gallery::Quality::Auto),
+                ),
+            );
+            menu.highlight = Some(2);
+            menu.sub = Some(2);
+            menu.sub_highlight = Some(2);
+            menu
+        });
         Overlay::new(&target.device, capture::FORMAT).draw(
             &target.device,
             &target.queue,
             &target.view,
             Hud {
-                captured: true,
-                hint: session.gallery.hint().map(Hint::text),
-                perf: perf.text().map(str::to_owned),
-                width: size.0,
-                height: size.1,
-                scale: 1.0,
+                captured: !free,
+                hint: (!free)
+                    .then(|| session.gallery.hint().map(Hint::text))
+                    .flatten(),
+                perf: args.hud.then(|| perf.text().map(str::to_owned)).flatten(),
+                look,
+                palette: style.palette,
+                frame,
+                menu,
+                ..Hud::plain(!free, size.0, size.1, 1.0)
             },
         );
     }

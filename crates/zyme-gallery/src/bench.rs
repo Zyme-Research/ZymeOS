@@ -15,6 +15,10 @@
 //! - read-back: render to a texture and copy the pixels to the CPU, which is
 //!   what a host that cannot share a GPU surface must do every frame;
 //! - off-screen: render to a texture and wait for the GPU.
+//!
+//! Every frame also draws the overlay as the window does ([383]): the
+//! crosshair, the hint and Gallery's own Tight bevel frame and bar, so the
+//! cost of the chrome is in the numbers.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,10 +35,14 @@ use crate::args::{Args, Present};
 use crate::assets;
 use crate::capture::{self, Offscreen};
 use crate::folder::FolderSource;
+use crate::frame::Frame;
 use crate::gpu::Gpu;
+use crate::overlay::{Hud, Overlay};
+use crate::palette::Palette;
 use crate::quality::{self, Bundle};
 use crate::session::Session;
 use crate::upscale::{self, Upscale};
+use zyme_settings::theme::Look;
 
 /// The fixed simulated time per frame, seconds.
 const STEP: f32 = 1.0 / 60.0;
@@ -128,6 +136,8 @@ struct Run {
     renderer: Renderer,
     /// The render scale's pass; `None` at full size.
     upscale: Option<Upscale>,
+    /// The HUD and the frame, drawn over every frame.
+    overlay: Overlay,
     device: wgpu::Device,
     queue: wgpu::Queue,
     size: (u32, u32),
@@ -188,6 +198,7 @@ impl Run {
             session,
             renderer,
             upscale: Upscale::new(device, format, bundle.scale),
+            overlay: Overlay::new(device, format),
             device: device.clone(),
             queue: queue.clone(),
             size,
@@ -251,6 +262,27 @@ impl Run {
             view,
             self.size,
             &self.session.gallery.scene(),
+        );
+        let frame = Frame {
+            look: Look::TightBevel,
+            palette: Palette::default(),
+            title: crate::zyme::TITLE.to_owned(),
+            active: true,
+            maximised: false,
+            hover: None,
+            rail_state: format!("{} pictures", self.session.gallery.canvases().len()),
+            rail_place: format!("quality {}", self.quality),
+        };
+        self.overlay.draw(
+            &self.device,
+            &self.queue,
+            view,
+            Hud {
+                hint: self.session.gallery.hint().map(gallery_core::Hint::text),
+                look: Look::TightBevel,
+                frame: Some(frame),
+                ..Hud::plain(true, self.size.0, self.size.1, 1.0)
+            },
         );
         let drawn = Instant::now();
         // The first frame compiles pipelines and is not representative.

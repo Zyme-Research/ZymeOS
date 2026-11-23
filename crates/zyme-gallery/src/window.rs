@@ -1,5 +1,14 @@
 //! The development window: a winit window that owns the surface and the
 //! pointer, feeds the room and presents what the renderer draws.
+//!
+//! Since [383] it also wears the desktop's frame: while Settings' OWN TITLE
+//! BARS is on (its default the look's) the window asks for no decorations
+//! and draws `AppWindow`'s bar and frame itself in the overlay (`frame`),
+//! following the look and the theme live (`palette::Follower`). A press on
+//! the bar moves the window, on an edge or corner resizes it, a double-click
+//! on the bar maximises, and the buttons minimise, maximise and close,
+//! through winit's own calls. While the pointer is held for mouse-look the
+//! frame takes no input. Off, Wayfire's bar is on it, as before.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,11 +23,14 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{CursorGrabMode, CursorIcon, ResizeDirection, Window, WindowId};
 
 use crate::assets;
+use crate::frame::{self, Button, Edge, Frame, Hit};
 use crate::gpu::Gpu;
+use crate::menu::{self, Action, Menu, Over};
 use crate::overlay::{Hud, Overlay};
+use crate::palette::Follower;
 use crate::perf::PerfHud;
 use crate::quality::{self, Bundle, Chooser};
 use crate::session::{self, Session};
@@ -112,6 +124,38 @@ impl Controls {
     }
 }
 
+/// The frame's own state: where the pointer is over it, and what it has
+/// been asked.
+#[derive(Default)]
+struct Chrome {
+    /// Whether Gallery draws its frame: Settings' switch as the window
+    /// opened, as every app's bar is fixed as it opens.
+    own: bool,
+    focused: bool,
+    /// The pointer, window pixels, while it's over the window.
+    pointer: Option<(f32, f32)>,
+    hover: Option<Button>,
+    /// The button a press went down on: it acts on release over it.
+    pressed: Option<Button>,
+    /// The last press on the bar, for a double-click.
+    last_bar_press: Option<Instant>,
+    cursor: Option<CursorIcon>,
+    menu: Option<Menu>,
+}
+
+fn direction(edge: Edge) -> (ResizeDirection, CursorIcon) {
+    match edge {
+        Edge::North => (ResizeDirection::North, CursorIcon::NsResize),
+        Edge::South => (ResizeDirection::South, CursorIcon::NsResize),
+        Edge::East => (ResizeDirection::East, CursorIcon::EwResize),
+        Edge::West => (ResizeDirection::West, CursorIcon::EwResize),
+        Edge::NorthWest => (ResizeDirection::NorthWest, CursorIcon::NwseResize),
+        Edge::SouthEast => (ResizeDirection::SouthEast, CursorIcon::NwseResize),
+        Edge::NorthEast => (ResizeDirection::NorthEast, CursorIcon::NeswResize),
+        Edge::SouthWest => (ResizeDirection::SouthWest, CursorIcon::NeswResize),
+    }
+}
+
 struct Running {
     window: Arc<Window>,
     gpu: Gpu,
@@ -128,6 +172,9 @@ struct Running {
     overlay: Overlay,
     perf: PerfHud,
     last_frame: Option<Instant>,
+    /// The look and the theme, followed ([383]).
+    style: Follower,
+    chrome: Chrome,
 }
 
 impl Running {
@@ -141,6 +188,9 @@ impl Running {
                 eprintln!("[gallery] could not capture the pointer: {err}");
                 return;
             }
+            self.chrome.menu = None;
+            self.chrome.hover = None;
+            self.set_cursor(None);
         } else if let Err(err) = self.window.set_cursor_grab(CursorGrabMode::None) {
             eprintln!("[gallery] could not release the pointer: {err}");
         }
@@ -148,14 +198,193 @@ impl Running {
         self.controls.captured = on;
     }
 
-    /// A new Quality choice in settings.json ([309]): if it comes to another
-    /// level, the room is written, and read again with a renderer and a
-    /// picture source made for that level, the player standing where they
-    /// stood. A canvas in hand is put down by the save.
-    fn follow_quality(&mut self, now: Instant) {
-        if !self.chooser.poll(now) {
+    /// The frame as it is now, while Gallery draws one.
+    fn frame_view(&self) -> Option<Frame> {
+        if !self.chrome.own || self.window.fullscreen().is_some() {
+            return None;
+        }
+        let style = self.style.style();
+        let gallery = &self.stage.session.gallery;
+        let count = gallery.canvases().len();
+        let rail_state = if gallery.held().is_some() {
+            "carrying a picture".to_owned()
+        } else if count == 1 {
+            "1 picture".to_owned()
+        } else {
+            format!("{count} pictures")
+        };
+        Some(Frame {
+            look: style.look,
+            palette: style.palette,
+            title: crate::zyme::TITLE.to_owned(),
+            active: self.chrome.focused,
+            maximised: self.window.is_maximized(),
+            hover: self.chrome.hover,
+            rail_state,
+            rail_place: format!("quality {}", self.quality),
+        })
+    }
+
+    fn size(&self) -> (f32, f32) {
+        let (w, h) = self.gpu.size();
+        (w as f32, h as f32)
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn set_cursor(&mut self, icon: Option<CursorIcon>) {
+        if self.chrome.cursor != icon {
+            self.window.set_cursor(icon.unwrap_or(CursorIcon::Default));
+            self.chrome.cursor = icon;
+        }
+    }
+
+    /// What the frame has under `(x, y)`, or the room's body with no frame.
+    fn hit(&self, x: f32, y: f32) -> Hit {
+        let (w, h) = self.size();
+        self.frame_view()
+            .map_or(Hit::Body, |frame| frame.hit(x, y, w, h, self.scale()))
+    }
+
+    /// The pointer moved over the window while it's free.
+    fn pointer_moved(&mut self, x: f32, y: f32) {
+        self.chrome.pointer = Some((x, y));
+        if self.controls.captured {
             return;
         }
+        let (w, h) = self.size();
+        let scale = self.scale();
+        if let Some(menu) = self.chrome.menu.as_mut() {
+            let layout = menu.layout(self.overlay.fonts(), scale, w, h);
+            let over = menu.over(&layout, x, y);
+            menu.hover(over);
+            self.set_cursor(None);
+            return;
+        }
+        let hit = self.hit(x, y);
+        self.chrome.hover = match hit {
+            Hit::Button(button) => Some(button),
+            _ => None,
+        };
+        self.set_cursor(match hit {
+            Hit::Edge(edge) => Some(direction(edge).1),
+            _ => None,
+        });
+    }
+
+    /// A left press while the pointer is free. Returns whether the window
+    /// is to close.
+    fn left_press(&mut self) -> bool {
+        let Some((x, y)) = self.chrome.pointer else {
+            self.capture(true);
+            return false;
+        };
+        if let Some(mut menu) = self.chrome.menu.take() {
+            let (w, h) = self.size();
+            let layout = menu.layout(self.overlay.fonts(), self.scale(), w, h);
+            let over = menu.over(&layout, x, y);
+            if over == Over::Outside {
+                return false;
+            }
+            return match menu.press(over) {
+                Some(action) => self.act(action),
+                None => {
+                    // A submenu opened, or padding: it stays open.
+                    self.chrome.menu = Some(menu);
+                    false
+                }
+            };
+        }
+        match self.hit(x, y) {
+            Hit::Body => self.capture(true),
+            Hit::Bar => {
+                let now = Instant::now();
+                let double = self.chrome.last_bar_press.is_some_and(|last| {
+                    now.duration_since(last).as_millis() < frame::DOUBLE_CLICK_MS
+                });
+                if double {
+                    self.chrome.last_bar_press = None;
+                    self.window.set_maximized(!self.window.is_maximized());
+                } else {
+                    self.chrome.last_bar_press = Some(now);
+                    if let Err(err) = self.window.drag_window() {
+                        eprintln!("[gallery] could not move the window: {err}");
+                    }
+                }
+            }
+            Hit::Button(button) => self.chrome.pressed = Some(button),
+            Hit::Edge(edge) => {
+                if let Err(err) = self.window.drag_resize_window(direction(edge).0) {
+                    eprintln!("[gallery] could not resize the window: {err}");
+                }
+            }
+        }
+        false
+    }
+
+    /// A left release: a button acts when the press went down on it and
+    /// the pointer is still over it. Returns whether the window is to close.
+    fn left_release(&mut self) -> bool {
+        let Some(button) = self.chrome.pressed.take() else {
+            return false;
+        };
+        let Some((x, y)) = self.chrome.pointer else {
+            return false;
+        };
+        if self.hit(x, y) != Hit::Button(button) {
+            return false;
+        }
+        match button {
+            Button::Minimise => self.window.set_minimized(true),
+            Button::Maximise => self.window.set_maximized(!self.window.is_maximized()),
+            Button::Close => return true,
+        }
+        false
+    }
+
+    /// A right press while the pointer is free: the menu, over the room.
+    fn right_press(&mut self) {
+        let Some((x, y)) = self.chrome.pointer else {
+            return;
+        };
+        if self.hit(x, y) != Hit::Body && self.chrome.menu.is_none() {
+            return;
+        }
+        let items = menu::items(self.perf.visible(), self.chooser.choice());
+        self.chrome.menu = Some(Menu::open((x, y), items));
+        self.chrome.hover = None;
+        self.set_cursor(None);
+    }
+
+    /// Does a menu item's action. Returns whether the window is to close.
+    fn act(&mut self, action: Action) -> bool {
+        match action {
+            Action::Look => self.capture(true),
+            Action::FrameTimes => self.perf.toggle(),
+            Action::Quality(choice) => {
+                if self.chooser.choose(choice) {
+                    self.apply_quality();
+                }
+            }
+            Action::Close => return true,
+        }
+        false
+    }
+
+    /// A new Quality choice in settings.json ([309]).
+    fn follow_quality(&mut self, now: Instant) {
+        if self.chooser.poll(now) {
+            self.apply_quality();
+        }
+    }
+
+    /// The choice as it is now: if it comes to another level, the room is
+    /// written, and read again with a renderer and a picture source made
+    /// for that level, the player standing where they stood. A canvas in
+    /// hand is put down by the save.
+    fn apply_quality(&mut self) {
         let choice = self.chooser.choice();
         let level = choice.level(&quality::facts(&self.gpu.adapter_info));
         self.quality = quality::label(choice, level);
@@ -188,6 +417,7 @@ impl Running {
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32());
         self.last_frame = Some(now);
         self.follow_quality(now);
+        self.style.poll(now);
 
         let input = self.controls.take();
         let stage = &mut self.stage;
@@ -212,25 +442,38 @@ impl Running {
             info,
             stage.renderer.resources(),
         );
-        self.overlay.draw(
-            &self.gpu.device,
-            &self.gpu.queue,
-            &frame.view,
-            Hud {
-                captured: self.controls.captured,
-                hint: stage.session.gallery.hint().map(gallery_core::Hint::text),
-                // The F3 text, under the Quality level in use.
-                perf: self
-                    .perf
-                    .text()
-                    .map(|text| format!("quality {}\n{text}", self.quality)),
-                width,
-                height,
-                scale: self.window.scale_factor() as f32,
-            },
-        );
+        let style = self.style.style();
+        let hud = Hud {
+            captured: self.controls.captured,
+            hint: self
+                .stage
+                .session
+                .gallery
+                .hint()
+                .map(gallery_core::Hint::text),
+            // The F3 text, under the Quality level in use.
+            perf: self
+                .perf
+                .text()
+                .map(|text| format!("quality {}\n{text}", self.quality)),
+            width,
+            height,
+            scale: self.scale(),
+            look: style.look,
+            palette: style.palette,
+            frame: self.frame_view(),
+            menu: self.chrome.menu.clone(),
+        };
+        self.overlay
+            .draw(&self.gpu.device, &self.gpu.queue, &frame.view, hud);
         self.window.pre_present_notify();
         frame.present(&self.gpu.queue);
+    }
+
+    /// Writes the room and ends the run.
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        self.stage.session.close(&mut self.stage.renderer);
+        event_loop.exit();
     }
 }
 
@@ -247,9 +490,13 @@ impl ApplicationHandler for App {
         let Some((room, chooser)) = self.opening.take() else {
             return;
         };
+        // The look and whether to draw the frame, as Settings keeps them.
+        let style = Follower::user();
+        let own = style.style().own_bar;
         let attributes = Window::default_attributes()
             .with_title(crate::zyme::TITLE)
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+            .with_inner_size(LogicalSize::new(self.size.0, self.size.1))
+            .with_decorations(!own);
         // The Wayland app_id is the .desktop file's name, so the shell
         // matches the window to its start-menu entry.
         #[cfg(all(unix, not(target_vendor = "apple")))]
@@ -303,6 +550,12 @@ impl ApplicationHandler for App {
             overlay,
             perf: PerfHud::default(),
             last_frame: None,
+            style,
+            chrome: Chrome {
+                own,
+                focused: true,
+                ..Chrome::default()
+            },
         });
     }
 
@@ -311,15 +564,24 @@ impl ApplicationHandler for App {
             return;
         };
         match event {
-            WindowEvent::CloseRequested => {
-                run.stage.session.close(&mut run.stage.renderer);
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => run.close(event_loop),
             WindowEvent::Resized(size) => {
                 run.gpu.resize(size.width, size.height);
                 run.window.request_redraw();
             }
-            WindowEvent::Focused(false) => run.capture(false),
+            WindowEvent::Focused(focused) => {
+                run.chrome.focused = focused;
+                if !focused {
+                    run.capture(false);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                run.pointer_moved(position.x as f32, position.y as f32);
+            }
+            WindowEvent::CursorLeft { .. } => {
+                run.chrome.pointer = None;
+                run.chrome.hover = None;
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let down = event.state == ElementState::Pressed;
                 match event.physical_key {
@@ -328,21 +590,32 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyA) => run.controls.left = down,
                     PhysicalKey::Code(KeyCode::KeyD) => run.controls.right = down,
                     PhysicalKey::Code(KeyCode::Space) => run.controls.jump = down,
+                    PhysicalKey::Code(KeyCode::Escape) if down && run.chrome.menu.is_some() => {
+                        run.chrome.menu = None;
+                    }
                     PhysicalKey::Code(KeyCode::Escape) if down => run.capture(false),
                     PhysicalKey::Code(KeyCode::F3) if down && !event.repeat => run.perf.toggle(),
                     _ => {}
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if run.controls.captured {
-                    run.controls.interact = true;
-                } else {
-                    // The capturing click never reaches the game, as in the JS.
-                    run.capture(true);
+            WindowEvent::MouseInput { state, button, .. } => {
+                let close = match (state, button) {
+                    // Held for mouse-look, every click is the game's, and the
+                    // frame takes none.
+                    (ElementState::Pressed, MouseButton::Left) if run.controls.captured => {
+                        run.controls.interact = true;
+                        false
+                    }
+                    (ElementState::Pressed, MouseButton::Left) => run.left_press(),
+                    (ElementState::Released, MouseButton::Left) => run.left_release(),
+                    (ElementState::Pressed, MouseButton::Right) if !run.controls.captured => {
+                        run.right_press();
+                        false
+                    }
+                    _ => false,
+                };
+                if close {
+                    run.close(event_loop);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
