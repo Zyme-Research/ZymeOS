@@ -10,7 +10,7 @@ updated: 2026-11-24
 
 # Lite
 
-*A headless port measured against blendbench since [403] (#698), with a second engine on ONNX Runtime beside candle since [405] (#709, built; not yet measured). The app with a window is [404].*
+*A headless port measured against blendbench since [403] (#698), with a second engine on ONNX Runtime beside candle since [405] (#709; exported from the real weights and measured on the desktop, 24 November 2026). The app with a window is [404].*
 
 ## 1. Purpose
 
@@ -39,14 +39,24 @@ updated: 2026-11-24
 - **[leaning] The weights live in `<data>/zyme/lite/models`** (`~/.local/share/zyme/lite/models`), not the cache folder Matte uses: 4.4 GB a cache cleaner may empty would have to come down again. A file checked once is noted (size, time, pin) in `verified.json` and not hashed again on load.
 - **[leaning] Two engines, one pipeline** ([405]). Only the three model calls differ (the VAE's encoding, the UNet, TAESD's decoding); the prompt is still encoded on candle at load, and the scheduler, the random numbers and the pictures are shared code, so the engines differ by their kernels alone. `--engine candle|ort` picks one; `ort` is a cargo feature, off by default, so CI and the candle build are untouched.
   - **`ort` 2.0.0-rc.15 with `load-dynamic`:** ONNX Runtime's library is opened at load from `ORT_DYLIB_PATH` or the system's library path, not downloaded at build time. Any ONNX Runtime from 1.17 loads (API 17); 1.31.1 is the one pinned and tested. The library can come from the export's venv, a distro package, or later a GPU build: `onnx.rs`'s `execution_providers()` is the one place a GPU provider would go.
-  - **The ONNX files** (`<models>/onnx/`: `vae_encoder.onnx`, `unet.onnx` + `unet.onnx.data`, `taesd_decoder.onnx`, fp32) are exported once by `blendbench/tools/export_onnx.py` from chain B's own pipeline (diffusers' `fuse_lora`), with torch's dynamo exporter at opset 20. The export is byte-for-byte reproducible (two runs, same SHA-256s), and `manifest.json` records versions and hashes. The pins in `models::ONNX_FILES` stay empty until the author's first real export fills them; until then the files are used as found, with a note on stderr. The UNet needs pictures in multiples of 64.
+  - **The ONNX files** (`<models>/onnx/`: `vae_encoder.onnx`, `unet.onnx` + `unet.onnx.data`, `taesd_decoder.onnx`, fp32) are exported once by `blendbench/tools/export_onnx.py` from chain B's own pipeline (diffusers' `fuse_lora`), with torch's dynamo exporter at opset 20. `manifest.json` records versions and hashes. The UNet needs pictures in multiples of 64.
+  - **The real export** (from chain B's weights, on the Ryzen desktop of §6, 24 November 2026; Python 3.11.15, torch 2.15.0+cpu, diffusers 0.39.0, transformers 5.5.4, onnx 1.23.2, onnxscript 0.7.2, onnx-ir 1.1.0, onnxruntime 1.31.1, numpy 2.4.6): 57 s and 8.9 GB peak a run. Two runs gave byte-identical files, the same bytes as an earlier export already in `<models>/onnx/` from the same versions, so a re-export can be checked against these:
+
+    | File | Bytes | SHA-256 |
+    | --- | --- | --- |
+    | `vae_encoder.onnx` | 136,717,194 | `bbaae74edd9612d24912065eaf709e5c815da22e45cd73c5358f2bd348cc1e09` |
+    | `unet.onnx` | 468,702 | `771cfd27385e3d1ca3548987309b4c52248049bc0eafe9288744a2dd1f73edd9` |
+    | `unet.onnx.data` | 3,438,084,480 | `4b327192cc0c39b134447737dfe8c4a9de59a595a3708fe76076f46b2ee58784` |
+    | `taesd_decoder.onnx` | 4,926,323 | `e1765c556f141dae06c9a438c2c9af1fb6bc44ed4420327783ffc3fef87120d6` |
+
+    The export's own check, ONNX Runtime against PyTorch on the real weights: the UNet within 7.5e-6 (output scale 3.7), TAESD 6.9e-6, the VAE's std 1.6e-7 and its mean 1.7e-3 (output scale 15.4, so about 1e-4 of it). The pins in `models::ONNX_FILES` stay empty for the author to fill from these; until then the files are used as found, with a note on stderr.
   - **ONNX Runtime's CPU memory arena is off** (memory pattern on): on the full-size UNet with random weights it held 4.9 GB at peak instead of 6.5 GB, with no slower step after the first.
-  - **Checked without the real weights:** each graph, exported from SD 1.5's configs with random weights, matches PyTorch through the Rust engine's own code path to within 1.4e-6 (an ignored test, `ZYME_LITE_ONNX_REFERENCE`). The real export and the whole blend on ONNX Runtime have not run yet: the executor's sandbox couldn't reach Hugging Face.
+  - **Checked with random weights and with the real ones:** each graph, exported from SD 1.5's configs with random weights (`--self-test`), matches PyTorch through the Rust engine's own code path (an ignored test, `ZYME_LITE_ONNX_REFERENCE`; it passes on the desktop too). On the real export, whole blends on ONNX Runtime give stack B's picture closer than candle does: 0.00 of 255 mean difference, 76–80 dB PSNR (§6). Nothing in the engine or the scripts needed changing for the real weights.
 - **[leaning] The tokenizer is CLIP's BPE written out** (`tokenizer.rs`) over SD 1.5's own `vocab.json` and `merges.txt`: the `tokenizers` crate reads a `tokenizer.json` that SD 1.5's repository doesn't have. Checked against transformers' ids (an ignored test, needing the weights).
 
 ## 4. Open questions
 
-- **[open] The verdict below:** build [404] on candle, on `ort`, or stop. `ort` is built ([405]); the verdict waits for the author's quiet bare-metal run of B, K and L.
+- **[open] The verdict below:** build [404] on candle, on `ort`, or stop. The desktop reading of B, K and L (§6) leans `ort`; the verdict waits for the author's quiet bare-metal run.
 - [open] Licence: SD 1.5 is CreativeML OpenRAIL-M, with use-based terms, to be read before Zyme ships or serves it (blendbench's open question, still open).
 - [open] Minimum machine for Hello (`X-Zyme-Needs-RAM`) once the runtime is settled.
 
@@ -57,36 +67,39 @@ updated: 2026-11-24
 
 ## 6. Research: the measurements
 
-**Machine.** Not the Surface: the executor's desktop, an AMD Ryzen 9 3900X (12 cores, 24 threads, Zen 2: AVX2, **no AVX-512**), 62 GB RAM, Arch Linux (kernel 7.2), both stacks on 4 threads (`OMP_NUM_THREADS` / `RAYON_NUM_THREADS`), CPU only. Stack B ran here from `requirements-chain-b.txt` (torch 2.15.0+cpu, diffusers 0.39.0), so both were measured on the same machine. **The timings are noisy:** other agents were compiling on the machine throughout (load average 4–24); runs inside one process scatter (B's one round read 9.1, 24.2, 23.6 s). The port: `cargo build --release` (the workspace's release profile, generic x86-64: no `-march=native`), candle 0.11.1.
+**Machine and conditions.** Not the Surface: the author's desktop, an AMD Ryzen 9 3900X (12 cores, 24 threads, Zen 2: AVX2, **no AVX-512**), 62 GB RAM, Arch Linux (kernel 7.2), governor `schedutil`, every stack on 4 threads (`OMP_NUM_THREADS` / `RAYON_NUM_THREADS`), CPU only. Stack B from `requirements-chain-b.txt` (torch 2.15.0+cpu, diffusers 0.39.0); K and L are one binary, `cargo build --release -p zyme-lite --features ort` (the workspace's release profile, generic x86-64: no `-march=native`), candle 0.11.1, `ort` 2.0.0-rc.15 on ONNX Runtime 1.31.1 (the export venv's `libonnxruntime.so.1.31.1`, through `ORT_DYLIB_PATH`). **Quiet, as far as a desktop goes:** everything was compiled first; before each session, no `cargo`, `rustc`, `zbuild`, `mksquashfs`, `podman` or `qemu-system` process and a 1-minute load under 2; a monitor every 2 s throughout. The one other load was a browser left open, about half a core, and one 2-second spike of another agent. A second session (`lite_405b`) was half overlapped by another session's whole-disk search and a process at up to 2.4 cores: its overlapped runs are left out below (they read the same, within 3%).
 
-**blendbench run `lite_403`** (`results.csv`, machine `ryzen9-3900x-4threads`): three pairs of synthetic pictures, seed 790363358, blendbench's settings and prompt, each chain in its own process: load, one untimed warm-up, three timed runs, the median logged.
+**blendbench run `lite_405`** (`results.csv`, machine `ryzen9-3900x-4threads`, 14:11–14:24): `./run_bench.sh --chains B,K,L --repeat 3 --seed 790363358`, three pairs of synthetic pictures (landscape + collage, figure + collage, landscape + figure), blendbench's settings and prompt, each chain in its own process per round: load, one untimed warm-up, three timed runs, the median logged; 20 s apart.
 
-| | Stack B (PyTorch) | Chain K (candle port) | Gate (B + 20%, Surface) |
-| --- | --- | --- | --- |
-| Load | 6.7–10.7 s | 4.5–9.2 s | — |
-| A picture, quiet rounds (2, 3) | **9.2 s, 10.1 s** | **28.2 s, 28.4 s** (26.7 s alone, load 4) | 12.1 s |
-| A picture, round 1 (load ~20) | 23.6 s | 45.3 s | |
-| Peak RAM | **5.11–5.13 GB** | **4.88–4.98 GB** | 6.4 GB |
-| Same picture? | | 0.01–0.02 of 255 mean difference, 65–67 dB PSNR | look like B's |
+| | Stack B (PyTorch) | Chain K (candle) | Chain L (ONNX Runtime) | Gate (B + 20%, here) |
+| --- | --- | --- | --- | --- |
+| Load | 6.5–7.8 s | 3.9–9.3 s (9.3 cold) | **3.3 s** | — |
+| A picture, the three rounds' medians | **9.24, 9.39, 9.36 s** | **26.5, 27.2, 26.8 s** | **9.03, 9.05, 9.15 s** | 11.2 s |
+| Every timed run (9 each, + 6 / 3 / 3 clean ones from `lite_405b`) | 9.23–9.59 s | 26.4–27.7 s | 8.97–9.16 s | |
+| ÷ B | 1 | 2.9× | **0.97×** | 1.2× |
+| Peak RAM (the harness's `ru_maxrss`, MiB) | **5,118–5,133** | **4,841–4,978** | **4,987–5,086** | 6,160 |
+| Same picture as B? | | 0.01–0.02 of 255 mean difference, 65–67 dB PSNR | **0.00 of 255, 76–80 dB PSNR** | look like B's |
 
-For reference, the Surface ran stack B at 10.1 s and 5.4 GB; this machine runs it at about the same speed when quiet.
+L and K differ from each other as K from B (0.01–0.02 of 255, 65–67 dB): L is stack B's picture to float rounding, K to a little more. For reference, the Surface ran stack B at 10.1 s and 5.4 GB; this machine runs it at about the same speed. The first picture after load (the warm-up, not timed) is a little slower on L: 9.3–10.8 s.
 
-**Where the time goes** (one picture, quiet, 4 threads):
+**Where the time goes** (one picture, quiet, 4 threads; B from `lite_403`, K and L from `tools/lite_engines.sh` on figure + collage, the median of three):
 
-| Stage | Stack B | Chain K | K ÷ B |
-| --- | --- | --- | --- |
-| VAE encode, 512 × 512 | 3.1 s | 7.8 s | 2.5× |
-| UNet, each of 2 steps | 2.9 s | 8.1–8.4 s | 2.8× |
-| TAESD decode | 0.46 s | 2.3 s | 5× |
-| **Total** | **9.4 s** | **26.7 s** | **2.8×** |
+| Stage | Stack B | Chain K | Chain L | K ÷ B | L ÷ B |
+| --- | --- | --- | --- | --- | --- |
+| VAE encode, 512 × 512 | 3.1 s | 8.0 s | 3.2 s | 2.6× | 1.0× |
+| UNet, each of 2 steps | 2.9 s | 8.0–8.4 s | 2.6–2.8 s | 2.8× | 0.9–1.0× |
+| TAESD decode | 0.46 s | 2.3 s | 0.36 s | 5× | 0.8× |
+| **Total** | **9.4 s** | **27.0 s** | **8.9 s** | **2.9×** | **0.95×** |
 
-- **candle's CPU convolution is the main loss.** Measured alone (4 threads): a 3 × 3 convolution over 512 × 512 at 128 channels runs at 20 GFLOP/s, at 64 channels 10, at 64 × 64 with 320 channels 175, where its matrix product runs at about 350. Before the port's own convolution (`conv.rs`: nine shifted matrix products, 5–7× quicker at full size), the VAE encode took 27 s and TAESD 8.8 s. The UNet is candle-transformers' own, at 64 × 64 and below, so it keeps candle's convolution.
-- **The UNet, span by span** (one step, 7.5 s): convolutions 4.1 s (66 of them), attention 2.0 s (softmax 0.6 s), feed-forward 0.8 s. A scratch fork of candle's UNet onto the quick convolution took a step to 5.7 s; not kept (2,000 lines copied, and the whole would still be about 21 s, 2.2× B).
-- **Memory is the port's good side:** 4.9 GB against B's 5.1 GB, from dropping the text encoder after the prompt, never loading the VAE's decoder, and reading weights instead of mapping them.
+- **candle's CPU convolution is K's main loss.** Measured alone (4 threads): a 3 × 3 convolution over 512 × 512 at 128 channels runs at 20 GFLOP/s, at 64 channels 10, at 64 × 64 with 320 channels 175, where its matrix product runs at about 350. Before the port's own convolution (`conv.rs`: nine shifted matrix products, 5–7× quicker at full size), the VAE encode took 27 s and TAESD 8.8 s. The UNet is candle-transformers' own, at 64 × 64 and below, so it keeps candle's convolution.
+- **The UNet, span by span** (candle, one step, 7.5 s): convolutions 4.1 s (66 of them), attention 2.0 s (softmax 0.6 s), feed-forward 0.8 s. A scratch fork of candle's UNet onto the quick convolution took a step to 5.7 s; not kept (2,000 lines copied, and the whole would still be about 21 s, 2.2× B).
+- **ONNX Runtime matches PyTorch stage for stage** (measured), and the shared Rust around the three model calls (scheduler, random numbers, pictures) adds nothing that shows. Why, inferred rather than measured: both hand convolution and matrix products to tuned AVX2 kernels (MLAS here, oneDNN in PyTorch), where candle has its own.
+- **Memory:** K is lightest, 4,841–4,978 MiB, from dropping the text encoder after the prompt, never loading the VAE's decoder, and reading weights instead of mapping them. L keeps those savings but ONNX Runtime holds a little more (its graphs and buffers, presumably): 4,987–5,086 MiB, still 1–3% under B's 5,118–5,133. `--bench`'s own count (`VmHWM`, bytes) reads the same: K 5.15 GB, L 5.23 GB, figure + collage.
+- **Earlier, `lite_403`** (B and K only, on a busy desktop, load 4–24): B 9.2–10.1 s quiet and 23.6 s busy, K 28.2–28.4 s and 45.3 s; this quiet session's K (26.4–27.7 s) agrees with that run's quiet rounds.
 
-**Verdict: [leaning] try `ort`; don't build [404] on candle.** The port is correct (stack B's pictures, to rounding) and lighter, but about 2.8× slower than stack B where the gate asked for 1.2×: 27 s a picture against 9–10 s. The gap is candle's CPU kernels (convolution, single-threaded elementwise work, attention), not the port, and closing it means writing an inference engine's kernels inside Zyme. **What `ort` would cost:** ONNX Runtime's C++ library (about 20 MB for the CPU build) beside the binary, fetched at build time or found on the system (Debian trixie doesn't package it; the `.deb` would carry it), so no longer pure Rust as Matte's `tract` is; a one-time ONNX export of the UNet with the LoRA fused, the VAE encoder and TAESD's decoder (Python, once), and those files hosted somewhere at pinned hashes since Hugging Face has no such export of stack B; its MLAS kernels choose AVX2 or AVX-512 at run time. It keeps this crate's scheduler, random numbers, tokenizer, pictures and download; only `Engine`'s insides change. Expected to land near PyTorch's speed, unmeasured here.
+**Verdict: [leaning] build [404] on `ort`; keep candle as the switch's other side, not the default.** On this desktop, chain L clears every line of the gate: 0.97× stack B's time a picture (the gate allowed 1.2×), 0.97–0.99× its peak RAM (1.2× allowed), half its load time, and stack B's picture to float rounding. Candle stays correct and the lightest, but 2.9× slower, and closing that means writing an inference engine's kernels inside Zyme. *A desktop reading, not the verdict:* one machine with AVX2 and no AVX-512, a browser open, synthetic pictures; the author's own bare-metal run of B, K and L decides, and the gate was set on the Surface, where MLAS and PyTorch may part differently.
 
-**What `ort` costs, as built ([405]):** ONNX Runtime 1.31.1's CPU library is 29.4 MB (`libonnxruntime.so.1.31.1` from its wheel), opened at run time, nothing fetched at build time; Debian trixie doesn't package it, so a `.deb` would carry that file. The exported files are 3.58 GB (the UNet's weights 3.44 GB, the VAE encoder 137 MB, TAESD's decoder 4.9 MB), on top of the 0.5 GB the engine still reads (the text encoder and the tokenizer's files); the 3.4 GB UNet safetensors, the LoRA and the full VAE aren't needed for `ort` once exported. `cargo deny` passes (`ort` and `ort-sys` are MIT or Apache-2.0, plus `libloading`). Nothing assumes AVX-512: the release profile stays generic x86-64 and ONNX Runtime's MLAS picks its kernels at run time. The export needs about 8 GB of RAM once. Where the files would be hosted for the app is still the author's call; nothing has been uploaded. **The first look at speed, not a measurement:** on the executor's shared 4-core sandbox, the full-size UNet with random weights took between 2.2 and 7 s a step in ONNX Runtime (4 threads; two readings, the slower one while Rust was compiling beside it), where §6's candle step was 8 s and stack B's 2.9 s on the Ryzen; different machines, so only the quiet run of B, K and L on one machine counts.
+**What `ort` costs, as built ([405]):** ONNX Runtime 1.31.1's CPU library is 29.4 MB (`libonnxruntime.so.1.31.1` from its wheel), opened at run time, nothing fetched at build time; Debian trixie doesn't package it, so a `.deb` would carry that file. The exported files are 3.58 GB (the UNet's weights 3.44 GB, the VAE encoder 137 MB, TAESD's decoder 4.9 MB; hashes in §3), on top of the 0.5 GB the engine still reads (the text encoder and the tokenizer's files); the 3.4 GB UNet safetensors, the LoRA and the full VAE aren't needed for `ort` once exported. `cargo deny` passes (`ort` and `ort-sys` are MIT or Apache-2.0, plus `libloading`). Nothing assumes AVX-512: the release profile stays generic x86-64 and ONNX Runtime's MLAS picks its kernels at run time. The export needs about 9 GB of RAM once (8.9 GB peak, 57 s here). Where the files would be hosted for the app is still the author's call; nothing has been uploaded.
 
 **Lite's prompt** ("mixed media collage artwork"): run `lite_403_art`, the same seed, B and K given it, on a synthetic figure with a synthetic collage and on a picture from `~/Zyme` with a synthetic landscape: again the same pictures (65 and 69 dB PSNR between B and K), B 9.1 s and K 28.3 s a picture, peaks 5.13 and 4.9 GB. The figure and collage came out as a cut-paper collage, flat colour and stripes kept, the face redrawn as a paper cut-out. One pair is too few to settle the prompt; [404] should look at it on real Zyme art.
 
