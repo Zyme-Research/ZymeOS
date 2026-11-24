@@ -35,6 +35,14 @@ confidence-threshold = 0.9
 [advisories]
 # Unmaintained crates are reported, but only those Zyme depends on directly fail.
 unmaintained = "workspace"
+ignore = [
+    # chrono is unmaintained, with no fixed release. Slint depends on it too, so
+    # it stays in the graph whatever Zyme does; Zyme's own use is reading local
+    # time in four places (zyme-settings, -filing, -io, -shell). An unmaintained
+    # notice is not a vulnerability: a chrono vulnerability would still fail.
+    # Lift this when those four move to jiff.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fix; Slint pulls it in regardless; move Zyme's four uses to jiff" },
+]
 
 [bans]
 # Two versions of one crate happen through Slint, wgpu and windows-sys; they're
