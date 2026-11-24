@@ -12,6 +12,21 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [409] #715 — A shared ONNX Runtime package, and the headless zyme-lite packaged on it (24 November 2026)
+
+**What.** `zyme-onnxruntime` ships ONNX Runtime 1.31.1's CPU library once, for every app that needs it, and `zyme-lite` is packaged on it with both engines (`--engine`), headless; `zyme-desktop` 0.18.0 depends on both, so a booted ISO has `zyme-lite` on the path with no `ORT_DYLIB_PATH`.
+
+**Where.** `feature/409-onnxruntime-package`
+
+**Choices.**
+- **Source: Microsoft's PyPI wheel, not the GitHub tgz.** `github.com/microsoft/onnxruntime` answers 404 for the repository, its releases and every asset (24 November 2026), so no linux-x64 tgz could be fetched at any version. The wheel is Microsoft's release of the same 1.31.1, its SHA-256 matches PyPI's record, and its `libonnxruntime.so.1.31.1` is byte for byte the library [405] measured. Only the library, `LICENSE` and `ThirdPartyNotices.txt` are read out of it; nothing in it is run.
+- **Installed in the multiarch path**, `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1.31.1` plus its soname link `libonnxruntime.so.1`, with an `ldconfig` trigger: where Debian's libraries go, so no `ld.so.conf.d` entry; no clash with Debian's own `libonnxruntime1.21` (`.so.1.21`).
+- **`zbuild` stages it:** the control file lives in `build/meta/zyme-onnxruntime/`; `zbuild` fetches the pinned URL into `target/downloads/` (kept, checked against the pin before use), copies the tree to `target/meta/` and adds the files; the meta loop builds a staged tree when there is one and skips a package whose `Architecture` isn't `all` or the build's (arm64 has no pin, so it leaves the package out); `zbuild iso` copies a meta package by its own architecture; `sweep` keeps `downloads` and `meta`.
+- **Soname first:** `onnx.rs` now looks for `libonnxruntime.so.1` before `libonnxruntime.so` on Linux, so a `-dev` symlink from another package (Debian's, to 1.21) can't win over the runtime Zyme ships. `ORT_DYLIB_PATH` still overrides; the error names `zyme-onnxruntime`.
+- **Version** is ONNX Runtime's, 1.31.1; `zyme-lite` stays 0.2.0 (its behaviour is unchanged apart from the lookup order).
+
+**Files.** `build/zbuild`, `build/meta/zyme-onnxruntime/DEBIAN/{control,triggers}` (new), `build/meta/zyme-desktop/DEBIAN/control`, `crates/zyme-lite/Cargo.toml`, `crates/zyme-lite/src/onnx.rs`, `apps/lite.md`, `core/distro.md`, `components.md`
+
 ## [405] #709 — Zyme Lite: an ONNX Runtime engine beside candle, built; the measurement waits for bare metal (24 November 2026)
 
 **What:** `zyme-lite` 0.2.0 runs its three models on candle or, with `--features ort` and `--engine ort`, on ONNX Runtime from files exported once by `blendbench/tools/export_onnx.py`; both stay, chosen by the switch (author's ruling). blendbench gains chain L, and `tools/lite_engines.sh` runs both engines on one blend with time, peak RAM and the pictures' difference. #709 stays open for the author's quiet run of B, K and L.
