@@ -1,0 +1,97 @@
+//! Zyme Lite: two pictures blended into one by Stable Diffusion 1.5 with the
+//! LCM LoRA fused in, on the CPU, in pure Rust on candle (`apps/lite.md`).
+//!
+//! It is blendbench's stack B, ported step for step ([403]): both pictures
+//! fitted to 512 × 512 and mixed 50/50 ([`fit`], [`mix`]), the mix encoded by
+//! the full VAE, noised to the LCM schedule's middle and denoised in two real
+//! steps (4 steps at strength 0.5, guidance 1), then decoded by TAESD alone.
+//! The random numbers are PyTorch's own ([`rng`]), so a seed gives the
+//! picture stack B gives for it, to rounding.
+//!
+//! The library is what the app ([404]) calls, off its UI thread:
+//!
+//! - [`models`]: the weights, listed with their sizes and SHA-256s, fetched
+//!   from Hugging Face at pinned revisions into [`models::models_dir`],
+//!   resumably, with a progress callback ([`models::fetch`]).
+//! - [`Engine::load`] then [`Engine::blend`] (or [`Engine::render`] for a
+//!   picture already mixed).
+//! - [`draw_pair`]: two pictures drawn at random from a folder.
+//!
+//! The binary, `zyme-lite --run`, is a thin command line over the three.
+
+mod conv;
+mod engine;
+pub mod models;
+mod picture;
+pub mod rng;
+mod scheduler;
+mod taesd;
+mod tokenizer;
+mod vae;
+mod weights;
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub use engine::{Engine, PROMPT, Settings, Stages};
+pub use picture::{SIDE, draw_pair, fit, mix, read};
+pub use scheduler::Lcm;
+
+/// What can go wrong, said plainly enough to show as it is.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// A file couldn't be read or written.
+    Io { path: PathBuf, source: std::io::Error },
+    /// A weights file couldn't be fetched.
+    Download { file: String, url: String, reason: String },
+    /// A weights file isn't the one pinned: it is never run.
+    Checksum { file: String, expected: String, found: String },
+    /// A weights file is missing: fetch it first ([`models::fetch`]).
+    Missing { file: String, dir: PathBuf },
+    /// A weights file or the tokenizer's is not as expected.
+    Weights(String),
+    /// The model failed while running.
+    Model(String),
+    /// A picture couldn't be read, or there weren't two to draw.
+    Picture(String),
+}
+
+impl Error {
+    pub(crate) fn io(path: &Path, source: std::io::Error) -> Error {
+        Error::Io { path: path.to_owned(), source }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Error::Download { file, url, reason } => write!(f, "can't download {file} from {url}: {reason}"),
+            Error::Checksum { file, expected, found } => {
+                write!(f, "{file} isn't the file pinned (SHA-256 {found}, expected {expected}); it was not used")
+            }
+            Error::Missing { file, dir } => {
+                write!(f, "{file} isn't in {}: fetch the weights first (zyme-lite --fetch)", dir.display())
+            }
+            Error::Weights(reason) => write!(f, "weights: {reason}"),
+            Error::Model(reason) => write!(f, "model: {reason}"),
+            Error::Picture(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<candle_core::Error> for Error {
+    fn from(e: candle_core::Error) -> Error {
+        Error::Model(e.to_string())
+    }
+}

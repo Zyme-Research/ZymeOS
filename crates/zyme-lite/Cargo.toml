@@ -1,0 +1,39 @@
+[package]
+name = "zyme-lite"
+version = "0.1.0"
+description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, in pure Rust on candle; a library and a headless --run"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# The tensors and the SD 1.5 UNet, CLIP text encoder and VAE blocks, in pure
+# Rust: no libtorch or onnxruntime to fetch at build time or ship beside the
+# binary. CPU only (no `cuda`, `metal` or `mkl` features); its kernels pick
+# AVX2 or AVX-512 at run time, so the build assumes neither.
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+# The CLIP tokenizer's split (`\p{L}`, `\p{N}`), over SD 1.5's own
+# vocab.json and merges.txt (src/tokenizer.rs); already under candle-transformers.
+fancy-regex = "0.19"
+# Pictures in, the blend out.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+# A `.zyme` input is flattened first.
+zyme-format.workspace = true
+# Its output folder (io.json, `lite`), the draw of two from a folder, the
+# stamp, and the `derived` record of what a blend was made from.
+zyme-io.workspace = true
+# The weights are fetched from Hugging Face at pinned revisions (rustls, no
+# system TLS, as Matte), checked against pinned SHA-256s.
+ureq.workspace = true
+sha2 = "0.10"
+dirs.workspace = true
+# A seed for --run when none is given.
+fastrand.workspace = true
+# The safetensors headers, the vocabulary, and --bench's timings.
+serde.workspace = true
+serde_json.workspace = true
+
+# Not packaged: an experiment measured against blendbench ([403],
+# `apps/lite.md`), not in zyme-desktop. No window, no .desktop file.
