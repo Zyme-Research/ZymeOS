@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [402] #697 — Docs: one suite of tools, the core and extras split retired (23 November 2026)
+
+**What:** The project documents now describe one suite, `zyme-desktop`, built to suit most machines, with Hello's check saying what runs where; the lightweight core and optional extras are gone, by the author's ruling.
+**Where:** fix/402-one-suite
+**Choices:**
+- The two-tiers item lives in `CONTEXT.md` §4.2 (the issue says §4.5); rewritten there in place as the new [decided] line, and principle 10 ("The core runs on cheap hardware") rewritten with it, since it stated the same split.
+- §8's open question on which tier Deck belongs to went with the tiers; the resource budget stays, for the suite, still measured on a Pi. §4.7's "the OS stays CUDA-free and light" line left as is: nothing requires CUDA, which it still states.
+- Gallery's "what would send it to extras" became its hardware test: it stays in `zyme-desktop` whatever the result, and a machine that fails it is one Hello warns about. Its Docs page says the same in plain words.
+- Hello's mentions of the Extras shelf removed (the shelf's row is gone; #314 is the author's to close).
+- "Core" in the tier sense reworded in `apps/write.md`, `apps/print.md`, `apps/files.md` and the Metapackage row; "core" in other senses (Core libraries, `gallery-core`, the core loop) left.
+
+**Files:** CONTEXT.md, components.md, decisions-log.md, core/distro.md, apps/hello.md, apps/gallery.md, apps/write.md, apps/print.md, apps/files.md, crates/zyme-gallery/docs/gallery/index.md
+
 ## [398] #689 — Brushes: dynamics belong to the brush, a preset in the .zb that Z and Promise take on and tweak for the session (23 November 2026)
 
 **What:** A `.zb` may carry a dynamics preset (`dynamics.json`: spacing, flow and each dynamic, no size), read and written by `zyme-brush` 0.3.0 with no GPU. Choosing a tip in Z or Promise sets Spacing and the Dynamics panel to it; a change lasts the session for that brush, Back to preset undoes it, and nothing writes to a bundle. Replaces two [decided] lines of `core/brush-format.md` §2 by the author's ruling (`decisions-log.md`).
