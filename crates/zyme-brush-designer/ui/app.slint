@@ -598,7 +598,8 @@ export component App inherits AppWindow {
                             label: "Size";
                             value <=> root.test-size;
                             minimum: 6;
-                            maximum: 300;
+                            maximum: 1000;
+                            curve: 2;
                         }
                         Text {
                             text: "Draw on the sheet to try the brush; the stroke clears when you let go. The size is the sheet's only: a brush carries none.";

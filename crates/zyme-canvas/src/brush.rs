@@ -451,9 +451,23 @@ impl Trail {
 
 /// The brush sizes, in screen pixels: one range for the slider, the keys and
 /// Shift + drag (`core/app-feel.md` §3.3). An app's size slider carries the
-/// same two numbers.
-pub(crate) const MIN_SIZE: f32 = 6.0;
-pub(crate) const MAX_SIZE: f32 = 300.0;
+/// same two numbers. 1000 since [400], from 300: with a texture for a tip,
+/// a brush that large is a stamp; measured in `core/performance.md`.
+pub const MIN_SIZE: f32 = 6.0;
+pub const MAX_SIZE: f32 = 1000.0;
+
+/// Smudge's own top ([400], `Kind::largest`): past it a move's dabs cost
+/// more than a 30 fps frame on a 4096² canvas at its fit (p95 34 ms at
+/// 600 px, 69 at 1000; 25 at 500), measured in `core/performance.md`.
+pub const SMUDGE_MAX_SIZE: f32 = 500.0;
+
+/// `size` after a size key's `step` (±5, Shift ±10): the step as it is up
+/// to 150 px, then times the size in hundreds, rounded ([400]: ±50 at
+/// 1000, so the top isn't two hundred presses away), kept between
+/// `MIN_SIZE` and the tool's `largest`.
+pub(crate) fn stepped(size: f32, step: f32, largest: f32) -> f32 {
+    (size + step * (size / 100.0).round().max(1.0)).clamp(MIN_SIZE, largest)
+}
 
 /// A brush's settings, fixed for the length of a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -572,6 +586,41 @@ mod tests {
         // At half the size it's half as wide.
         let half = Placed { scale: 0.5, shrink: 2.0, ..lying };
         assert!(dab.at(19.0, 0.0, &half) > 0.99 && dab.at(22.0, 0.0, &half) == 0.0);
+    }
+
+    /// The size keys' step grows with the size, whole numbers kept, and
+    /// stops at the range's ends.
+    #[test]
+    fn the_size_keys_step_with_the_size() {
+        assert_eq!(stepped(45.0, 5.0, MAX_SIZE), 50.0);
+        assert_eq!(stepped(140.0, -10.0, MAX_SIZE), 130.0);
+        assert_eq!(stepped(300.0, 5.0, MAX_SIZE), 315.0);
+        assert_eq!(stepped(1000.0, -5.0, MAX_SIZE), 950.0);
+        assert_eq!(stepped(990.0, 10.0, MAX_SIZE), MAX_SIZE);
+        assert_eq!(stepped(490.0, 10.0, SMUDGE_MAX_SIZE), SMUDGE_MAX_SIZE);
+        assert_eq!(stepped(8.0, -5.0, MAX_SIZE), MIN_SIZE);
+        let mut size = MIN_SIZE;
+        let presses = std::iter::from_fn(|| {
+            size = stepped(size, 10.0, MAX_SIZE);
+            (size < MAX_SIZE).then_some(size)
+        })
+        .count();
+        assert!(presses < 40, "{presses} Shift presses from the bottom to the top");
+    }
+
+    /// A tip scaled up far past its own pixels ([400]: an 8 × 8 checker
+    /// at the largest size, each of its pixels 125 across) is smoothed, not
+    /// blocky: bilinear between its pixels, so across one of its edges the
+    /// table steps by a little at a time, never from black to white.
+    #[test]
+    fn a_tip_scaled_up_is_smooth() {
+        use crate::shapes::Stencil;
+        let data = (0..64).map(|i| if (i % 8 + i / 8) % 2 == 0 { u16::MAX } else { 0 }).collect();
+        let checker = Scaled::new(&Stencil::new("checker", zyme_brush::Mask { width: 8, height: 8, data }), MAX_SIZE);
+        let row: Vec<f32> = (0..1000).map(|x| checker.at(x as f32 - 499.5, 62.5 - 500.0)).collect();
+        let steepest = row.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+        assert!(steepest < 0.02, "a step of {steepest} between neighbours");
+        assert!(row.iter().any(|&a| a > 0.99) && row.iter().any(|&a| a < 0.01), "still the checker");
     }
 
     fn plain(x: f32, y: f32) -> Placed {

@@ -233,6 +233,11 @@ export component ZSlider inherits Rectangle {
     // Where the ink of the track starts: the minimum, or the middle of a
     // centred value (Z's Adjust sliders, −100 to 100 about 0).
     in property <float> origin: root.minimum;
+    // The track's travel to the value: 1 is linear; above it the value
+    // runs as the travel to that power, so the small end gets more of the
+    // track ([400]: a brush's Size, 6–1000, at 2 puts 6–100 in its first
+    // third and 6–300 in about half).
+    in property <float> curve: 1;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.
     callback released();
@@ -242,8 +247,15 @@ export component ZSlider inherits Rectangle {
 
     height: Theme.control;
 
+    // Where `value` sits along the track, 0 to 1.
+    pure function along(value: float) -> float {
+        let share = clamp((value - root.minimum) / max(root.maximum - root.minimum, 0.000001), 0, 1);
+        return root.curve == 1 ? share : Math.pow(share, 1 / root.curve);
+    }
+
     function set-from(x: length) {
-        let raw = root.minimum + clamp(x / track.width, 0, 1) * (root.maximum - root.minimum);
+        let travel = clamp(x / track.width, 0, 1);
+        let raw = root.minimum + (root.curve == 1 ? travel : Math.pow(travel, root.curve)) * (root.maximum - root.minimum);
         let next = root.integer ? round(raw) : raw;
         if next != root.value {
             root.value = next;
@@ -263,8 +275,8 @@ export component ZSlider inherits Rectangle {
         }
 
         track := Rectangle {
-            property <float> fraction: (root.value - root.minimum) / max(root.maximum - root.minimum, 0.000001);
-            property <float> from: (clamp(root.origin, root.minimum, root.maximum) - root.minimum) / max(root.maximum - root.minimum, 0.000001);
+            property <float> fraction: root.along(root.value);
+            property <float> from: root.along(root.origin);
 
             // Tight bevel's track stays square: a channel's colour and its
             // top shadow, no corner. Original's is a hairline.

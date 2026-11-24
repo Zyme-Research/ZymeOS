@@ -621,7 +621,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         if let Some(resize) = &self.resize {
             // 1 px dragged is 1 size unit, right grows.
-            let size = (resize.from + x - resize.at.0).round().clamp(brush::MIN_SIZE, brush::MAX_SIZE);
+            let largest = self.tool.kind().largest();
+            let size = (resize.from + x - resize.at.0).round().clamp(brush::MIN_SIZE, largest);
             self.settings_mut().size = size;
             return Moved::Size;
         }
@@ -703,8 +704,9 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::Swallow => return false,
             CanvasKey::BackOut => self.back_out(),
             CanvasKey::Size(step) => {
+                let largest = self.tool.kind().largest();
                 let settings = self.settings_mut();
-                settings.size = (settings.size + step).clamp(brush::MIN_SIZE, brush::MAX_SIZE);
+                settings.size = brush::stepped(settings.size, step, largest);
             }
             CanvasKey::Fit => self.camera.fit(),
             CanvasKey::Hand(key) => self.hand.key(key, true),

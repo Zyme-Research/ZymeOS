@@ -1153,7 +1153,8 @@ export component App inherits AppWindow {
                             label: "Size";
                             value <=> CanvasState.size;
                             minimum: 6;
-                            maximum: 300;
+                            maximum: CanvasState.largest;
+                            curve: 2;
                             integer: true;
                             changed => { root.settings-changed(); }
                         }

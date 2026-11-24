@@ -225,6 +225,18 @@ mod tests {
         assert!(off_line(&scattered) > 0, "scatter moves dabs across the stroke");
     }
 
+    /// The largest size ([400]) on a sheet smaller than it: the tip, scaled
+    /// up past its own 64 pixels, is clipped to the sheet and covers it.
+    #[test]
+    fn a_tip_larger_than_the_sheet_covers_it() {
+        let mut sheet = Sheet::new(300, 200);
+        assert!(sheet.press(&square(), &Preset::default(), brush::MAX_SIZE, 3, 150.0, 100.0));
+        sheet.to(160.0, 100.0);
+        assert!(sheet.cover().iter().all(|&c| c > 0.99), "the whole sheet under one dab");
+        sheet.release();
+        assert!(sheet.cover().iter().all(|&c| c == 0.0));
+    }
+
     /// What a long stroke costs: a big tip at the tightest spacing across
     /// a sheet the size of the designer's, by hand in release:
     /// `cargo test -p zyme-canvas --release -- --ignored a_long_stroke --nocapture`.
