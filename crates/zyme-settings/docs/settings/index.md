@@ -26,6 +26,7 @@ Open **Settings** from the start menu, or run `zyme-settings`. You see the areas
 Settings itself has no keys of note. The desktop's keys, as they start out (change them under **Windows & keys**):
 
 - `Super + Space` opens the start menu. `Super` on its own does nothing.
+- `Super + /` shows every one of these keys as it's set now, over the middle of the screen; **Change keys…** there opens this page.
 - `Alt + F4` or `Ctrl + Q` closes the window.
 - `Alt + Tab` switches windows.
 - `Super + Left` and `Super + Right` snap a window to half the screen.

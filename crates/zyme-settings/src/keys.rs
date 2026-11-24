@@ -10,8 +10,9 @@
 //!
 //! The binds are Wayfire's own, kept in its text form (`<super> KEY_E`).
 //! Each lives where Wayfire reads it ([`BINDS`]): the start menu's (Super+Space
-//! and only that, [360]) and the launch keys, one for every app in the start
-//! menu but Hello ([361]), as `[command] binding_<name>` (the base keeps the
+//! and only that, [360]), the Keys sheet's (Super+/, [393]) and the launch
+//! keys, one for every app in the start menu but Hello ([361]), as
+//! `[command] binding_<name>` (the base keeps the
 //! `command_<name>` they run), closing a window as `[core] close_top_view`
 //! (two binds, Alt+F4 and Ctrl+Q ([215]), written as that one activator's
 //! alternatives, `<alt> KEY_F4 | <ctrl> KEY_Q`),
@@ -21,10 +22,11 @@
 //! the focused window there) ([191]), and a laptop's brightness, volume and
 //! mute keys as `[command] repeatable_binding_<name>` and `binding_mute`
 //! ([200]). A bind not in `binds`
-//! is the base's, so Restore defaults is an empty `binds`. The start menu is the
-//! compositor's to bind (a layer-shell surface can't grab keys), so its bind
-//! lives in the base's `[command]` and signals the shell; the page changes
-//! the key, never what it runs.
+//! is the base's, so Restore defaults is an empty `binds`. The start menu and
+//! the Keys sheet are the compositor's to bind (a layer-shell surface can't
+//! grab keys), so their binds live in the base's `[command]` and signal the
+//! shell (SIGUSR1 and SIGUSR2); the page changes the key, never what it runs.
+//! The shell's Keys sheet lists every bind here, each in its [`Group`].
 //!
 //! Keys are named by Linux input event codes (`KEY_E`): the key's place on
 //! the keyboard, not the letter the layout gives it.
@@ -54,8 +56,9 @@ pub struct Bind {
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it). Binds that share a section and key are that
 /// key's alternatives, in this order ([`Keys::activator`]).
-pub const BINDS: [Bind; 39] = [
+pub const BINDS: [Bind; 40] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<super> KEY_SPACE" },
+    Bind { id: "keys", name: "Keys sheet", section: "command", key: "binding_keys", default: "<super> KEY_SLASH" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind {
         id: "close_second",
@@ -147,6 +150,52 @@ pub const BINDS: [Bind; 39] = [
 /// The bind with this id.
 pub fn bind(id: &str) -> Option<&'static Bind> {
     BINDS.iter().find(|bind| bind.id == id)
+}
+
+/// Where a bind stands on the shell's Keys sheet ([393]): the session's own
+/// two (the start menu and the sheet), the launch keys, the workspaces',
+/// the windows' and a laptop's. Worked out from where Wayfire reads the
+/// bind, so a bind added to [`BINDS`] finds its group without a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Session,
+    Launch,
+    Workspaces,
+    Windows,
+    Laptop,
+}
+
+impl Group {
+    /// In the sheet's order.
+    pub const ALL: [Group; 5] = [Group::Session, Group::Launch, Group::Workspaces, Group::Windows, Group::Laptop];
+
+    /// The bind's group.
+    pub fn of(bind: &Bind) -> Group {
+        match (bind.id, bind.section) {
+            ("start" | "keys", _) => Group::Session,
+            (_, "vswitch") => Group::Workspaces,
+            (_, "core" | "fast-switcher" | "grid") => Group::Windows,
+            ("mute", _) => Group::Laptop,
+            _ if bind.key.starts_with("repeatable_binding_") => Group::Laptop,
+            _ => Group::Launch,
+        }
+    }
+
+    /// Its heading on the sheet.
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Session => "SESSION",
+            Group::Launch => "LAUNCH",
+            Group::Workspaces => "WORKSPACES",
+            Group::Windows => "WINDOWS",
+            Group::Laptop => "LAPTOP",
+        }
+    }
+
+    /// Its binds, in [`BINDS`]' order.
+    pub fn binds(self) -> impl Iterator<Item = &'static Bind> {
+        BINDS.iter().filter(move |bind| Group::of(bind) == self)
+    }
 }
 
 /// Where a new window opens: in the middle (the base's) or cascaded.
@@ -735,6 +784,53 @@ mod tests {
         let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
         assert!(section(&ini, "core").contains("\nclose_top_view = <alt> KEY_F4 | <super> KEY_C\n"));
         assert_eq!(Keys::read(&settings).combo(bind("close").expect("a bind")).label(), "Alt+F4");
+    }
+
+    #[test]
+    fn super_slash_shows_the_keys_sheet() {
+        let command = section(BASE, "command");
+        assert!(command.contains("\nbinding_keys = <super> KEY_SLASH\ncommand_keys = pkill -USR2 -x zyme-shell\n"));
+        let keys = Keys::default();
+        let sheet = bind("keys").expect("a bind");
+        assert_eq!(keys.combo(sheet).label(), "Super+/");
+        assert_eq!(keys.check("keys", &keys.combo(sheet)), Ok(None), "no other default has it");
+        assert_eq!(keys.check("files", &combo("<super> KEY_SLASH")), Err("Super+/ is already Keys sheet.".to_owned()));
+        assert_eq!(pressed("/", false, false, false, true), Pressed::Combo(combo("<super> KEY_SLASH")));
+        assert_eq!(pressed("?", false, false, true, true), Pressed::Combo(combo("<super> <shift> KEY_SLASH")));
+
+        // Moved, it's written where Wayfire reads it, still signalling the shell.
+        let mut moved = Keys::default();
+        moved.set("keys", &combo("<super> <shift> KEY_SLASH"));
+        let mut settings = Settings::default();
+        settings.set_area(AREA, &moved).expect("an object");
+        let ini = apply(BASE, &crate::wayfire::Overlay::from_settings(&settings));
+        assert!(
+            section(&ini, "command")
+                .contains("\nbinding_keys = <super> <shift> KEY_SLASH\ncommand_keys = pkill -USR2 ")
+        );
+        assert_eq!(Keys::read(&settings).combo(sheet).label(), "Super+Shift+/");
+    }
+
+    #[test]
+    fn every_bind_has_one_group_on_the_keys_sheet() {
+        let grouped: Vec<&str> = Group::ALL.iter().flat_map(|group| group.binds()).map(|bind| bind.id).collect();
+        assert_eq!(grouped.len(), BINDS.len(), "each bind once");
+        for bind in &BINDS {
+            assert_eq!(grouped.iter().filter(|id| **id == bind.id).count(), 1, "{} once", bind.id);
+        }
+        let ids = |group: Group| group.binds().map(|bind| bind.id).collect::<Vec<_>>();
+        assert_eq!(ids(Group::Session), ["start", "keys"]);
+        assert_eq!(ids(Group::Windows), ["close", "close_second", "switch", "snap_left", "snap_right"]);
+        assert_eq!(ids(Group::Laptop), ["brightness_up", "brightness_down", "volume_up", "volume_down", "mute"]);
+        assert_eq!(Group::Workspaces.binds().count(), 10);
+        // The launch keys are the binds that start an app: `command_<id>`
+        // runs one of Zyme's programs.
+        let command = section(BASE, "command");
+        for bind in Group::Launch.binds() {
+            assert!(bind.name.starts_with("Open "), "{}", bind.id);
+            assert!(command.contains(&format!("\ncommand_{} = zyme-", bind.id)), "{} starts an app", bind.id);
+        }
+        assert_eq!(Group::Launch.binds().count(), 18);
     }
 
     #[test]

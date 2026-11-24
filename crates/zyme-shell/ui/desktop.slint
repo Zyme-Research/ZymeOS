@@ -1,7 +1,7 @@
 // The whole shell in one window: the contained world's shape, and the dev
 // view on any host. The Linux session puts the same pieces on layer-shell
 // surfaces instead (panels.slint).
-import { Theme, ThemeLook, Metrics, AppEntry, DesktopItem, OpenWindow, TaskItem } from "theme.slint";
+import { Theme, ThemeLook, Metrics, AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
@@ -9,12 +9,13 @@ import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
 import { PinMenu } from "pin-menu.slint";
+import { KeysSheet } from "keys-sheet.slint";
 import { ZDocsMenu } from "@zyme/controls.slint";
 
 // Theme too, so Rust can set the theme's ground ([219]) and the look
 // ([354], `ThemeLook`), and Metrics, so
 // it knows the bars' heights when it frosts them ([304]).
-export { AppEntry, DesktopItem, OpenWindow, TaskItem, ShellState, Theme, ThemeLook, Metrics }
+export { AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem, ShellState, Theme, ThemeLook, Metrics }
 export { WallpaperPanel, BarPanel, TaskbarPanel, MenuPanel } from "panels.slint";
 
 export component Desktop inherits Window {
@@ -23,6 +24,9 @@ export component Desktop inherits Window {
     changed start-open => {
         if (self.start-open) { menu.reset(); } else { keys.focus(); }
     }
+    // The Keys sheet ([393]) holds the keyboard while open, as the menu does.
+    property <bool> keys-open: ShellState.keys-open;
+    changed keys-open => { keys.focus(); }
 
     title: "Zyme";
     preferred-width: 1280px;
@@ -34,6 +38,21 @@ export component Desktop inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
+            // The window's own stand-ins for the session's binds, which are
+            // the compositor's: Ctrl+/ (or Super+/, where the host lets it
+            // through) for the Keys sheet, as Ctrl+Space for the menu.
+            if ((event.modifiers.control || event.modifiers.meta) && event.text == "/") {
+                ShellState.set-keys-open(!ShellState.keys-open);
+                return accept;
+            }
+            if (ShellState.keys-open) {
+                if (event.text == Key.Escape) {
+                    ShellState.set-keys-open(false);
+                } else if (event.text == Key.Return) {
+                    ShellState.change-keys();
+                }
+                return accept;
+            }
             if (event.modifiers.control && event.text == " ") {
                 ShellState.set-start-open(!ShellState.start-open);
                 return accept;
@@ -158,6 +177,17 @@ export component Desktop inherits Window {
                 }
                 ShellState.show-docs(entry);
             }
+        }
+
+        // The session's Keys sheet ([393]), over everything, the bars too:
+        // a click anywhere off the sheet closes it.
+        if ShellState.keys-open: KeysSheet {
+            width: parent.width;
+            height: parent.height;
+            left: ShellState.keys-left;
+            right: ShellState.keys-right;
+            closed => { ShellState.set-keys-open(false); }
+            change => { ShellState.change-keys(); }
         }
     }
 }

@@ -10,6 +10,7 @@ import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
 import { Wallpaper } from "wallpaper.slint";
 import { PinMenu } from "pin-menu.slint";
+import { KeysSheet } from "keys-sheet.slint";
 import { ZDocsMenu } from "@zyme/controls.slint";
 
 // The background layer, under every window: the wallpaper and what sits on
@@ -138,10 +139,16 @@ export component TaskbarPanel inherits Window {
 
 // Covers the screen between the bars while open, transparent but for the
 // menu itself, so a click anywhere else closes it. Shown and hidden by Rust.
+// The Keys sheet ([393]) stands on it too, alone, in its middle: the one
+// overlay surface that holds the keyboard serves both.
 export component MenuPanel inherits Window {
     property <bool> open: ShellState.start-open;
     changed open => {
         if (self.open) { menu.reset(); }
+    }
+    property <bool> keys-open: ShellState.keys-open;
+    changed keys-open => {
+        if (self.keys-open) { keys.focus(); }
     }
 
     background: transparent;
@@ -151,6 +158,16 @@ export component MenuPanel inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
+            // The Keys sheet holds the keyboard: Esc closes it, Enter is
+            // Change keys…, everything else waits.
+            if (ShellState.keys-open) {
+                if (event.text == Key.Escape) {
+                    ShellState.set-keys-open(false);
+                } else if (event.text == Key.Return) {
+                    ShellState.change-keys();
+                }
+                return accept;
+            }
             if (event.text == Key.Escape || (event.modifiers.control && event.text == " ")) {
                 ShellState.set-start-open(false);
                 return accept;
@@ -165,6 +182,7 @@ export component MenuPanel inherits Window {
         // On the taskbar's line at the screen's left edge (Original), or
         // 4px from both (Tight bevel, [352]): `Metrics.menu-margin`.
         menu := StartMenu {
+            visible: !ShellState.keys-open;
             x: Metrics.menu-margin;
             y: parent.height - Metrics.menu-margin - self.height;
             room: parent.height - 2 * Metrics.menu-margin;
@@ -191,6 +209,17 @@ export component MenuPanel inherits Window {
                 ShellState.set-start-open(false);
                 ShellState.show-docs(entry);
             }
+        }
+
+        // The session's Keys sheet ([393]), over the whole surface: a
+        // click off the sheet closes it, as one off the menu closes that.
+        if ShellState.keys-open: KeysSheet {
+            width: parent.width;
+            height: parent.height;
+            left: ShellState.keys-left;
+            right: ShellState.keys-right;
+            closed => { ShellState.set-keys-open(false); }
+            change => { ShellState.change-keys(); }
         }
     }
 }

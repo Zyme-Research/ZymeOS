@@ -28,6 +28,7 @@ use std::path::Path;
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
 use zyme_settings::displays::Displays;
+use zyme_settings::keys::Keys;
 use zyme_settings::taskbar::Taskbar;
 use zyme_settings::theme::{GREY, Look, Theme};
 use zyme_settings::transparency::Transparency;
@@ -109,6 +110,12 @@ impl Follower {
     /// in the order pinned: none with no store.
     pub fn pins(&self) -> Vec<String> {
         self.follow.as_ref().map(|follow| Taskbar::read(follow.settings()).pins).unwrap_or_default()
+    }
+
+    /// The session's binds as stored now, for the Keys sheet ([393]): the
+    /// base's with no store.
+    pub fn keys(&self) -> Keys {
+        self.follow.as_ref().map(|follow| Keys::read(follow.settings())).unwrap_or_default()
     }
 
     /// The output chosen as primary in Settings ▸ Displays as stored now
@@ -333,6 +340,29 @@ mod tests {
                 })
                 .expect("write");
         }
+    }
+
+    /// The Keys sheet's binds ([393]): the base's until Settings writes
+    /// one, then the one written, on the next poll, with no restart.
+    #[test]
+    fn the_session_binds_are_followed() {
+        use zyme_settings::keys::{AREA, Combo, bind};
+
+        let scratch = Scratch::new("keys");
+        let mut follower = Follower::new(Some(scratch.store()));
+        let files = bind("files").expect("a bind");
+        assert_eq!(follower.keys().combo(files).label(), "Super+E", "the base's");
+        scratch
+            .store()
+            .change(|settings| {
+                let mut keys = Keys::default();
+                keys.set("files", &Combo::parse("<super> <shift> KEY_F").expect("a combo"));
+                settings.set_area(AREA, &keys).expect("serialise");
+            })
+            .expect("write");
+        follower.poll((1920, 1080));
+        assert_eq!(follower.keys().combo(files).label(), "Super+Shift+F", "taken on the next poll");
+        assert_eq!(Follower::new(None).keys(), Keys::default(), "no store: the base's");
     }
 
     #[test]

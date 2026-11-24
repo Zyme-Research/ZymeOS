@@ -2470,3 +2470,108 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(1200.0, 400.0) });
     shot("desktop");
 }
+
+/// The session's Keys sheet ([393]) on the session's overlay surface, in
+/// both looks: every bind's row with its combination, the start menu out of
+/// the way, the keyboard held (Esc closes, Enter is Change keys…, typing
+/// waits), Change keys… asking for Settings, a click off the sheet closing
+/// it.
+#[test]
+fn the_keys_sheet_lists_the_sessions_binds_and_holds_the_keyboard() {
+    use crate::MenuPanel;
+    use crate::keys_sheet::{COLUMNS, model};
+    use i_slint_backend_testing::ElementHandle;
+    use zyme_settings::keys::{BINDS, Keys};
+
+    i_slint_backend_testing::init_no_event_loop();
+    for look in [ThemeLook::Original, ThemeLook::TightBevel] {
+        let ui = MenuPanel::new().expect("the menu's surface");
+        ui.global::<Theme>().set_look(look);
+        ui.window().set_size(LogicalSize::new(1280.0, 680.0));
+        let state = ui.global::<ShellState>();
+        state.set_results(ModelRc::new(VecModel::from(vec![app("zyme-z", "Zed", "")])));
+        state.set_power_shown(true);
+        let keys = Keys::default();
+        state.set_keys_left(model(&keys, COLUMNS[0]));
+        state.set_keys_right(model(&keys, COLUMNS[1]));
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&asked);
+        state.on_set_keys_open(move |open| log.borrow_mut().push(format!("keys {open}")));
+        let log = Rc::clone(&asked);
+        state.on_change_keys(move || log.borrow_mut().push("change".to_owned()));
+        let log = Rc::clone(&asked);
+        state.on_launch(move |id| log.borrow_mut().push(format!("launch {id}")));
+        state.set_keys_open(true);
+
+        let inside = |label: &str| {
+            ElementHandle::find_by_accessible_label(&ui, label).filter(|e| e.size().width > 0.0).any(|e| {
+                let (at, size) = (e.absolute_position(), e.size());
+                at.x >= 0.0 && at.y >= 0.0 && at.x + size.width <= 1280.0 && at.y + size.height <= 680.0
+            })
+        };
+        for bind in &BINDS {
+            assert!(inside(bind.name), "{look:?}: {} on the sheet", bind.name);
+            assert!(inside(&keys.combo(bind).label()), "{look:?}: {}'s combination", bind.name);
+        }
+        for title in ["SESSION", "LAUNCH", "WORKSPACES", "WINDOWS", "LAPTOP"] {
+            assert!(inside(title), "{look:?}: {title}");
+        }
+        assert_eq!(shown_labels(&ui, "Change keys…").0, 1, "{look:?}: its one item");
+        // Whole, unscrolled, between the bars of a 768px screen (680px).
+        let foot = ElementHandle::find_by_accessible_label(&ui, "Change keys…")
+            .find(|e| e.size().width > 0.0)
+            .map(|e| e.absolute_position().y + e.size().height)
+            .expect("Change keys…");
+        assert!(foot <= 680.0 - 16.0 - 16.0, "{look:?}: the sheet fits, its foot at {foot}");
+
+        let typed = |text: SharedString| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        typed("z".into());
+        typed(Key::DownArrow.into());
+        typed(Key::Return.into());
+        assert_eq!(*asked.borrow(), ["change"], "{look:?}: typing waits; Enter is Change keys…");
+        typed(Key::Escape.into());
+        assert_eq!(asked.borrow().last().map(String::as_str), Some("keys false"), "{look:?}: Esc closes");
+
+        asked.borrow_mut().clear();
+        assert!(click_label(&ui, "Change keys…"));
+        assert_eq!(*asked.borrow(), ["change"], "{look:?}");
+        asked.borrow_mut().clear();
+        assert!(click_label(&ui, "Keys sheet"), "a row");
+        assert!(asked.borrow().is_empty(), "{look:?}: a click on the sheet stays there");
+        let position = LogicalPosition::new(20.0, 20.0);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        assert_eq!(*asked.borrow(), ["keys false"], "{look:?}: a click off the sheet closes it");
+    }
+}
+
+/// The window shape's stand-in for Super+/ is Ctrl+/ ([393]), as Ctrl+Space
+/// is for the start menu; with the sheet open Esc closes it.
+#[test]
+fn ctrl_slash_toggles_the_keys_sheet_in_the_window() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let state = ui.global::<ShellState>();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_set_keys_open(move |open| log.borrow_mut().push(open));
+    let chord = |text: &str| {
+        send(&ui, WindowEvent::KeyPressed { text: Key::Control.into() });
+        send(&ui, WindowEvent::KeyPressed { text: text.into() });
+        send(&ui, WindowEvent::KeyReleased { text: text.into() });
+        send(&ui, WindowEvent::KeyReleased { text: Key::Control.into() });
+    };
+    chord("/");
+    assert_eq!(*asked.borrow(), [true]);
+    state.set_keys_open(true);
+    chord("/");
+    assert_eq!(*asked.borrow(), [true, false], "again closes it");
+    send(&ui, WindowEvent::KeyPressed { text: Key::Escape.into() });
+    send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
+    assert_eq!(*asked.borrow(), [true, false, false], "and Esc");
+}

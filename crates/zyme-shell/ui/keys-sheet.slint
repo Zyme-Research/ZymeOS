@@ -1,0 +1,132 @@
+// The session's Keys sheet ([393]): every bind Settings ▸ Windows & keys
+// lists, grouped, each with its combination as it stands, in the language
+// of the apps' own Keys sheet (`@zyme`'s `ZKeysSheet`: a solid sheet over
+// the middle of what it's placed in, KEYS over a hairline, the keys in mono
+// in a column of their own). Read-only: its one item, Change keys…, opens
+// Settings there. A click anywhere off the sheet asks to close it
+// (`closed`); the surface it's on holds the keyboard (Esc, Enter).
+import { Theme, KeyGroup } from "theme.slint";
+import { ZButton, ZSectionHeader } from "@zyme/controls.slint";
+
+// One column of groups, each its heading, then its rows.
+component GroupColumn inherits VerticalLayout {
+    in property <[KeyGroup]> groups;
+    in property <length> keys-width;
+    alignment: start;
+
+    for group[index] in root.groups: VerticalLayout {
+        padding-top: index == 0 ? 0 : 10px;
+        spacing: 3px;
+
+        Text {
+            text: group.title;
+            font-size: Theme.text-xs;
+            letter-spacing: Theme.tracking-label;
+            color: Theme.muted;
+        }
+        for row in group.rows: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                width: root.keys-width;
+                text: row.keys;
+                font-family: Theme.mono;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: row.what;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component KeysSheet inherits TouchArea {
+    // The two columns: the session's own and the launch keys on the left,
+    // the workspaces', the windows' and a laptop's on the right.
+    in property <[KeyGroup]> left;
+    in property <[KeyGroup]> right;
+    callback closed();
+    // Change keys…: Settings at Windows & keys, the sheet closed.
+    callback change();
+
+    clicked => { root.closed(); }
+    scroll-event(event) => { accept }
+
+    // 16px clear of the space it's given; shorter than the sheet, the
+    // sheet scrolls rather than being cut.
+    property <length> margin: 16px;
+
+    panel := Rectangle {
+        width: min(680px, root.width - 2 * root.margin);
+        height: min(sheet.preferred-height, root.height - 2 * root.margin);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
+        clip: true;
+
+        // Presses on the sheet itself stay here.
+        TouchArea { }
+
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: sheet.preferred-height;
+            interactive: sheet.preferred-height > self.height;
+
+            sheet := VerticalLayout {
+                width: panel.width;
+                padding: 16px;
+                spacing: 6px;
+
+                ZSectionHeader {
+                    text: "KEYS";
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.edge;
+                }
+                HorizontalLayout {
+                    spacing: 24px;
+                    GroupColumn {
+                        horizontal-stretch: 1;
+                        groups: root.left;
+                        keys-width: 124px;
+                    }
+                    GroupColumn {
+                        horizontal-stretch: 1;
+                        groups: root.right;
+                        keys-width: 124px;
+                    }
+                }
+                Rectangle {
+                    height: Theme.hairline;
+                    background: Theme.edge;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "The session's keys. Each app lists its own in its Keys sheet.";
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                    ZButton {
+                        text: "Change keys…";
+                        clicked => { root.change(); }
+                    }
+                }
+            }
+        }
+    }
+}

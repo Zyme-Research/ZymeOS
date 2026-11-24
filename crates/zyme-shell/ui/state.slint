@@ -1,7 +1,7 @@
 // The shell's state, owned by Rust. Every surface (the one window, or each
 // layer-shell panel) holds its own copy of this global; Rust keeps them all
 // in step, so the start menu can live on one surface and its button on another.
-import { AppEntry, DesktopItem, OpenWindow, TaskItem, Theme } from "theme.slint";
+import { AppEntry, DesktopItem, KeyGroup, OpenWindow, TaskItem, Theme } from "theme.slint";
 
 export global ShellState {
     // The wallpaper (Settings ▸ Background): `wallpaper` (a picture Rust
@@ -65,6 +65,18 @@ export global ShellState {
     // Asks Rust to open or close the start menu everywhere.
     callback set-start-open(bool);
     callback launch(string);
+    // The session's Keys sheet ([393]), opened by its bind (Super+/, which
+    // the compositor turns into SIGUSR2) and never with the start menu:
+    // every session bind, grouped, its combination as `settings.json`
+    // holds it, in two columns (`keys-left`, `keys-right`), set by Rust as
+    // it opens and again while open should Settings change one.
+    in property <bool> keys-open;
+    in property <[KeyGroup]> keys-left;
+    in property <[KeyGroup]> keys-right;
+    // Asks Rust to open or close the Keys sheet everywhere.
+    callback set-keys-open(bool);
+    // Change keys…: Settings opens at Windows & keys and the sheet closes.
+    callback change-keys();
     // A cell with a window clicked: Rust raises and focuses that window,
     // by the key the cell carries (`TaskItem.window`), and no other.
     callback activate(string);

@@ -8,6 +8,7 @@ Every app, by name, in one list. Open it with the Zyme logo at the left of the [
 - **Right-click** an app and choose **Show documentation** to read its page.
 - `Esc`, `Super + Space` or a click anywhere else closes the menu.
 - The key that opens it can be changed in [Settings](settings).
+- `Super + /` shows the desktop's keys instead: every key the desktop has, as it's set now, with **Change keys…** to open [Settings](settings) where they're changed. `Esc`, `Super + /` again or a click anywhere else closes it.
 
 ## Power
 

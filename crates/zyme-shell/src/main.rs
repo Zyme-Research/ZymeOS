@@ -17,6 +17,7 @@ mod battery;
 mod desktop;
 mod frost;
 mod glass;
+mod keys_sheet;
 #[cfg(target_os = "linux")]
 mod panels;
 mod pins;
@@ -65,6 +66,9 @@ const WALLPAPER_EVERY: Duration = Duration::from_millis(500);
 const SHELL_ID: &str = "zyme-shell";
 /// What a folder on the desktop opens in, and the launcher, on `~/Zyme`.
 const FILES_APP: &str = "zyme-files";
+/// What the Keys sheet's Change keys… opens, and on which page ([393]).
+const SETTINGS_APP: &str = "zyme-settings";
+const KEYS_PAGE: [&str; 2] = ["--page", "keys"];
 
 /// Without a compositor to ask, the shell tracks the processes it starts.
 #[cfg(not(target_os = "linux"))]
@@ -371,8 +375,9 @@ impl Surfaces {
         }
     }
 
-    /// The panels' start menu is its own surface, shown only while open.
-    fn show_start(&self, open: bool) -> Result<(), PlatformError> {
+    /// The panels' start menu is its own surface, shown only while it or
+    /// the Keys sheet is open ([393]).
+    fn show_overlay(&self, open: bool) -> Result<(), PlatformError> {
         match self {
             Self::Window(_) => Ok(()),
             #[cfg(target_os = "linux")]
@@ -456,14 +461,67 @@ struct Shell {
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
     /// Power off or Restart, confirmed: running while the windows close.
     ending: Timer,
+    /// The session's overlay (the start menu's surface) is shown.
+    overlay: Cell<bool>,
+    /// The binds the open Keys sheet shows ([393]); none while it's closed.
+    keys_shown: RefCell<Option<zyme_settings::keys::Keys>>,
 }
 
 impl Shell {
     fn set_start_open(&self, open: bool) {
-        self.surfaces.each(|state| state.set_start_open(open));
-        if let Err(err) = self.surfaces.show_start(open) {
-            eprintln!("zyme-shell: could not show the start menu: {err}");
+        self.set_overlay(open, false);
+    }
+
+    /// The Keys sheet ([393]) opened, with the binds as `settings.json`
+    /// holds them now (read afresh), or closed. Never with the start menu.
+    fn set_keys_open(&self, open: bool) {
+        if open {
+            self.follow_wallpaper();
         }
+        self.set_overlay(false, open);
+    }
+
+    /// The start menu, the Keys sheet or neither: each closes the other,
+    /// and the session's overlay surface they share is shown while one is
+    /// open.
+    fn set_overlay(&self, start: bool, keys: bool) {
+        if keys {
+            self.show_keys();
+        } else {
+            self.keys_shown.replace(None);
+        }
+        self.surfaces.each(|state| {
+            state.set_start_open(start);
+            state.set_keys_open(keys);
+        });
+        let open = start || keys;
+        if self.overlay.replace(open) && open {
+            return;
+        }
+        if let Err(err) = self.surfaces.show_overlay(open) {
+            eprintln!("zyme-shell: could not show the start menu or the Keys sheet: {err}");
+        }
+    }
+
+    /// The Keys sheet's rows, from the binds as last read, given to every
+    /// surface when they differ from what it shows.
+    fn show_keys(&self) {
+        let keys = self.wallpaper.borrow().keys();
+        if self.keys_shown.borrow().as_ref() == Some(&keys) {
+            return;
+        }
+        let [left, right] = keys_sheet::COLUMNS.map(|groups| keys_sheet::model(&keys, groups));
+        self.surfaces.each(|state| {
+            state.set_keys_left(left.clone());
+            state.set_keys_right(right.clone());
+        });
+        self.keys_shown.replace(Some(keys));
+    }
+
+    /// Change keys…: the sheet closes and Settings opens at Windows & keys.
+    fn change_keys(&self) {
+        self.set_keys_open(false);
+        self.start(&SharedString::from(SETTINGS_APP), &KEYS_PAGE);
     }
 
     /// Sleep, at once, or Power off or Restart, confirmed in the start menu:
@@ -937,6 +995,10 @@ impl Shell {
         if self.bars.replace(Some(bars)) != Some(bars) {
             self.surfaces.each(|state| state.set_bars_opacity(f32::from(bars) / 100.0));
         }
+        // A bind changed in Settings while the Keys sheet is open ([393]).
+        if self.keys_shown.borrow().is_some() {
+            self.show_keys();
+        }
         let Some(request) = polled else { return };
         self.wallpaper_wanted.set(request.generation);
         if request.heavy() {
@@ -1016,6 +1078,10 @@ impl Shell {
 
             let shell = Rc::downgrade(self);
             state.on_set_start_open(move |open| with(&shell, |shell| shell.set_start_open(open)));
+            let shell = Rc::downgrade(self);
+            state.on_set_keys_open(move |open| with(&shell, |shell| shell.set_keys_open(open)));
+            let shell = Rc::downgrade(self);
+            state.on_change_keys(move || with(&shell, Shell::change_keys));
             let shell = Rc::downgrade(self);
             state.on_launch(move |id| with(&shell, |shell| shell.launch(&id)));
             let shell = Rc::downgrade(self);
@@ -1138,20 +1204,28 @@ fn with(shell: &Weak<Shell>, act: impl FnOnce(&Shell)) {
     }
 }
 
-/// The compositor owns global shortcuts, so the session binds one (Super+Space)
-/// to `pkill -USR1 -x zyme-shell`, and the start menu toggles.
+/// The compositor owns global shortcuts, so the session binds them to
+/// signals: Super+Space to `pkill -USR1 -x zyme-shell`, and the start menu
+/// toggles; Super+/ to `pkill -USR2 -x zyme-shell`, and the Keys sheet
+/// toggles ([393]).
 #[cfg(unix)]
-fn toggle_start_on_signal(hop: Hop) {
-    let mut signals = match signal_hook::iterator::Signals::new([signal_hook::consts::SIGUSR1]) {
+fn toggle_on_signals(hop: Hop) {
+    use signal_hook::consts::{SIGUSR1, SIGUSR2};
+
+    let mut signals = match signal_hook::iterator::Signals::new([SIGUSR1, SIGUSR2]) {
         Ok(signals) => signals,
         Err(err) => {
-            eprintln!("zyme-shell: no start menu signal: {err}");
+            eprintln!("zyme-shell: no start menu or Keys sheet signal: {err}");
             return;
         }
     };
     std::thread::spawn(move || {
-        for _ in signals.forever() {
-            hop.post(|state| state.invoke_set_start_open(!state.get_start_open()));
+        for signal in signals.forever() {
+            if signal == SIGUSR2 {
+                hop.post(|state| state.invoke_set_keys_open(!state.get_keys_open()));
+            } else {
+                hop.post(|state| state.invoke_set_start_open(!state.get_start_open()));
+            }
         }
     });
 }
@@ -1197,7 +1271,7 @@ fn main() -> Result<(), PlatformError> {
     let registry = Arc::new(apps::discover());
     let hop = surfaces.hop();
     #[cfg(unix)]
-    toggle_start_on_signal(hop.clone());
+    toggle_on_signals(hop.clone());
 
     // The battery beside the clock, in the session only ([200]).
     #[cfg(target_os = "linux")]
@@ -1272,6 +1346,8 @@ fn main() -> Result<(), PlatformError> {
         bars: Cell::new(None),
         wallpaper_worker,
         ending: Timer::default(),
+        overlay: Cell::new(false),
+        keys_shown: RefCell::default(),
     });
     shell.connect();
     #[cfg(target_os = "linux")]
