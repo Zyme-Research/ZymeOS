@@ -2,7 +2,7 @@
 
 Gallery is a room you walk around in. The pictures in a folder arrive as canvases piled on the floor; you pick them up, carry them, hang them on the walls and resize them there. The room remembers where everything is, so the next time you open it your wall is as you left it.
 
-It is an experiment: a test of whether a room is a good way to look at pictures. It is drawn straight on the graphics card in a window of its own, and it may move to the extras if it runs badly on a middling machine.
+It is an experiment: a test of whether a room is a good way to look at pictures. It is drawn straight on the graphics card in a window of its own, and on a machine without a graphics card of its own it may run slowly; Hello says so.
 
 ## Moving
 

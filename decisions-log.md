@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-23 — one suite, no core and extras
+
+*The author's ruling of 23 November 2026, from the discussion on #696, carried out by [402] (#697). Replaces the [decided] item "Two tiers: a lightweight core and optional extras" (13 October 2026, `CONTEXT.md` §4.2) and principle 10's "the core runs on cheap hardware"; the open questions on how extras are offered at first install and which tier Deck belongs to go with it. #314 (the Extras shelf) is the author's to close.*
+
+- **[decided]** **Zyme OS has no two tiers. There is one suite of tools, `zyme-desktop`, built to suit most machines,** and Hello's compatibility check at first boot ([308]) tells each person what will and won't run on theirs. An app a machine can't run stays in the suite and says so; an app that finds the hardware lacking turns the feature off rather than failing. No third-party apps (Blender) ship in it. *The apps once thought heavy turned out not to be, especially once optimised: Matte's on-device model, and the CPU blend benchmarked for #696 (two pictures blended 50/50, then SD 1.5 with an LCM LoRA as image-to-image at 512×512, about 10 s a picture and a 5.4 GB peak on a Surface Laptop 3), which is to become Zyme Lite, in the suite, CPU first.* → `CONTEXT.md` §2 (principle 10), §4.2, §4.7, §8; `core/distro.md`; `components.md` (the Extras and Extras shelf rows removed); `apps/hello.md`, `apps/gallery.md`
+- **[decided]** **Nothing in the suite requires CUDA; an app may use a GPU where one exists.** Generation of the size #696 measured runs on a CPU; the recursion server's own generation still needs a GPU, and anything needing a real GPU still lives on a paired server. → `CONTEXT.md` §4.2, §4.7
+- What stays: **[open]** a resource budget, now for the suite.
+
+---
+
 ## 2026-11-23 — dynamics belong to the brush
 
 *The author's ruling of 23 November 2026, carried out by [398] (#689). Replaces two [decided] lines of `core/brush-format.md` §2 (13 October 2026): "How brushes are used differs across apps … Nothing in the format describes them" and "No usage hints". Replaces [286]'s each tool's spacing, flow and dynamics kept in the app's settings file.*
