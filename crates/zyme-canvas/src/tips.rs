@@ -130,11 +130,11 @@ struct Kept {
 }
 
 /// A tool's spacing, flow and dynamics, as `Settings` holds them.
-type Feel = (f32, f32, Dynamics);
+pub(crate) type Feel = (f32, f32, Dynamics);
 
 /// `preset` within the canvas's ranges, as a tool's spacing, flow and
 /// dynamics.
-fn feel(preset: &Preset) -> Feel {
+pub(crate) fn feel(preset: &Preset) -> Feel {
     let dynamics = Dynamics {
         angle: preset.angle.clamp(0.0, 359.0),
         angle_jitter: preset.angle_jitter.clamp(0.0, 1.0),

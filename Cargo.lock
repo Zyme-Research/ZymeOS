@@ -7358,7 +7358,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush-designer"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "i-slint-backend-testing",
  "image",
@@ -7370,6 +7370,7 @@ dependencies = [
  "wgpu",
  "zyme-app",
  "zyme-brush",
+ "zyme-canvas",
  "zyme-filing",
  "zyme-format",
  "zyme-io",
@@ -7377,7 +7378,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.47.0"
+version = "0.48.0"
 dependencies = [
  "fastrand",
  "image",
