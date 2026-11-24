@@ -1,6 +1,6 @@
 # blendbench: CPU image-blend benchmark (Surface Laptop 3)
 
-Nov 23, 2026 · exported from the author's write-up (which has the chart and roadmap drawings; this file has the same content as text). Copied into Zyme OS as `blendbench/` by [403]: the author's own artworks are named here as pairs 1–3, not by file. Chain K, the Rust port, and its numbers: `apps/lite.md`.
+Nov 23, 2026 · exported from the author's write-up (which has the chart and roadmap drawings; this file has the same content as text). Copied into Zyme OS as `blendbench/` by [403]: the author's own artworks are named here as pairs 1–3, not by file. Chain K, the Rust port (on candle), chain L (the same port on ONNX Runtime, from `tools/export_onnx.py`'s files; [405]) and their numbers: `apps/lite.md`.
 
 ## Summary
 

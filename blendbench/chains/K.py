@@ -36,6 +36,16 @@ def bench(blended_image, seed, prompt, steps, strength, guidance=1.0, threads=4,
 
     Returns (image, load_s, warmup_s, gen_s)."""
     global NOTES
+    image, NOTES, *times = run_binary(blended_image, seed, prompt, steps, strength, guidance,
+                                      threads, repeat)
+    return (image, *times)
+
+
+def run_binary(blended_image, seed, prompt, steps, strength, guidance, threads, repeat,
+               extra_args=(), extra_env=None):
+    """One `zyme-lite --bench` process. Chain L adds its engine's flags and environment.
+
+    Returns (image, notes, load_s, warmup_s, gen_s)."""
     if guidance != 1.0:
         raise ValueError("zyme-lite runs guidance 1.0 only (no classifier-free guidance), as chain B")
     with tempfile.TemporaryDirectory() as tmp:
@@ -46,14 +56,16 @@ def bench(blended_image, seed, prompt, steps, strength, guidance=1.0, threads=4,
                "--strength", str(strength), "--repeat", str(repeat)]
         if MODELS:
             cmd += ["--models", MODELS]
-        env = dict(os.environ, RAYON_NUM_THREADS=str(threads))
+        cmd += list(extra_args)
+        env = dict(os.environ, RAYON_NUM_THREADS=str(threads), **(extra_env or {}))
         proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        print(proc.stdout[-3000:], proc.stderr[-3000:])  # goes to chainK.log
+        print(proc.stdout[-3000:], proc.stderr[-3000:])  # goes to chainK.log (chainL.log)
         if proc.returncode != 0 or not out.exists():
             raise RuntimeError(f"zyme-lite failed with exit code {proc.returncode}")
         data = json.loads(timings.read_text())
-        NOTES = data.get("notes", "") + (f"; runs {data['gen_runs']}" if repeat > 1 else "")
-        return Image.open(out).convert("RGB"), data["load_s"], data["warmup_s"], data["gen_s"]
+        notes = data.get("notes", "") + (f"; runs {data['gen_runs']}" if repeat > 1 else "")
+        image = Image.open(out).convert("RGB")
+        return image, notes, data["load_s"], data["warmup_s"], data["gen_s"]
 
 
 def run(blended_image, seed, prompt, steps, strength, guidance=1.0):
