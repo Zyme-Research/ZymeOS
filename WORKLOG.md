@@ -12,6 +12,33 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [400] #691 — Canvas: the largest brush size goes from 300 to 1000, measured first (24 November 2026)
+
+**What:** The brush size runs 6–1000 for the slider, the size keys and Shift + drag in Z, Promise and the Brush designer's test sheet. Smudge alone stops at 500: past that, its moves at 4096² fitted fall under 30 fps. The bench gains 1000 px rows, and the numbers are in `core/performance.md`.
+**Where:** fix/400-brush-size-1000
+**Choices:**
+- "A usable frame rate" means 30 fps: a move's p95 within 33 ms at 4096², the canvas fitted. No brush holds 60 fps there at 1000 px. Blur, Noise and Erase hold 30 fps (25–30 ms); Smudge misses it at 600 (34 ms) and holds it at 500 (25 ms), so its cap is 500 (`Kind::largest`, `SMUDGE_MAX_SIZE`, given to the slider as `CanvasState.largest`).
+- Blur and Erase with a mask tip miss that line at 1000 (34–42 ms) and are not capped, because a large textured tip is why the size went up. A cap applies to the whole brush, so capping the tip would cap the round brush too. `core/performance.md` says so; the author can overrule.
+- The slider's travel is squared (`ZSlider`'s new `curve`, default 1 so other sliders are unchanged). 6–100 takes the first third of the track and 6–300 about half.
+- The size keys' ±5 (Shift ±10) is multiplied by the size in hundreds, rounded, from 150 px up (`brush::stepped`). That gives ±15 at 300 and ±50 at 1000, and sizes stay whole numbers.
+- A mask tip scaled up past its own pixels was already bilinear from the mask itself, so it is smooth. A test now pins that (`a_tip_scaled_up_is_smooth`), and no new code was needed. The bench gained `ZYME_BENCH_SIZE` to measure a lower cap.
+
+**Files:** crates/zyme-canvas/src/{brush,canvas,glue,keys,lib,sheet,tool}.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-canvas/Cargo.toml, crates/zyme-app/ui/{controls,canvas}.slint, crates/zyme-app/Cargo.toml, crates/zyme-z/src/perf.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/docs/z/{blur,brush,erase,noise,smudge}.md, crates/zyme-z/Cargo.toml, crates/zyme-promise/ui/app.slint, crates/zyme-promise/docs/promise/{blur,erase,noise,smudge}.md, crates/zyme-promise/Cargo.toml, crates/zyme-brush-designer/ui/app.slint, crates/zyme-brush-designer/Cargo.toml, core/canvas.md, core/performance.md, core/app-feel.md, core/brush-format.md, apps/promise.md, components.md, Cargo.lock
+
+
+## [397] #688 — Files: make, rename, delete and drop onto tags from the TAGS list (24 November 2026)
+
+**What:** TAGS now makes a tag before any picture has it (New tag…, listed at 0 until deleted), renames and deletes one across every folder under `~/Zyme` (a name in use merging, merge and delete asked first in the bottom bar), and gives a tag to pictures dropped on it; the key follows. `zyme-filing` 0.10.0 rewrites the folders, a folder that can't be read or written reported while the rest are done.
+**Where:** feature/397-tags-list
+**Choices:**
+- Menus follow PLACES': a tag's menu is Rename, Set key…, Clear key, a line, Delete, a line, New tag…, ending with the heading's own item as a place's menu does; the TAGS heading's right-click has New tag… alone, and a muted New tag… row stands at the list's foot. TAGS now shows while browsing even with no tags. Names are typed in the existing prompt strip (NEW TAG, RENAME TAG).
+- An empty tag is remembered beside the keys, in `settings.json`'s `"tags"` area as `"made": [...]` (`zyme_filing::tags::Made`), read and written in the same `Store::change` as the keys, so two windows agree. Files sets the field through `Settings::get`/`set`, so `zyme-settings` is untouched. Not `~/Zyme`'s root `.zyme-library.json`, which `save` removes once nothing in it is tagged, and a named tag is the person's, as its key is. A made tag stays listed until deleted.
+- A rename while that tag's view is open moves the view (and the back/forward history) to the new name; a merge's view gathers both; a delete takes the pane back to the folder the view was opened from (else `~/Zyme`) and drops it from the history.
+- Merging into a tag that already has a key keeps that key; otherwise the renamed tag's key goes with it. A rename that only changes the spelling (`paper` to `Paper`) is not a merge and is done at once.
+- A drop on a tag is answered as a copy (`Drops.drop-tag`, like the PLACES heading), so no source deletes anything; dragged things that aren't pictures in your own folders are refused in the bottom bar, the rest still given the tag.
+
+**Files:** `crates/zyme-filing/{Cargo.toml,src/tags.rs}` (0.10.0), `crates/zyme-files/{Cargo.toml,src/browser.rs,src/inspector.rs,src/keyed.rs,src/main.rs,src/panes.rs,src/tests.rs,src/wire.rs,ui/app.slint}` (0.36.0), `apps/files.md`, `components.md`, `Cargo.lock`
+
 ## [403] #698 — Zyme Lite: a headless Rust port of the benchmark's blend on candle, measured against it (23 November 2026)
 
 **What:** `zyme-lite` 0.1.0, stack B ported to Rust on candle (library + headless `--run`, blendbench's chain K), with blendbench brought in as the referee. It makes stack B's pictures (65–69 dB PSNR, same seed) at 4.9 GB against 5.1 GB, but takes 27–28 s against 9–10 s: **verdict, try `ort`; don't build [404] on candle.**
