@@ -19,6 +19,10 @@
 // picture's embedded metadata (a ComfyUI or A1111 recipe) anywhere. TAGS, under the
 // places, lists the tags in ~/Zyme with their counts; one opens a tag view,
 // its pictures from every folder, which takes no new folders, pastes or drops.
+// A tag's right-click menu gives it a number key (Set key…, then the number;
+// Clear key), shown beside its name; that number pressed alone tags or
+// untags the large view's picture, the selection, or the picture under the
+// pointer ([396]). `?` opens the Keys sheet.
 // With nothing selected in a folder of your own, the inspector's PULL fetches
 // that many new pictures from the server into it. A folder that's some app's
 // input or output (io.json) carries an `in` or `out` badge after its name, and
@@ -31,7 +35,8 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZDocs, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZDocs, ZField, ZKey, ZKeysSheet, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { KeyRow } from "@zyme/canvas.slint";
 
 // One entry in the folder, labelled by the Rust side.
 export struct Row {
@@ -79,12 +84,14 @@ export struct DriveRow {
     read-only: bool,
 }
 
-// A tag in the sidebar: how many pictures have it, and whether the active
-// pane is its tag view.
+// A tag in the sidebar: how many pictures have it, whether the active
+// pane is its tag view, and the number key that tags with it ("" for none,
+// [396]).
 export struct TagRow {
     name: string,
     count: string,
     current: bool,
+    key: string,
 }
 
 // What a pane shows besides its rows and its path, set as a whole by the
@@ -460,11 +467,39 @@ component Selectable inherits Rectangle {
     }
 }
 
-// A place, or a tag with its count (mono, muted, at the right), as the
-// library's sidebar rows.
+// A tag's number key, beside its name in TAGS ([396]): the list is the
+// legend. Original: the number in mono in a hairline box. Tight bevel: on a
+// raised key, as the buttons are.
+component TagKeyCap inherits Rectangle {
+    in property <string> key;
+    width: 16px;
+    height: 16px;
+    accessible-role: text;
+    accessible-label: "key " + root.key;
+
+    if Theme.bevel: ZKey { }
+    if !Theme.bevel: Rectangle {
+        border-width: Theme.hairline;
+        border-color: Theme.line;
+        border-radius: Theme.corner;
+    }
+    Text {
+        text: root.key;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A place, or a tag with its count (mono, muted, at the right) and its key,
+// as the library's sidebar rows.
 component PlaceRow inherits Selectable {
     in property <string> name;
     in property <string> count;
+    // A tag's number key, after its name.
+    in property <string> key;
     in property <string> inputs;
     in property <string> outputs;
     // A place whose folder is gone: muted, and saying so.
@@ -503,6 +538,10 @@ component PlaceRow inherits Selectable {
             color: root.gone || root.dim ? Theme.muted : Theme.ink;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.key != "": VerticalLayout {
+            alignment: center;
+            TagKeyCap { key: root.key; }
         }
         if root.count != "" || root.gone: Text {
             text: root.gone ? "gone" : root.count;
@@ -891,6 +930,9 @@ component Pane inherits Rectangle {
     in property <bool> active;
     // How many items a line holds, and how many a page: for the keys.
     out property <int> per-line: root.state.grid ? root.columns : 1;
+    // The item under the pointer, -1 for none: what a tag key acts on with
+    // nothing selected ([396]).
+    out property <int> hovered: -1;
     out property <int> page: root.per-line * max(1, floor(root.view-height / root.pitch));
 
     callback touched();
@@ -983,7 +1025,19 @@ component Pane inherits Rectangle {
         root.scroll = 0;
         root.reveal(root.cursor);
     }
-    changed top => { root.scroll = 0; }
+    changed top => {
+        root.scroll = 0;
+        root.hovered = -1;
+    }
+
+    // A row or cell the pointer came onto, or left.
+    function hover(at: int, over: bool) {
+        if over {
+            root.hovered = at;
+        } else if root.hovered == at {
+            root.hovered = -1;
+        }
+    }
 
     // Box selection, as on the desktop: a press on empty space, then a drag,
     // draws a box, and what it touches is selected as it moves. In the list,
@@ -1257,6 +1311,8 @@ component Pane inherits Rectangle {
                             hint(text, x, y) => { root.hint(text, x, y); }
                             unhint => { root.unhint(); }
                             hover: list-back.has-hover && !list-back.pressed && root.row-at(list-back.mouse-y) == self.at;
+                            property <bool> over: self.pointer-in || self.hover;
+                            changed over => { root.hover(self.at, self.over); }
                         }
 
                         // The box, boxed in ink over the wash, as a selection
@@ -1332,6 +1388,7 @@ component Pane inherits Rectangle {
                         context(x, y) => { root.context(self.at, row.selected, x, y); }
                         hint(text, x, y) => { root.hint(text, x, y); }
                         unhint => { root.unhint(); }
+                        changed pointer-in => { root.hover(self.at, self.pointer-in); }
                     }
 
                     if root.band-shown: Rectangle {
@@ -2012,6 +2069,22 @@ export component App inherits AppWindow {
     in property <bool> in-tag;
     in property <bool> takes-drops;
     callback open-tag(string);
+    // The number keys that tag ([396]). A tag's menu: Set key… (the next
+    // number is its key, `keying` naming the tag until then; Esc calls it
+    // off) and Clear key. A number pressed alone, with the item under the
+    // pointer in which pane (-1, -1 for none).
+    in property <string> keying;
+    callback start-keying(string);
+    callback set-tag-key(string, string);
+    callback clear-tag-key(string);
+    callback cancel-keying();
+    callback tag-key(string, int, int);
+    // The tag a menu opened on, and its key.
+    property <string> tag-menu-name;
+    property <string> tag-menu-key;
+    // The Keys sheet (`?`): Files' keys, then each tag's number.
+    in property <[KeyRow]> key-rows;
+    in-out property <bool> keys-open;
 
     // io.json: the folders it names outside ~/Zyme, under the places
     // (browsing only), and opening one in the active pane.
@@ -2140,6 +2213,26 @@ export component App inherits AppWindow {
         }
     }
 
+    // One of the keys that tag: a number, pressed alone ([396]).
+    function tag-number(event: KeyEvent) -> bool {
+        if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.modifiers.shift {
+            return false;
+        }
+        event.text == "1" || event.text == "2" || event.text == "3" || event.text == "4" || event.text == "5"
+            || event.text == "6" || event.text == "7" || event.text == "8" || event.text == "9" || event.text == "0"
+    }
+
+    // A tag's menu, in TAGS: its key set or cleared.
+    function tag-context-at(name: string, key: string, x: length, y: length) {
+        if root.picking {
+            return;
+        }
+        root.tip-text = "";
+        root.tag-menu-name = name;
+        root.tag-menu-key = key;
+        tag-menu.open(x, y);
+    }
+
     // A badge hovered: what it lists, under it.
     function show-tip(text: string, x: length, y: length) {
         root.tip-text = text;
@@ -2204,7 +2297,24 @@ export component App inherits AppWindow {
         // reach here too, so the list can be steered from the filter.
         key-pressed(event) => {
             let ctrl = event.modifiers.control;
-            // The large view has the keys while it's open.
+            // The Keys sheet is modal: Esc or ? closes it.
+            if root.keys-open {
+                if event.text == Key.Escape || event.text == "?" {
+                    root.keys-open = false;
+                }
+                return accept;
+            }
+            // Set key… waits for a number; Esc calls it off.
+            if root.keying != "" {
+                if root.tag-number(event) {
+                    root.set-tag-key(root.keying, event.text);
+                } else if event.text == Key.Escape {
+                    root.cancel-keying();
+                }
+                return accept;
+            }
+            // The large view has the keys while it's open; a number tags
+            // its picture and stays on it.
             if root.viewing {
                 if event.text == Key.LeftArrow {
                     root.view-step(-1);
@@ -2212,6 +2322,8 @@ export component App inherits AppWindow {
                     root.view-step(1);
                 } else if event.text == Key.Escape || event.text == " " {
                     root.close-view();
+                } else if root.tag-number(event) && !root.picking {
+                    root.tag-key(event.text, -1, -1);
                 }
                 return accept;
             }
@@ -2264,6 +2376,17 @@ export component App inherits AppWindow {
                 root.switch-pane();
             } else if (event.text == "i" || event.text == "I") && !ctrl && !event.modifiers.alt && !root.picking {
                 root.toggle-inspector();
+            } else if root.tag-number(event) && self.has-focus && !root.picking && !root.in-trash {
+                // Only while no field has the keys: there a number is typed.
+                if first-pane.hovered >= 0 {
+                    root.tag-key(event.text, 0, first-pane.hovered);
+                } else if root.split && second-pane.hovered >= 0 {
+                    root.tag-key(event.text, 1, second-pane.hovered);
+                } else {
+                    root.tag-key(event.text, -1, -1);
+                }
+            } else if event.text == "?" && self.has-focus && !root.picking {
+                root.keys-open = true;
             } else if event.text == Key.F5 {
                 root.refresh();
             } else if event.text == Key.Delete && !root.picking {
@@ -2549,11 +2672,13 @@ export component App inherits AppWindow {
                                 for tag in root.tags: PlaceRow {
                                     name: tag.name;
                                     count: tag.count;
+                                    key: tag.key;
                                     selected: tag.current;
                                     pressed => {
                                         root.open-tag(tag.name);
                                         keys.focus();
                                     }
+                                    context(x, y) => { root.tag-context-at(tag.name, tag.key, x, y); }
                                 }
                             }
                         }
@@ -2786,6 +2911,26 @@ export component App inherits AppWindow {
         }
     }
 
+    // Room for the Keys sheet while it's up, as Write keeps it: `@zyme`'s
+    // sheet places itself by hand, so its size counts here, in a layout of
+    // its own that paints nothing (its width and margins, its rows from a
+    // line of its text, three over for its heading, its note and a wrap).
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            if root.keys-open: Rectangle {
+                min-width: 520px + 2 * 16px;
+                min-height: 52px + 64px + (root.key-rows.length + 3) * (key-line.preferred-height + 6px);
+                key-line := Text {
+                    visible: false;
+                    text: "X";
+                    font-size: Theme.text-sm;
+                }
+            }
+        }
+    }
+
     // A badge's hover: which apps, and which role. Over the panes, under the
     // menus.
     if root.tip-text != "": Rectangle {
@@ -2884,6 +3029,37 @@ export component App inherits AppWindow {
             } else if id == "eject" {
                 root.eject-drive(root.drive-menu-index);
             }
+        }
+    }
+
+    // A tag's menu, in TAGS ([396]): its number key. Its items are
+    // `tag-items`, chosen by id, so more can join them.
+    tag-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.tag-items;
+        closed => { keys.focus(); }
+        chosen(id) => {
+            if id == "set-key" {
+                root.start-keying(root.tag-menu-name);
+            } else if id == "clear-key" {
+                root.clear-tag-key(root.tag-menu-name);
+            }
+        }
+    }
+
+    // The Keys sheet: modal, over everything but the menus; a click
+    // anywhere, Esc or ? closes it.
+    if root.keys-open: ZKeysSheet {
+        rows: root.key-rows;
+        sheet-width: 520px;
+        keys-width: 140px;
+        note: "Esc, ? or a click closes this.";
+        closed => {
+            root.keys-open = false;
+            keys.focus();
         }
     }
 
@@ -3044,6 +3220,10 @@ export component App inherits AppWindow {
         { id: "remove-place", label: "Remove from Places", enabled: true },
         { separator: true },
         { id: "restore-places", label: "Restore default places", enabled: !root.places-default },
+    ];
+    property <[ZMenuItem]> tag-items: [
+        { id: "set-key", label: "Set key…", shortcut: root.tag-menu-key, enabled: true },
+        { id: "clear-key", label: "Clear key", enabled: root.tag-menu-key != "" },
     ];
     property <[ZMenuItem]> places-head-items: [
         { id: "restore-places", label: "Restore default places", enabled: !root.places-default },

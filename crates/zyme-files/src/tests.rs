@@ -3246,3 +3246,229 @@ fn the_window_rendered_in_each_look() {
     zyme_app::testing::render_each_look(&app, "files");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A window like [`window_with_home`], following the tags, its tag keys
+/// kept in a `settings.json` of its own beside `home`.
+fn keyed_window(dir: &Path, home: &Path) -> (Window, zyme_settings::Store) {
+    let ui = window_with_home(dir, home);
+    let store = zyme_settings::Store::at(home.join("settings.json"));
+    ui.ctx.with(|panes| {
+        panes.follow_tags = true;
+        panes.keys = TagKeys::new(Some(store.clone()));
+        panes.follow_disk();
+    });
+    (ui, store)
+}
+
+/// A right-click on the element labelled `label`.
+fn right_click(ui: &Window, label: &str) {
+    let (x, y) = ui.grip(label);
+    let position = LogicalPosition::new(x, y);
+    ui.send(WindowEvent::PointerMoved { position });
+    ui.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    ui.send(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+}
+
+/// The tag keys ([396]): a tag given 3 in TAGS (right-click ▸ Set key…,
+/// then 3) shows it beside its name, and 3 puts the tag on the selection,
+/// the picture under the pointer and the large view's picture, or takes it
+/// off when every one has it. Given to another tag, the key moves.
+#[test]
+fn a_number_key_given_in_tags_tags_the_selection_the_hovered_and_the_large_view() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("tag-keys", &[], &["Zyme/pics"]);
+    let pics = scratch.0.join("Zyme/pics");
+    for name in ["a.png", "b.png", "c.png"] {
+        picture(&pics.join(name), 4, 3);
+    }
+    let tags_of = |name: &str| zyme_filing::tags::FolderTags::load(&pics).expect("tags").of(name).to_vec();
+    let (ui, store) = keyed_window(&pics, &scratch.0);
+    let sidebar = |ui: &Window| -> Vec<(String, String, String)> {
+        ui.app.get_tags().iter().map(|tag| (tag.name.to_string(), tag.count.to_string(), tag.key.to_string())).collect()
+    };
+    let status = |ui: &Window| ui.app.get_status().to_string();
+
+    // A tag to give a key to: in TAGS once a picture has it.
+    ui.click("a.png");
+    ui.app.invoke_add_tag("portrait".into());
+    assert_eq!(sidebar(&ui), [("portrait".to_owned(), "1".to_owned(), String::new())]);
+
+    // Right-click ▸ Set key…, then 3: the key beside its name, kept in
+    // settings.json.
+    right_click(&ui, "portrait");
+    assert_eq!(shown(&ui, "Set key…").0, 1);
+    assert_eq!(shown(&ui, "Clear key").0, 1);
+    ui.click("Set key…");
+    assert_eq!(ui.app.get_keying(), "portrait");
+    assert!(status(&ui).contains("for portrait's key"), "{}", status(&ui));
+    ui.type_key("3");
+    assert_eq!(ui.app.get_keying(), "");
+    assert_eq!(status(&ui), "3 now tags portrait");
+    assert_eq!(sidebar(&ui), [("portrait".to_owned(), "1".to_owned(), "3".to_owned())]);
+    assert!(ElementHandle::find_by_accessible_label(&ui.app, "key 3").next().is_some(), "drawn beside the name");
+    let stored = zyme_settings::tags::keys(&store.read().expect("settings"));
+    assert_eq!(stored, BTreeMap::from([("3".to_owned(), "portrait".to_owned())]));
+
+    // The selection: a.png has it, so 3 takes it off.
+    ui.type_key("3");
+    assert!(tags_of("a.png").is_empty());
+    assert_eq!(status(&ui), "portrait taken off a.png");
+    // Three selected, none with it: added to all three; again, off all.
+    ui.ctx.act(Browser::select_all);
+    ui.type_key("3");
+    assert_eq!([tags_of("a.png"), tags_of("b.png"), tags_of("c.png")], [["portrait"], ["portrait"], ["portrait"]]);
+    assert_eq!(status(&ui), "portrait added to 3 pictures");
+    ui.type_key("3");
+    assert!(tags_of("b.png").is_empty() && tags_of("c.png").is_empty());
+    assert_eq!(status(&ui), "portrait taken off 3 pictures");
+    // The key outlives the tag's last picture; some with it: added to the
+    // rest.
+    assert!(sidebar(&ui).is_empty(), "no picture has it: not in TAGS");
+    ui.click("b.png");
+    ui.type_key("3");
+    assert_eq!(status(&ui), "portrait added to b.png");
+    ui.ctx.act(Browser::select_all);
+    ui.type_key("3");
+    assert_eq!(status(&ui), "portrait added to 2 pictures");
+    assert_eq!(tags_of("b.png"), ["portrait"]);
+
+    // Nothing selected: the picture under the pointer.
+    ui.type_key("3");
+    ui.key(Key::Escape);
+    assert!(ui.ctx.panes.borrow().active().selection.is_empty());
+    let (x, y) = ui.centre("b.png");
+    ui.send(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+    ui.type_key("3");
+    assert_eq!(tags_of("b.png"), ["portrait"]);
+    assert_eq!(status(&ui), "portrait added to b.png");
+    assert!(tags_of("a.png").is_empty() && tags_of("c.png").is_empty());
+    ui.type_key("3");
+    assert!(tags_of("b.png").is_empty());
+    // Neither selected nor hovered: nothing.
+    ui.send(WindowEvent::PointerExited);
+    ui.type_key("3");
+    assert!(tags_of("a.png").is_empty() && tags_of("b.png").is_empty() && tags_of("c.png").is_empty());
+
+    // The large view: its picture, and it stays on it.
+    ui.click("c.png");
+    ui.type_key(" ");
+    assert_eq!(ui.ctx.panes.borrow().active().viewing.as_deref(), Some(pics.join("c.png").as_path()));
+    ui.type_key("3");
+    assert_eq!(tags_of("c.png"), ["portrait"]);
+    assert_eq!(ui.ctx.panes.borrow().active().viewing.as_deref(), Some(pics.join("c.png").as_path()), "stays");
+    ui.type_key("3");
+    assert!(tags_of("c.png").is_empty());
+    ui.key(Key::Escape);
+
+    // A number no tag has does nothing, and says so.
+    ui.click("a.png");
+    ui.type_key("4");
+    assert_eq!(status(&ui), "No tag on 4");
+    assert!(tags_of("a.png").is_empty());
+
+    // Given to another tag, 3 moves, and the status line says from which.
+    ui.app.invoke_add_tag("landscape".into());
+    right_click(&ui, "landscape");
+    ui.click("Set key…");
+    ui.type_key("3");
+    assert_eq!(status(&ui), "3 now tags landscape, not portrait");
+    assert_eq!(sidebar(&ui), [("landscape".to_owned(), "1".to_owned(), "3".to_owned())]);
+    assert_eq!(ui.ctx.panes.borrow().keys.keys().key_for("portrait"), None);
+
+    // Esc calls Set key… off, the key as it was; Clear key takes it away.
+    right_click(&ui, "landscape");
+    ui.click("Set key…");
+    ui.key(Key::Escape);
+    assert_eq!(ui.app.get_keying(), "");
+    assert_eq!(ui.ctx.panes.borrow().keys.keys().key_for("landscape"), Some('3'));
+    right_click(&ui, "landscape");
+    ui.click("Clear key");
+    assert_eq!(status(&ui), "3 no longer tags landscape");
+    assert!(zyme_settings::tags::keys(&store.read().expect("settings")).is_empty());
+
+    // The Keys sheet (?) lists the number keys, and each tag's; it's modal.
+    ui.ctx.with(|panes| panes.set_tag_key("portrait", "0"));
+    let rows: Vec<(String, String)> =
+        ui.app.get_key_rows().iter().map(|row| (row.keys.to_string(), row.what.to_string())).collect();
+    assert!(rows.iter().any(|(keys, _)| keys == "1 … 9, 0"));
+    assert_eq!(rows.last(), Some(&("0".to_owned(), "Tag portrait".to_owned())));
+    ui.type_key("?");
+    assert!(ui.app.get_keys_open());
+    ui.type_key("0");
+    assert_eq!(tags_of("a.png"), ["landscape"], "the sheet takes the keys");
+    ui.key(Key::Escape);
+    assert!(!ui.app.get_keys_open());
+    ui.type_key("0");
+    assert_eq!(tags_of("a.png"), ["landscape", "portrait"]);
+}
+
+/// Where a tag key does nothing ([396]): while a text field has the keys,
+/// in the trash, in the pickers, and on pictures outside your own folders.
+/// The keys are the person's: another window reads the same ones.
+#[test]
+fn a_tag_key_is_ignored_in_fields_the_trash_the_pickers_and_elsewhere() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let scratch = Scratch::new("tag-keys-ignored", &[], &["home/Zyme/pics", "elsewhere"]);
+    let home = scratch.0.join("home");
+    let pics = home.join("Zyme/pics");
+    let elsewhere = scratch.0.join("elsewhere");
+    picture(&pics.join("a.png"), 4, 3);
+    picture(&elsewhere.join("e.png"), 4, 3);
+    let tags_of = |name: &str| zyme_filing::tags::FolderTags::load(&pics).expect("tags").of(name).to_vec();
+    let (ui, store) = keyed_window(&pics, &home);
+    ui.ctx.with(|panes| panes.set_tag_key("paper", "1"));
+
+    // The same keys in another window, read from settings.json.
+    assert_eq!(TagKeys::new(Some(store.clone())).keys().tag('1'), Some("paper"));
+
+    // Typed into the filter, 1 is a character.
+    ui.click("a.png");
+    ui.key_with_ctrl("f");
+    ui.type_key("1");
+    assert_eq!(ui.app.get_filter_text(), "1");
+    assert!(tags_of("a.png").is_empty());
+    ui.key(Key::Escape);
+    // And into the rename prompt.
+    ui.click("a.png");
+    ui.key(Key::F2);
+    ui.type_key("1");
+    assert!(tags_of("a.png").is_empty(), "a number in a field is typed");
+    ui.key(Key::Escape);
+    assert_eq!(ui.app.get_prompt(), "");
+    // Bare, it tags; Ctrl+1 is the list, not a tag.
+    ui.click("a.png");
+    ui.type_key("1");
+    assert_eq!(tags_of("a.png"), ["paper"]);
+    ui.key_with_ctrl("1");
+    assert_eq!(tags_of("a.png"), ["paper"]);
+
+    // Outside your own folders a picture takes no tags, and a number says
+    // nothing.
+    ui.ctx.act(|b| b.go(elsewhere.clone()));
+    ui.ctx.act(Browser::select_all);
+    ui.ctx.with(|panes| panes.tag_key("1", None));
+    assert!(!elsewhere.join(zyme_filing::tags::FILE).exists());
+    ui.ctx.with(|panes| panes.tag_key("5", None));
+    assert_eq!(ui.ctx.panes.borrow().active().note, "");
+
+    // In the trash: nothing, not even "No tag on".
+    ui.ctx.act(|b| b.in_trash = true);
+    ui.ctx.with(|panes| panes.tag_key("5", None));
+    assert_eq!(ui.ctx.panes.borrow().active().note, "");
+
+    // The pickers have no tags, and no keys.
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::File(Vec::new())), Thumbnailer::new(send.clone()));
+    picker.zyme = Some(home.join("Zyme"));
+    assert!(picker.open_dir(&pics, false));
+    let mut panes = Panes::new(picker, send);
+    panes.keys = TagKeys::new(Some(store));
+    panes.active_mut().select_only(pics.join("a.png"));
+    panes.tag_key("1", None);
+    panes.start_keying("paper");
+    assert!(panes.keying.is_none());
+    assert_eq!(tags_of("a.png"), ["paper"], "untouched");
+    assert_eq!(panes.active().note, "");
+}

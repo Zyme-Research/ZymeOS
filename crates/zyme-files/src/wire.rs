@@ -28,6 +28,8 @@ impl Ctx {
             pane.note.clear();
             pane.error.clear();
         }
+        // Set key… waits for the next press: any other action calls it off.
+        panes.keying = None;
         action(&mut panes);
         for (pane, said) in panes.panes.iter_mut().zip(self.on_screen.take()) {
             if let Some((first, end)) = said {
@@ -373,6 +375,19 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     app.on_remove_tag(move |tag| c.with(|panes| panes.remove_tag(&tag)));
     let c = ctx.clone();
     app.on_open_tag(move |tag| c.act(|b| _ = b.open_tag(&tag, true)));
+    let c = ctx.clone();
+    app.on_start_keying(move |tag| c.with(|panes| panes.start_keying(&tag)));
+    let c = ctx.clone();
+    app.on_set_tag_key(move |tag, key| c.with(|panes| panes.set_tag_key(&tag, &key)));
+    let c = ctx.clone();
+    app.on_clear_tag_key(move |tag| c.with(|panes| panes.clear_tag_key(&tag)));
+    let c = ctx.clone();
+    app.on_cancel_keying(move || c.with(|_| {}));
+    let c = ctx.clone();
+    app.on_tag_key(move |key, pane, index| {
+        let hovered = usize::try_from(pane).ok().zip(usize::try_from(index).ok());
+        c.with(|panes| panes.tag_key(&key, hovered));
+    });
     let c = ctx.clone();
     app.on_show_in_folder(move || c.with(Panes::show_in_folder));
     let c = ctx.clone();

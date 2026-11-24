@@ -43,6 +43,11 @@ pub(crate) struct Panes {
     /// Orb is installed, so the menu offers "Open in Orb" ([306]). Set as
     /// the window opens (`orb::installed`); never in the tests' windows.
     pub(crate) orb: bool,
+    /// The number keys that tag ([396]), kept in `settings.json`; and the
+    /// tag waiting for its key after Set key…, until a number, Esc or the
+    /// next action.
+    pub(crate) keys: TagKeys,
+    pub(crate) keying: Option<String>,
 }
 
 impl Panes {
@@ -77,6 +82,8 @@ impl Panes {
             follow_drives: false,
             drive_rows: Rc::new(VecModel::default()),
             orb: false,
+            keys: TagKeys::new(None),
+            keying: None,
         }
     }
 
@@ -327,11 +334,12 @@ impl Panes {
             self.restyle();
         }
         let plugged = self.follow_drives && self.drives.poll().is_some();
+        let keyed = self.keys.refresh();
         let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
         if changed {
             self.inspector.forget();
         }
-        changed || listed || assigned || plugged
+        changed || listed || assigned || plugged || keyed
     }
 
     /// A drive in DRIVES clicked: opened in the active pane when it's
@@ -590,6 +598,100 @@ impl Panes {
         self.regather();
     }
 
+    /// The tag keys work here ([396]): browsing (the pickers have no tags),
+    /// and not in the trash.
+    fn tags_here(&self) -> bool {
+        let pane = self.active();
+        pane.picking.is_none() && pane.tagged.is_some() && !pane.in_trash
+    }
+
+    /// Set key… in a tag's menu: the next number is its key.
+    pub(crate) fn start_keying(&mut self, tag: &str) {
+        if self.tags_here() {
+            self.keying = Some(tag.to_owned());
+        }
+    }
+
+    /// The number pressed after Set key…: `key` is `tag`'s now, moved from
+    /// any tag that had it, said in the status line.
+    pub(crate) fn set_tag_key(&mut self, tag: &str, key: &str) {
+        let Some(key) = tag_keys::key_of(key, false) else { return };
+        let note = match self.keys.change(|keys| keys.give(key, tag)) {
+            Ok(Some(lost)) => format!("{key} now tags {tag}, not {lost}"),
+            Ok(None) => format!("{key} now tags {tag}"),
+            Err(err) => return self.active_mut().error = err,
+        };
+        self.active_mut().note = note;
+    }
+
+    /// Clear key in a tag's menu: it has no key now.
+    pub(crate) fn clear_tag_key(&mut self, tag: &str) {
+        match self.keys.change(|keys| keys.forget(tag)) {
+            Ok(Some(key)) => self.active_mut().note = format!("{key} no longer tags {tag}"),
+            Ok(None) => {}
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// A number key pressed alone ([396]): its tag on, or off, what it acts
+    /// on. The large view's picture while it's open; else the selection, if
+    /// anything is selected; else the picture under the pointer
+    /// (`hovered`: a pane and an item in it). Only pictures in your own
+    /// folders, only while browsing and not in the trash; the window sends
+    /// none while a text field has the keys.
+    pub(crate) fn tag_key(&mut self, typed: &str, hovered: Option<(usize, usize)>) {
+        let Some(key) = tag_keys::key_of(typed, false) else { return };
+        // Only where tags are: a tag view, or a folder of your own.
+        let pane = self.active();
+        let home = self.inspector.home.as_deref();
+        let own = pane.tag.is_some() || home.is_some_and(|home| inspector::own_folder(&pane.dir, home));
+        if !self.tags_here() || !own {
+            return;
+        }
+        let Some(tag) = self.keys.keys().tag(key).map(str::to_owned) else {
+            self.active_mut().note = format!("No tag on {key}");
+            return;
+        };
+        let pane = self.active();
+        let (from, paths) = if let Some(viewing) = &pane.viewing {
+            (self.active, vec![viewing.clone()])
+        } else if !pane.selection.is_empty() {
+            (self.active, pane.selected())
+        } else if let Some((at, index)) = hovered
+            && let Some(path) = self.panes.get(at).filter(|other| !other.in_trash).and_then(|other| other.path(index))
+        {
+            (at, vec![path.to_owned()])
+        } else {
+            return;
+        };
+        let from = &self.panes[from];
+        let pictures: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| from.entry(path).is_some_and(|entry| self.inspector.taggable(from, entry)))
+            .collect();
+        let active = &mut self.panes[self.active];
+        let Some((toggle, changed)) = self.inspector.toggle_tag(active, &pictures, &tag) else { return };
+        let whom = match pictures.as_slice() {
+            [one] => one.file_name().map_or_else(|| "1 picture".to_owned(), |name| name.to_string_lossy().into_owned()),
+            _ if changed == 1 => "1 picture".to_owned(),
+            _ => format!("{changed} pictures"),
+        };
+        let tag = self.tagged.borrow().spelling(&tag).unwrap_or(tag);
+        active.note = match toggle {
+            Toggle::Add => format!("{tag} added to {whom}"),
+            Toggle::Remove => format!("{tag} taken off {whom}"),
+        };
+        self.regather();
+    }
+
+    /// The Keys sheet's rows: Files' keys, then each number key a tag has.
+    pub(crate) fn key_rows(&self) -> Vec<KeyRow> {
+        let row = |keys: &str, what: &str| KeyRow { keys: keys.into(), what: what.into() };
+        let mut rows: Vec<KeyRow> = keyed::SHEET.iter().map(|(keys, what)| row(keys, what)).collect();
+        rows.extend(self.keys.keys().held().map(|(key, tag)| row(&key.to_string(), &format!("Tag {tag}"))));
+        rows
+    }
+
     /// The inspector's pull button, into the active pane's folder.
     pub(crate) fn start_pull(&mut self, typed: &str) {
         self.pull.start(&mut self.panes[self.active], typed, false);
@@ -719,6 +821,7 @@ impl Panes {
                     name: listed.name.as_str().into(),
                     count: listed.count.to_string().into(),
                     current: current.is_some_and(|tag| zyme_filing::tags::same(tag, &listed.name)),
+                    key: self.keys.keys().key_for(&listed.name).map(String::from).unwrap_or_default().into(),
                 })
                 .collect()
         } else {
@@ -728,6 +831,19 @@ impl Panes {
             self.tag_rows.set_vec(rows);
         }
         app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
+        // Set key… waits for a number, said where the status is.
+        if !self.tags_here() {
+            self.keying = None;
+        }
+        app.set_keying(self.keying.as_deref().unwrap_or_default().into());
+        if let Some(tag) = &self.keying {
+            let note = format!("press 1–9 or 0 for {tag}'s key · Esc cancels");
+            let pane = &mut self.panes[self.active];
+            pane.note = note;
+            app.set_status(pane.summary().into());
+            app.set_rail_status(pane.rail_state().into());
+        }
+        app.set_key_rows(ModelRc::from(Rc::new(VecModel::from(self.key_rows()))));
         self.present_roles(app);
         self.present_drives(app);
         app.set_places_open(!self.folded.places);

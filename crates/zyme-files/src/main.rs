@@ -115,6 +115,15 @@
 //! folder, and the inspector's "show in folder" goes to a picture's own.
 //! Not while picking or saving.
 //!
+//! The number keys tag ([`keyed`], [396]): a tag's right-click menu in TAGS
+//! gives it a key, 1–9 or 0 (Set key…, then the number; Clear key), shown
+//! beside its name, and that key pressed alone puts the tag on the large
+//! view's picture, the selection, or with nothing selected the picture
+//! under the pointer, or takes it off when every one has it. Only pictures
+//! in your own folders, never in the trash or the pickers, nor while a text
+//! field has the keys. The keys are kept in `settings.json`, the same in
+//! every folder. `?` opens the Keys sheet, the number keys among its rows.
+//!
 //! Pull ([`pulling`]) is in the inspector with nothing selected, in any
 //! folder you can write to, asked first in a hidden one: that many random pictures from the server that aren't in the
 //! folder or its subfolders yet, into its top level, on a thread of its own
@@ -149,6 +158,7 @@
 
 mod browser;
 mod inspector;
+mod keyed;
 mod orb;
 mod panes;
 mod places;
@@ -182,12 +192,14 @@ use zyme_filing::kinds;
 use zyme_filing::listing::{self, Column, Entry, Stamp};
 use zyme_filing::look;
 use zyme_filing::ops::{self, Paste, TrashItem};
+use zyme_filing::tag_keys::{self, Toggle};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 #[cfg(test)]
 use browser::df_free;
 use browser::{Ask, Browser, Pick, Prompt, count, home_relative};
 use inspector::Inspector;
+use keyed::TagKeys;
 use panes::Panes;
 use places::Places;
 use pulling::Pull;

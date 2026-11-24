@@ -15,6 +15,7 @@ You see the places down the left (`Zyme`, Home, Desktop and the others, drives, 
 - **The grid** scales with the SIZE slider.
 - **The inspector** (`I`) shows the selection's tags, where a picture came from, and a picture's metadata. With nothing selected, it can **pull** a number of random pictures from the server into the folder.
 - **Tags:** a tag in the sidebar shows its pictures from every folder.
+- **Tag with a key:** right-click a tag in the sidebar, choose **Set key…** and press a number, `1` to `9` or `0`. The number shows beside the tag. Press it to put that tag on the selected pictures, or with nothing selected on the picture under the pointer, or on the one shown large; press it again to take the tag off. If some selected pictures have the tag already, the key adds it to the others; if all of them have it, the key takes it off. Giving a number to a second tag moves it there. **Clear key** takes it away. The keys are the same in every folder, and they don't work in the trash, in the open and save dialogs, or while you're typing.
 - **Input and output:** folders marked `in` or `out` feed or receive some app's pictures ([more](files/input-output-folders)); **Use as input for** and **Use as output for** in the right-click menu change that.
 - **Move and copy** by dragging onto a folder, a place or a step of the path; hold `Ctrl` to copy instead.
 - **Zyme's own kinds of file:** right-click one and choose **Show documentation** to read about it: a [piece](files/piece), a [board](files/board), a [brush](files/brush), a folder that is some app's [input or output](files/input-output-folders), and a [cutout library](files/cutout-library).
@@ -37,3 +38,5 @@ You see the places down the left (`Zyme`, Home, Desktop and the others, drives, 
 - `Ctrl + H` shows or hides hidden files.
 - `F3` splits the window in two panes; `Tab` switches between them.
 - `F5` refreshes.
+- `1` to `9` and `0` put a tag on, or take it off: each number is the tag it's set on in the sidebar.
+- `?` shows every key, and which tag each number is on.
