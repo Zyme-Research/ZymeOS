@@ -12,19 +12,18 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
-## [400] #691 — Canvas: the largest brush size goes from 300 to 1000, measured first (24 November 2026)
+## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
 
-**What:** The brush size runs 6–1000 for the slider, the size keys and Shift + drag in Z, Promise and the Brush designer's test sheet. Smudge alone stops at 500: past that, its moves at 4096² fitted fall under 30 fps. The bench gains 1000 px rows, and the numbers are in `core/performance.md`.
-**Where:** fix/400-brush-size-1000
+**What:** The largest brush size goes from 300 to 500 for every brush, Smudge included, by the author's ruling. 1000 was measured and rejected as too heavy. At 500 on a fitted 4096² canvas only Erase holds 60 fps; the author chose 500 knowing that. The Size slider's travel is now squared, the size keys' step grows with the size, and the bench has rows at the top size.
+**Where:** fix/400-brush-size-cap (after fix/400-brush-size-1000, #707)
 **Choices:**
-- "A usable frame rate" means 30 fps: a move's p95 within 33 ms at 4096², the canvas fitted. No brush holds 60 fps there at 1000 px. Blur, Noise and Erase hold 30 fps (25–30 ms); Smudge misses it at 600 (34 ms) and holds it at 500 (25 ms), so its cap is 500 (`Kind::largest`, `SMUDGE_MAX_SIZE`, given to the slider as `CanvasState.largest`).
-- Blur and Erase with a mask tip miss that line at 1000 (34–42 ms) and are not capped, because a large textured tip is why the size went up. A cap applies to the whole brush, so capping the tip would cap the round brush too. `core/performance.md` says so; the author can overrule.
-- The slider's travel is squared (`ZSlider`'s new `curve`, default 1 so other sliders are unchanged). 6–100 takes the first third of the track and 6–300 about half.
-- The size keys' ±5 (Shift ±10) is multiplied by the size in hundreds, rounded, from 150 px up (`brush::stepped`). That gives ±15 at 300 and ±50 at 1000, and sizes stay whole numbers.
-- A mask tip scaled up past its own pixels was already bilinear from the mask itself, so it is smooth. A test now pins that (`a_tip_scaled_up_is_smooth`), and no new code was needed. The bench gained `ZYME_BENCH_SIZE` to measure a lower cap.
+- One top for every brush (`MAX_SIZE` = 500). The 1000 build's separate Smudge top (`SMUDGE_MAX_SIZE`, `Kind::largest`, `CanvasState.largest`) is removed.
+- The slider's travel is squared (`ZSlider`'s new `curve`, default 1, so other sliders are unchanged). 6–100 takes 44% of the track and 6–300 77%; linear, 6–100 would get a fifth.
+- The size keys' ±5 (Shift ±10) is multiplied by the size in hundreds, rounded, from 150 px (`brush::stepped`). That gives ±15 at 300 and ±25 at 500, and about 25 Shift presses cross the range instead of 49.
+- The measurements went into `core/performance.md`: 4096² fitted, 200–750 px, three runs each, plus 1000. Rules 1 and 6 are marked as knowingly exceeded at the top on the largest canvas, and 300 is noted as the size where every brush still held 60 fps. The bench's "… top" rows follow `MAX_SIZE`, and `ZYME_BENCH_SIZE` reruns them at any size up to 1000.
+- A mask tip scaled past its own pixels stays bilinear (smooth, not blocky), and a test now pins that. The Brush designer's test sheet copes with a tip larger than the sheet.
 
 **Files:** crates/zyme-canvas/src/{brush,canvas,glue,keys,lib,sheet,tool}.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-canvas/Cargo.toml, crates/zyme-app/ui/{controls,canvas}.slint, crates/zyme-app/Cargo.toml, crates/zyme-z/src/perf.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/docs/z/{blur,brush,erase,noise,smudge}.md, crates/zyme-z/Cargo.toml, crates/zyme-promise/ui/app.slint, crates/zyme-promise/docs/promise/{blur,erase,noise,smudge}.md, crates/zyme-promise/Cargo.toml, crates/zyme-brush-designer/ui/app.slint, crates/zyme-brush-designer/Cargo.toml, core/canvas.md, core/performance.md, core/app-feel.md, core/brush-format.md, apps/promise.md, components.md, Cargo.lock
-
 
 ## [397] #688 — Files: make, rename, delete and drop onto tags from the TAGS list (24 November 2026)
 
