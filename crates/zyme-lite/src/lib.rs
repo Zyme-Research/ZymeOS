@@ -1,20 +1,25 @@
 //! Zyme Lite: two pictures blended into one by Stable Diffusion 1.5 with the
-//! LCM LoRA fused in, on the CPU, in pure Rust on candle (`apps/lite.md`).
+//! LCM LoRA fused in, on the CPU (`apps/lite.md`), on one of two engines
+//! ([`Backend`]): candle, in pure Rust, or ONNX Runtime with the `ort`
+//! feature, kept side by side so both can be measured on the same machine.
 //!
 //! It is blendbench's stack B, ported step for step ([403]): both pictures
 //! fitted to 512 × 512 and mixed 50/50 ([`fit`], [`mix`]), the mix encoded by
 //! the full VAE, noised to the LCM schedule's middle and denoised in two real
 //! steps (4 steps at strength 0.5, guidance 1), then decoded by TAESD alone.
 //! The random numbers are PyTorch's own ([`rng`]), so a seed gives the
-//! picture stack B gives for it, to rounding.
+//! picture stack B gives for it, to rounding. The engines differ only in what
+//! runs the three models (the VAE's encoder, the UNet, TAESD's decoder); the
+//! schedule, the random numbers, the prompt's encoding and the pictures are
+//! the same code for both.
 //!
 //! The library is what the app ([404]) calls, off its UI thread:
 //!
 //! - [`models`]: the weights, listed with their sizes and SHA-256s, fetched
 //!   from Hugging Face at pinned revisions into [`models::models_dir`],
 //!   resumably, with a progress callback ([`models::fetch`]).
-//! - [`Engine::load`] then [`Engine::blend`] (or [`Engine::render`] for a
-//!   picture already mixed).
+//! - [`Engine::load`] (candle) or [`Engine::load_with`] (either engine) then
+//!   [`Engine::blend`] (or [`Engine::render`] for a picture already mixed).
 //! - [`draw_pair`]: two pictures drawn at random from a folder.
 //!
 //! The binary, `zyme-lite --run`, is a thin command line over the three.
@@ -22,6 +27,8 @@
 mod conv;
 mod engine;
 pub mod models;
+#[cfg(feature = "ort")]
+mod onnx;
 mod picture;
 pub mod rng;
 mod scheduler;
@@ -33,7 +40,7 @@ mod weights;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub use engine::{Engine, PROMPT, Settings, Stages};
+pub use engine::{Backend, Engine, PROMPT, Settings, Stages};
 pub use picture::{SIDE, draw_pair, fit, mix, read};
 pub use scheduler::Lcm;
 
@@ -53,6 +60,9 @@ pub enum Error {
     Weights(String),
     /// The model failed while running.
     Model(String),
+    /// The engine asked for can't run here: not built in, its runtime
+    /// library not found, or its model files missing.
+    Engine(String),
     /// A picture couldn't be read, or there weren't two to draw.
     Picture(String),
 }
@@ -76,6 +86,7 @@ impl fmt::Display for Error {
             }
             Error::Weights(reason) => write!(f, "weights: {reason}"),
             Error::Model(reason) => write!(f, "model: {reason}"),
+            Error::Engine(reason) => f.write_str(reason),
             Error::Picture(reason) => f.write_str(reason),
         }
     }

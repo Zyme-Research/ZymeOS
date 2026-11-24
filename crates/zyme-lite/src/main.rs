@@ -2,16 +2,24 @@
 //! --run` cuts them out. No window: the app is [404].
 //!
 //! ```text
-//! zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>]
-//! zyme-lite --fetch [--models <folder>]
-//! zyme-lite --bench <mixed.png> --out <file.png> --seed <n> --timings <file.json> [...]
+//! zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--engine ...]
+//! zyme-lite --fetch [--models <folder>] [--engine candle|ort]
+//! zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json> [...]
+//! zyme-lite --diff <a.png> <b.png>
 //! ```
 //!
 //! `--run` writes one picture into `--out` or Lite's output folder in
 //! `io.json` (`lite`, `~/Lite`) and prints its path; everything else goes
 //! to stderr. The weights are fetched on first use. `--bench` is blendbench's
 //! chain K: one load, one untimed warm-up, then timed runs, the timings
-//! written as JSON. The thread count is candle's: `RAYON_NUM_THREADS`, else
+//! written as JSON (with the engine and the peak resident memory). Given
+//! two pictures it fits and mixes them first, as `--run` does. `--diff`
+//! says how far apart two pictures are, as blendbench's `compare.py`.
+//!
+//! `--engine candle|ort` picks what runs the models (candle by default;
+//! `ort` needs a build with `--features ort` and ONNX Runtime's library,
+//! from `ORT_DYLIB_PATH` or the system's), `--onnx` where its ONNX files
+//! are. The thread count is `RAYON_NUM_THREADS` for both engines, else
 //! one per physical core.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +27,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use zyme_io::Config;
-use zyme_lite::{Engine, Error, PROMPT, Settings, draw_pair, models, read};
+use zyme_lite::{Backend, Engine, Error, PROMPT, SIDE, Settings, draw_pair, fit, mix, models, read};
 
 /// Lite's name in the central input/output config.
 const SLUG: &str = "lite";
@@ -28,8 +36,10 @@ const USAGE: &str = "\
 usage: zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
        zyme-lite --run <folder> [...]    two pictures drawn at random from it
        zyme-lite --fetch [--models <folder>]
-       zyme-lite --bench <mixed.png> --out <file.png> --seed <n> --timings <file.json>
+       zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json>
                  [--prompt <text>] [--steps <n>] [--strength <x>] [--repeat <n>]
+       zyme-lite --diff <a.png> <b.png>
+       --run, --fetch and --bench also take [--engine candle|ort] [--onnx <folder>]
 
 Blends two pictures (PNG, JPEG, WebP, .zyme) into one with Stable Diffusion
 1.5 and the LCM LoRA, on the CPU, and writes it as a PNG into --out or Lite's
@@ -39,7 +49,13 @@ output folder (io.json, \"lite\"; ~/Lite), printing its path.
   --models <folder> where the weights are (default ~/.local/share/zyme/lite/models)
   --fetch           download the weights now (4.4 GB, once; resumes if cut off)
   --bench           blendbench's chain K: load, warm up, time --repeat runs
-                    (default 1) on a picture already mixed, write --timings";
+                    (default 1) on a picture already mixed, or on two fitted
+                    and mixed 50/50 first; write --timings
+  --engine <name>   what runs the models: candle (default), or ort (ONNX
+                    Runtime: a build with --features ort, its library from
+                    ORT_DYLIB_PATH or the system's)
+  --onnx <folder>   the ort engine's ONNX files (default <models>/onnx)
+  --diff            mean absolute difference (0-255) and PSNR of two pictures";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
@@ -51,12 +67,17 @@ enum Command {
     },
     Fetch,
     Bench {
-        input: PathBuf,
+        /// One picture already mixed, or two to fit and mix.
+        inputs: Vec<PathBuf>,
         out: PathBuf,
         timings: PathBuf,
         prompt: String,
         settings: Settings,
         repeat: usize,
+    },
+    Diff {
+        a: PathBuf,
+        b: PathBuf,
     },
 }
 
@@ -64,6 +85,8 @@ enum Command {
 struct Cli {
     command: Command,
     models: Option<PathBuf>,
+    engine: Backend,
+    onnx: Option<PathBuf>,
 }
 
 /// The command line as asked: `None` for `--help`.
@@ -74,23 +97,34 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
     fn number<T: std::str::FromStr>(text: &str, flag: &str) -> Result<T, String> {
         text.parse().map_err(|_| format!("{flag} takes a number, not {text:?}"))
     }
+    /// One path, and a second if the next argument isn't a flag.
+    fn one_or_two(
+        args: &mut std::iter::Peekable<impl Iterator<Item = String>>,
+        flag: &str,
+    ) -> Result<Vec<PathBuf>, String> {
+        let mut paths = vec![PathBuf::from(value(args, flag)?)];
+        if let Some(second) = args.next_if(|next| !next.starts_with("--")) {
+            paths.push(PathBuf::from(second));
+        }
+        Ok(paths)
+    }
     let mut args = args.into_iter().peekable();
-    let (mut run, mut fetch, mut bench) = (None, false, None);
+    let (mut run, mut fetch, mut bench, mut diff) = (None, false, None, None);
     let (mut out, mut seed, mut models, mut timings, mut prompt) = (None, None, None, None, None);
+    let (mut engine, mut onnx) = (Backend::Candle, None);
     let (mut steps, mut strength, mut repeat) = (4, 0.5, 1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
-            "--run" => {
-                let mut from = vec![PathBuf::from(value(&mut args, "--run")?)];
-                // A second path, if the next argument isn't a flag.
-                if let Some(second) = args.next_if(|next| !next.starts_with("--")) {
-                    from.push(PathBuf::from(second));
-                }
-                run = Some(from);
-            }
+            "--run" => run = Some(one_or_two(&mut args, "--run")?),
             "--fetch" => fetch = true,
-            "--bench" => bench = Some(PathBuf::from(value(&mut args, "--bench")?)),
+            "--bench" => bench = Some(one_or_two(&mut args, "--bench")?),
+            "--diff" => {
+                let a = PathBuf::from(value(&mut args, "--diff")?);
+                diff = Some((a, PathBuf::from(value(&mut args, "--diff")?)));
+            }
+            "--engine" => engine = value(&mut args, "--engine")?.parse().map_err(|e: Error| e.to_string())?,
+            "--onnx" => onnx = Some(PathBuf::from(value(&mut args, "--onnx")?)),
             "--out" => out = Some(PathBuf::from(value(&mut args, "--out")?)),
             "--seed" => seed = Some(number(&value(&mut args, "--seed")?, "--seed")?),
             "--models" => models = Some(PathBuf::from(value(&mut args, "--models")?)),
@@ -102,10 +136,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let command = match (run, fetch, bench) {
-        (Some(from), false, None) => Command::Run { from, out, seed },
-        (None, true, None) => Command::Fetch,
-        (None, false, Some(input)) => {
+    let command = match (run, fetch, bench, diff) {
+        (Some(from), false, None, None) => Command::Run { from, out, seed },
+        (None, true, None, None) => Command::Fetch,
+        (None, false, None, Some((a, b))) => Command::Diff { a, b },
+        (None, false, Some(inputs), None) => {
             let out = out.ok_or("--bench needs --out <file.png>")?;
             let timings = timings.ok_or("--bench needs --timings <file.json>")?;
             let seed = seed.ok_or("--bench needs --seed <n>")?;
@@ -113,12 +148,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
                 return Err("--repeat takes 1 or more".into());
             }
             let prompt = prompt.unwrap_or_else(|| PROMPT.to_owned());
-            Command::Bench { input, out, timings, prompt, settings: Settings { steps, strength, seed }, repeat }
+            Command::Bench { inputs, out, timings, prompt, settings: Settings { steps, strength, seed }, repeat }
         }
-        (None, false, None) => return Err("nothing to do: give --run, --fetch or --bench".into()),
-        _ => return Err("give one of --run, --fetch and --bench".into()),
+        (None, false, None, None) => return Err("nothing to do: give --run, --fetch, --bench or --diff".into()),
+        _ => return Err("give one of --run, --fetch, --bench and --diff".into()),
     };
-    Ok(Some(Cli { command, models }))
+    Ok(Some(Cli { command, models, engine, onnx }))
 }
 
 fn main() -> ExitCode {
@@ -133,17 +168,26 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Command::Diff { a, b } = &cli.command {
+        return finish(diff(a, b));
+    }
     let Some(dir) = cli.models.or_else(models::models_dir) else {
         eprintln!("zyme-lite: no data folder for the weights: give --models <folder>");
         return ExitCode::from(2);
     };
-    let done = match cli.command {
-        Command::Fetch => fetch(&dir),
-        Command::Run { from, out, seed } => run(&dir, &from, out, seed),
-        Command::Bench { input, out, timings, prompt, settings, repeat } => {
-            bench(&dir, &input, &out, &timings, &prompt, &settings, repeat)
+    let load = Load { dir: &dir, engine: cli.engine, onnx: cli.onnx.as_deref() };
+    finish(match cli.command {
+        Command::Fetch => fetch(&dir, cli.engine),
+        Command::Run { from, out, seed } => run(&load, &from, out, seed),
+        Command::Bench { inputs, out, timings, prompt, settings, repeat } => {
+            bench(&load, &inputs, &out, &timings, &prompt, &settings, repeat)
         }
-    };
+        Command::Diff { .. } => Ok(()),
+    })
+}
+
+/// The exit code for how it went, the error said on stderr.
+fn finish(done: Result<(), Error>) -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -153,16 +197,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// Fetches whatever weights `dir` lacks, saying how far on stderr every
-/// 256 MB; with nothing missing, only checks them.
-fn fetch(dir: &Path) -> Result<(), Error> {
-    if models::missing(dir).is_empty() {
-        return models::fetch(dir, |_| {});
+/// Fetches whatever weights `dir` lacks for `engine`, saying how far on
+/// stderr every 256 MB; with nothing missing, only checks them. The ort
+/// engine needs only the text encoder and the tokenizer from here.
+fn fetch(dir: &Path, engine: Backend) -> Result<(), Error> {
+    let files = models::needed(engine);
+    if models::missing_of(dir, &files).is_empty() {
+        return models::fetch_files(dir, &files, |_| {});
     }
-    let gigabytes = models::total_bytes() as f64 / 1e9;
+    let gigabytes = files.iter().map(|file| file.bytes).sum::<u64>() as f64 / 1e9;
     eprintln!("zyme-lite: fetching the weights ({gigabytes:.1} GB) into {}. This happens once.", dir.display());
     let mut said: Option<(&str, u64)> = None;
-    models::fetch(dir, |progress| {
+    models::fetch_files(dir, &files, |progress| {
         let now = (progress.file.name, progress.file_done >> 28);
         if said != Some(now) {
             said = Some(now);
@@ -192,8 +238,22 @@ fn output(out: Option<PathBuf>) -> Result<PathBuf, Error> {
     Ok(io.export_folder())
 }
 
+/// Where the weights are, which engine runs them, and where its ONNX files
+/// are if it reads them.
+struct Load<'a> {
+    dir: &'a Path,
+    engine: Backend,
+    onnx: Option<&'a Path>,
+}
+
+impl Load<'_> {
+    fn engine(&self, prompt: &str) -> Result<Engine, Error> {
+        Engine::load_with(self.dir, prompt, self.engine, self.onnx)
+    }
+}
+
 /// `--run`: two pictures (or two drawn from a folder) into one.
-fn run(dir: &Path, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64>) -> Result<(), Error> {
+fn run(load: &Load<'_>, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64>) -> Result<(), Error> {
     let out = output(out)?;
     let (a, b) = match from {
         [folder] if folder.is_dir() => {
@@ -204,10 +264,14 @@ fn run(dir: &Path, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64>) ->
         _ => return Err(Error::Picture("--run takes two pictures or one folder".into())),
     };
     let (picture_a, picture_b) = (read(&a)?, read(&b)?);
-    fetch(dir)?;
+    if !load.engine.built_in() {
+        // Said before any weights come down for it.
+        return load.engine(PROMPT).map(drop);
+    }
+    fetch(load.dir, load.engine)?;
     let seed = seed.unwrap_or_else(|| fastrand::u64(..1 << 31));
-    eprintln!("zyme-lite: {} + {}, seed {seed}", a.display(), b.display());
-    let engine = Engine::load(dir, PROMPT)?;
+    eprintln!("zyme-lite: {} + {}, seed {seed}, on {}", a.display(), b.display(), load.engine);
+    let engine = load.engine(PROMPT)?;
     let picture = engine.blend(&picture_a, &picture_b, &Settings::seeded(seed))?;
     let written = write(&out, &a, &b, &picture)?;
     println!("{}", written.display());
@@ -236,19 +300,25 @@ fn write(out: &Path, a: &Path, b: &Path, picture: &image::RgbImage) -> Result<Pa
     Ok(path)
 }
 
-/// `--bench`: blendbench's chain K, timed as `run_chain.py` times a chain.
+/// `--bench`: blendbench's chain K, timed as `run_chain.py` times a chain,
+/// on a picture already mixed or on two mixed here as [`Engine::blend`]
+/// mixes them.
 fn bench(
-    dir: &Path,
-    input: &Path,
+    load: &Load<'_>,
+    inputs: &[PathBuf],
     out: &Path,
     timings: &Path,
     prompt: &str,
     settings: &Settings,
     repeat: usize,
 ) -> Result<(), Error> {
-    let mixed = read(input)?;
+    let mixed = match inputs {
+        [mixed] => read(mixed)?,
+        [a, b] => mix(&fit(&read(a)?, SIDE), &fit(&read(b)?, SIDE))?,
+        _ => return Err(Error::Picture("--bench takes one mixed picture or two to mix".into())),
+    };
     let started = Instant::now();
-    let engine = Engine::load(dir, prompt)?;
+    let engine = load.engine(prompt)?;
     let load_s = started.elapsed().as_secs_f64();
     let started = Instant::now();
     engine.render(&mixed, settings)?;
@@ -273,13 +343,56 @@ fn bench(
     if let Some(picture) = picture {
         picture.save(out).map_err(|e| Error::Picture(format!("can't write {}: {e}", out.display())))?;
     }
+    let notes = match engine.backend() {
+        Backend::Candle => format!("candle, LoRA {} layers fused, prompt {prompt:?}", engine.lora_layers()),
+        Backend::Ort => format!("ort (ONNX Runtime), LoRA fused at export, prompt {prompt:?}"),
+    };
+    let peak_rss_bytes = std::fs::read_to_string("/proc/self/status").ok().as_deref().and_then(peak_rss);
     let report = serde_json::json!({
         "load_s": load_s, "warmup_s": warmup_s, "gen_s": gen_s, "gen_runs": runs, "stages": stages,
-        "notes": format!("candle, LoRA {} layers fused, prompt {prompt:?}", engine.lora_layers()),
+        "engine": engine.backend().name(), "peak_rss_bytes": peak_rss_bytes, "notes": notes,
     });
     std::fs::write(timings, report.to_string()).map_err(|e| Error::Io { path: timings.to_owned(), source: e })?;
-    eprintln!("zyme-lite: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of {repeat})");
+    eprintln!(
+        "zyme-lite: {}: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of {repeat})",
+        engine.backend()
+    );
     Ok(())
+}
+
+/// The process's peak resident memory in bytes, from `/proc/self/status`'s
+/// `VmHWM` (Linux): what blendbench's harness reads for a chain as
+/// `ru_maxrss`. `None` where there is no such line.
+fn peak_rss(status: &str) -> Option<u64> {
+    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"))?;
+    let kilobytes: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kilobytes * 1024)
+}
+
+/// `--diff`: how far apart two pictures of one size are, printed as
+/// blendbench's `tools/compare.py` computes it.
+fn diff(a: &Path, b: &Path) -> Result<(), Error> {
+    let (mad, psnr) = difference(&read(a)?, &read(b)?)?;
+    println!("mean absolute difference {mad:.4} of 255, PSNR {psnr:.2} dB");
+    Ok(())
+}
+
+/// The mean absolute difference (0–255) over every channel of every pixel,
+/// and the PSNR in dB (infinite for the same picture).
+fn difference(a: &image::RgbImage, b: &image::RgbImage) -> Result<(f64, f64), Error> {
+    if a.dimensions() != b.dimensions() || a.is_empty() {
+        return Err(Error::Picture(format!("can't compare {:?} with {:?}", a.dimensions(), b.dimensions())));
+    }
+    let (mut absolute, mut squared) = (0f64, 0f64);
+    for (&p, &q) in a.iter().zip(b.iter()) {
+        let d = f64::from(p) - f64::from(q);
+        absolute += d.abs();
+        squared += d * d;
+    }
+    let count = a.len() as f64;
+    let mse = squared / count;
+    let psnr = if mse > 0.0 { 10.0 * (255f64.powi(2) / mse).log10() } else { f64::INFINITY };
+    Ok((absolute / count, psnr))
 }
 
 #[cfg(test)]
@@ -311,6 +424,49 @@ mod tests {
         let Command::Bench { settings, repeat, prompt, .. } = cli.command else { panic!("not a bench") };
         assert_eq!((settings, repeat), (Settings { steps: 8, strength: 0.5, seed: 3 }, 3));
         assert_eq!(prompt, PROMPT);
+    }
+
+    #[test]
+    fn bench_takes_one_picture_or_two_and_an_engine() {
+        let cli = parse(args("--bench a.png b.jpg --out o.png --timings t.json --seed 3 --engine ort --onnx x"))
+            .expect("parsed")
+            .expect("not help");
+        let Command::Bench { inputs, .. } = &cli.command else { panic!("not a bench") };
+        assert_eq!(inputs, &[PathBuf::from("a.png"), PathBuf::from("b.jpg")]);
+        assert_eq!((cli.engine, cli.onnx), (Backend::Ort, Some("x".into())));
+        let cli = parse(args("--bench mixed.png --out o.png --timings t.json --seed 3")).expect("parsed");
+        let Some(Cli { command: Command::Bench { inputs, .. }, engine, onnx, .. }) = cli else { panic!("not a bench") };
+        assert_eq!((inputs, engine, onnx), (vec![PathBuf::from("mixed.png")], Backend::Candle, None));
+        assert!(parse(args("--run a b --engine onnx")).is_err());
+        assert!(parse(args("--run a b --engine")).is_err());
+    }
+
+    #[test]
+    fn diff_takes_two_pictures() {
+        let cli = parse(args("--diff a.png b.png")).expect("parsed").expect("not help");
+        assert_eq!(cli.command, Command::Diff { a: "a.png".into(), b: "b.png".into() });
+        assert!(parse(args("--diff a.png")).is_err());
+        assert!(parse(args("--diff a.png b.png --run c d")).is_err());
+    }
+
+    #[test]
+    fn differences_are_compare_pys() {
+        let a = image::RgbImage::from_pixel(2, 2, image::Rgb([10, 20, 30]));
+        assert_eq!(difference(&a, &a).expect("same size"), (0.0, f64::INFINITY));
+        // Every channel 5 apart: MAD 5, MSE 25, PSNR 10·log10(255² / 25).
+        let b = image::RgbImage::from_pixel(2, 2, image::Rgb([15, 15, 35]));
+        let (mad, psnr) = difference(&a, &b).expect("same size");
+        assert_eq!(mad, 5.0);
+        assert!((psnr - 34.151_403_521_958_1).abs() < 1e-9, "{psnr}");
+        assert!(difference(&a, &image::RgbImage::new(2, 3)).is_err());
+    }
+
+    #[test]
+    fn peak_memory_is_vmhwm() {
+        let status = "Name:\tzyme-lite\nVmPeak:\t 9000000 kB\nVmHWM:\t 4980736 kB\nVmRSS:\t  123 kB\n";
+        assert_eq!(peak_rss(status), Some(4_980_736 * 1024));
+        assert_eq!(peak_rss("Name:\tzyme-lite\n"), None);
+        assert_eq!(peak_rss("VmHWM:\t lots kB\n"), None);
     }
 
     #[test]
