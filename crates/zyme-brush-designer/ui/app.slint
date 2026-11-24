@@ -78,10 +78,29 @@ component StepCard inherits Rectangle {
             if root.card.removable: ZButton { text: "×"; clicked => { root.remove(); } }
         }
 
-        for choice[c] in root.card.choices: HorizontalLayout {
-            spacing: 10px;
-            Label { width: 76px; text: choice.label; letter-spacing: 0; }
-            HorizontalLayout {
+        // A row of choices: the label in the sliders' 76px column and the
+        // options beside it, sharing the rest. Where the options need more
+        // than that, they wrap onto their own line under the label, full
+        // width, so a row is never wider than the card ([384]).
+        for choice[c] in root.card.choices: Rectangle {
+            property <length> gap: 10px;
+            property <bool> beside: options.min-width <= self.width - 76px - self.gap;
+            min-width: options.min-width;
+            height: self.beside ? Theme.control : choice-label.preferred-height + 4px + Theme.control;
+
+            choice-label := Label {
+                x: 0;
+                y: 0;
+                width: 76px;
+                height: parent.beside ? Theme.control : self.preferred-height;
+                text: choice.label;
+                letter-spacing: 0;
+            }
+            options := HorizontalLayout {
+                x: parent.beside ? 76px + parent.gap : 0;
+                y: parent.beside ? 0 : parent.height - Theme.control;
+                width: parent.width - self.x;
+                height: Theme.control;
                 spacing: 4px;
                 for option[o] in choice.options: ZButton {
                     horizontal-stretch: 1;
@@ -92,6 +111,9 @@ component StepCard inherits Rectangle {
             }
         }
 
+        // The picture read: its file's name on a line of its own, elided
+        // when long, and the two ways to choose one under it, sharing the
+        // card's width ([384]).
         if root.card.image: HorizontalLayout {
             spacing: 10px;
             Label { width: 76px; text: "file"; letter-spacing: 0; }
@@ -104,8 +126,11 @@ component StepCard inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            ZButton { text: "choose image…"; clicked => { root.choose-image(); } }
-            ZButton { text: "random picture"; clicked => { root.import(); } }
+        }
+        if root.card.image: HorizontalLayout {
+            spacing: 6px;
+            ZButton { horizontal-stretch: 1; text: "choose image…"; clicked => { root.choose-image(); } }
+            ZButton { horizontal-stretch: 1; text: "random picture"; clicked => { root.import(); } }
         }
 
         if root.card.seeded: HorizontalLayout {
@@ -340,16 +365,24 @@ export component App inherits AppWindow {
 
             Rectangle { width: Theme.hairline; background: Theme.line; }
 
-            // The recipe.
-            VerticalLayout {
-                width: 380px;
+            // The recipe. 380px, as wide as every card's rows need ([384]):
+            // were a row ever to need more, the column widens to it rather
+            // than cut it off, and the test holds it to 380px.
+            recipe := VerticalLayout {
+                preferred-width: 380px;
+                horizontal-stretch: 0;
                 padding: 20px;
                 spacing: 10px;
 
                 Label { text: "STACK"; }
 
+                // The stack scrolls down, never sideways: the cards are as
+                // wide as the column, which is at least as wide as they need
+                // and never less than its 380px, padding and all.
                 Flickable {
                     vertical-stretch: 1;
+                    min-width: max(340px, stack.min-width);
+                    content-width: self.width;
                     content-height: stack.preferred-height;
 
                     stack := VerticalLayout {

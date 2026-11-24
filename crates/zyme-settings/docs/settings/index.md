@@ -30,5 +30,5 @@ Settings itself has no keys of note. The desktop's keys, as they start out (chan
 - `Alt + Tab` switches windows.
 - `Super + Left` and `Super + Right` snap a window to half the screen.
 - `Super` held while you drag a window by its middle moves it, in either mode. In Tiled mode the window moves to another place in the tiling, and `Super` with the right button dragged resizes it against its neighbour.
-- Every app in the start menu but Hello has a key, `Super` and a letter: `Super + B` Brush Designer, `Super + D` Deck, `Super + E` Files, `Super + G` Gallery, `Super + H` Docs, `Super + I` Impress, `Super + L` Look, `Super + M` Matte, `Super + N` Nodes, `Super + O` Orb, `Super + P` Promise, `Super + S` Settings, `Super + T` the Terminal, `Super + V` Viz, `Super + W` Write, `Super + X` Shotgun, `Super + Z` Z.
+- Every app in the start menu but Hello has a key, `Super` and a letter: `Super + B` Brush Designer, `Super + D` Deck, `Super + E` Files, `Super + G` Gallery, `Super + H` Docs, `Super + I` Impress, `Super + L` Look, `Super + M` Matte, `Super + N` Nodes, `Super + O` Orb, `Super + P` Promise, `Super + R` Print, `Super + S` Settings, `Super + T` the Terminal, `Super + V` Viz, `Super + W` Write, `Super + X` Shotgun, `Super + Z` Z.
 - `Super + 1` to `Super + 5` go to a workspace; with `Shift`, they take the window there.

@@ -5,7 +5,7 @@ priority: P1
 constraint: depth
 platforms: linux, mac, windows
 connects: [app-feel, file-format, brush-format, promise, io, app-template, docs]
-updated: 2026-11-20
+updated: 2026-11-23
 ---
 
 # Z
@@ -91,7 +91,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - **Order:** a row dragged up or down (8 px, an ink rule where it lands, Esc cancels), or Mod + ] / Mod + [ (Shift: top, bottom). Several selected move as a block.
 - **Several layers:** Move and its handles, turns, distorts and flips act on their joint bounds; the eye, Duplicate (Mod + J with nothing selected), Delete (Delete or Backspace with nothing selected, [163]; the last layer goes too, as Layer ▸ Delete's does), the blend modes and Opacity act on all of them. Painting, masks and selections stay on the current layer.
 - **Merge:** Merge down (Mod + E; Merge selected with several), Merge visible (Mod + Shift + E), Flatten image, through `zyme-format`'s own compositing. *A merge severs lineage:* Merge selected, Merge visible and Flatten leave none; Merge down keeps the lower layer's. Flatten keeps transparency. *Flatten image and Merge visible trim to the canvas* ([190]), as Photoshop's and Affinity's do: what hung off it is gone, and the merged layer lies within the canvas (Clip to canvas only hides an overhang; these discard it). Merge down and Merge selected keep the overhang, being working merges mid-collage. The trim is part of the merge's one undo step.
-- **Picking with Move:** a double-click makes the topmost visible layer showing under it (alpha over 25 of 255 after mask and opacity) the current layer, alone. A click where no layer shows puts the handles away; a press on the layer or Move again brings them back.
+- **Picking with Move:** a double-click makes the topmost visible layer showing under it (alpha over 25 of 255 after mask and opacity) the current layer, alone. A click where no layer shows puts the handles away, and while they're away Move does nothing ([385]): a click or a drag anywhere moves nothing and adds nothing to undo, and a click on the layer doesn't bring them back. A double-click on a layer, or Move again, does. Panning and zooming are as ever.
 - **Mirror:** linked twins across the canvas's centre (vertical, horizontal or both). Y switches it; Shift + Y makes the twins. While on, a gesture on a linked layer lands flipped on its twins as one undo step. *The twin is kept by flipping the result, not by mirroring the gesture, so every tool mirrors exactly without knowing.* Links are the session's, never saved.
 
 ### Selections
@@ -168,6 +168,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 - Export as PNG writes the whole canvas (#210, [139], 0.25.0).
 - Pixel-fine Noise grain (#211, [128], 0.25.1).
 - Picking with Move (#212, [129], 0.26.0).
+- Move does nothing while its handles are away (#672, [385], 0.56.1, through `zyme-canvas`).
 - Selection tools in one slot with a flyout (#213, [130], 0.27.0).
 - One Select tool on Q, its kind in the options bar, quick selection by default (#273, [166], 0.38.0).
 - Right panel restacked: Adjust always there, brightness and contrast (#214, [131], 0.28.0).

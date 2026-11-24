@@ -12,7 +12,6 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::pins::Pick;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -23,10 +22,17 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
     self as manager, ZwlrForeignToplevelManagerV1,
 };
 
-/// One window, as the taskbar needs it.
+/// One window, as the taskbar needs it ([391]: a cell for each).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Window {
+    /// Which window it is, for as long as it's open, so its cell keeps it:
+    /// here the order the compositor announced it in (the protocol gives a
+    /// handle no number), Wayfire's view id in `workspaces.rs`, the process
+    /// id for one of the shell's own children. The oldest is the lowest.
+    pub id: u64,
     pub app_id: String,
+    /// Its title, for the cell's hover tag; "" where it has none.
+    pub title: String,
     pub activated: bool,
 }
 
@@ -53,16 +59,10 @@ pub struct WindowList {
 }
 
 impl WindowList {
-    /// Focuses the oldest or the newest window of the app with this id.
-    pub fn activate(&self, app_id: &str, pick: Pick) {
+    /// Raises and focuses the window with this id, while it's open.
+    pub fn activate(&self, id: u64) {
         let windows = lock(&self.windows);
-        let mut own =
-            windows.iter().filter(|window| window.current.as_ref().is_some_and(|current| current.app_id == app_id));
-        let picked = match pick {
-            Pick::Oldest => own.next(),
-            Pick::Newest => own.next_back(),
-        };
-        if let Some(window) = picked {
+        if let Some(window) = windows.iter().find(|window| window.current.as_ref().is_some_and(|w| w.id == id)) {
             window.handle.activate(&self.seat);
             if let Err(err) = self.connection.flush() {
                 eprintln!("zyme-shell: could not reach the compositor: {err}");
@@ -97,6 +97,8 @@ impl WindowList {
 
 struct Listener {
     windows: Windows,
+    /// The id the next window announced gets.
+    next: u64,
     on_change: Box<dyn Fn(Vec<Window>) + Send>,
 }
 
@@ -118,7 +120,7 @@ pub fn watch(on_change: impl Fn(Vec<Window>) + Send + 'static) -> Option<WindowL
     let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
 
     let windows = Windows::default();
-    let mut listener = Listener { windows: Arc::clone(&windows), on_change: Box::new(on_change) };
+    let mut listener = Listener { windows: Arc::clone(&windows), next: 1, on_change: Box::new(on_change) };
     std::thread::spawn(move || {
         // Owns the manager so the subscription lives as long as the thread.
         let _manager = manager;
@@ -138,10 +140,12 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Listener {
         _: &QueueHandle<Self>,
     ) {
         if let manager::Event::Toplevel { toplevel } = event {
+            let id = listener.next;
+            listener.next += 1;
             lock(&listener.windows).push(Tracked {
                 handle: toplevel,
                 current: None,
-                pending: Window { app_id: String::new(), activated: false },
+                pending: Window { id, app_id: String::new(), title: String::new(), activated: false },
             });
         }
     }
@@ -165,6 +169,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Listener {
         let window = &mut windows[index];
         match event {
             handle::Event::AppId { app_id } => window.pending.app_id = app_id,
+            handle::Event::Title { title } => window.pending.title = title,
             handle::Event::State { state } => {
                 window.pending.activated = state
                     .as_chunks::<4>()
@@ -173,8 +178,8 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Listener {
                     .any(|bytes| u32::from_ne_bytes(*bytes) == handle::State::Activated as u32);
             }
             handle::Event::Done => {
-                // Titles change constantly and the taskbar doesn't show
-                // them, so only a real change is passed on.
+                // A `done` can confirm nothing new, so only a real change
+                // (a title's too, which the hover tag shows) is passed on.
                 if window.current.as_ref() == Some(&window.pending) {
                     return;
                 }

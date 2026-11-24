@@ -35,12 +35,12 @@ component OriginalStartButton inherits Rectangle {
     }
 }
 
-// One cell: two letters of mono, full bar height; a pin ([307]) or an app
-// with a window. The open mark is the 3px rule at the foot of the cell: a
-// short one, muted, while the app has a window here, the cell's whole
-// width in ink while that window has focus, none for a pin with no window.
-// Hover takes the line to 100%; the taskbar shows the app's name above the
-// cell. No lift, no magnification.
+// One cell: two letters of mono, full bar height; a pin ([307]) or one
+// window ([391]). The open mark is the 3px rule at the foot of the cell: a
+// short one, muted, while it has a window here, the cell's whole width in
+// ink while that window has focus, none for a pin with no window. Hover
+// takes the line to 100%; the taskbar shows the window's title (or the
+// app's name) above the cell. No lift, no magnification.
 component OriginalTaskCell inherits Rectangle {
     in property <TaskItem> item;
     callback clicked;
@@ -112,7 +112,8 @@ component OriginalScrollArrow inherits Rectangle {
 }
 
 // Full width along the foot of the screen, like a Windows taskbar: the
-// logo, the pins ([307]), then the apps with a window and no pin.
+// logo, the pins ([307]), each followed by its app's further windows, then
+// a cell for each window of the apps with no pin ([391]).
 //
 // Nothing is cut off when the cells outgrow the bar (`core/app-feel.md`
 // §3.15): they shrink together from 44px, down to 28px, where two letters
@@ -122,9 +123,9 @@ component OriginalTaskbar inherits Rectangle {
     in property <[TaskItem]> cells;
     in property <bool> start-open;
     callback start;
-    // A click on a cell that isn't a pin: its app's id.
+    // A click on a cell with a window: that window's key ([391]).
     callback activate(string);
-    // A click on a pin: its app's id.
+    // A click on a bare pin: its app's id.
     callback pin-pressed(string);
     // A right-click asking for "Show documentation" ([264]): the entry
     // (`shell/start-menu` on the logo, `shell/taskbar` anywhere else, a
@@ -154,7 +155,7 @@ component OriginalTaskbar inherits Rectangle {
     property <length> offset: clamp(root.scrolled, 0px, root.travel);
     // A screenful, in whole cells.
     property <length> page: max(1, floor(root.view / root.cell)) * root.cell;
-    // The cell under the pointer, for its name above it; -1 for none.
+    // The cell under the pointer, for its tag above it; -1 for none.
     property <int> hovered: -1;
 
     function scroll-by(distance: length) {
@@ -215,10 +216,10 @@ component OriginalTaskbar inherits Rectangle {
                     }
                 }
                 clicked => {
-                    if item.app.pinned {
-                        root.pin-pressed(item.app.id);
+                    if item.open {
+                        root.activate(item.window);
                     } else {
-                        root.activate(item.app.id);
+                        root.pin-pressed(item.app.id);
                     }
                 }
                 right-clicked(x, y) => {
@@ -261,7 +262,8 @@ component OriginalTaskbar inherits Rectangle {
         clicked => { root.scroll-by(root.page); }
     }
 
-    // The hovered cell's name, above the bar's top edge and held inside
+    // The hovered cell's tag (its window's title, or its app's name),
+    // above the bar's top edge and held inside
     // the bar's width; nothing clips it in the one-window shell, and the
     // session's surface has the headroom for it.
     if root.hovered >= 0 && root.hovered < root.count: Rectangle {
@@ -275,7 +277,7 @@ component OriginalTaskbar inherits Rectangle {
         border-color: Theme.ink;
 
         tag-label := Text {
-            text: root.cells[root.hovered].app.name;
+            text: root.cells[root.hovered].tag;
             font-size: Theme.text-sm;
             color: Theme.ink;
         }
@@ -326,12 +328,12 @@ component StartButton inherits Rectangle {
 }
 
 // One cell, 38 × 30px ([352]): the app's icon at 20px, or two letters of
-// mono where it has none ([338]); a pin ([307]) or an app with a window.
+// mono where it has none ([338]); a pin ([307]) or one window ([391]).
 // The key carries the state: a pin with no window is the bare icon at
-// 60%; one with a window a raised key; the focused one the lit key ringed
-// in ink. Hover rings a bare pin in the 22% line and takes the icon to
-// ink; the taskbar shows the app's name above the cell. No lift, no
-// magnification.
+// 60%; a cell with a window a raised key; the focused one the lit key
+// ringed in ink. Hover rings a bare pin in the 22% line and takes the icon
+// to ink; the taskbar shows the window's title (or the app's name) above
+// the cell. No lift, no magnification.
 component TaskCell inherits Rectangle {
     in property <TaskItem> item;
     callback clicked;
@@ -423,7 +425,8 @@ component ScrollArrow inherits Rectangle {
 
 // Full width along the foot of the screen, like a Windows taskbar ([352]:
 // 40px of the frame's metal, a lit top edge under the outline): the start
-// key, a rule, then the pins ([307]) and the apps with a window and no pin.
+// key, a rule, then the pins ([307]), each followed by its app's further
+// windows, and a cell for each window of the apps with no pin ([391]).
 //
 // Nothing is cut off when the cells outgrow the bar (`core/app-feel.md`
 // §3.15): they shrink together from 38px, down to 28px, where two letters
@@ -433,9 +436,9 @@ component BevelTaskbar inherits Rectangle {
     in property <[TaskItem]> cells;
     in property <bool> start-open;
     callback start;
-    // A click on a cell that isn't a pin: its app's id.
+    // A click on a cell with a window: that window's key ([391]).
     callback activate(string);
-    // A click on a pin: its app's id.
+    // A click on a bare pin: its app's id.
     callback pin-pressed(string);
     // A right-click asking for "Show documentation" ([264]): the entry
     // (`shell/start-menu` on the logo, `shell/taskbar` anywhere else, a
@@ -468,7 +471,7 @@ component BevelTaskbar inherits Rectangle {
     property <length> offset: clamp(root.scrolled, 0px, root.travel);
     // A screenful, in whole cells.
     property <length> page: max(1, floor((root.view + Metrics.task-gap) / root.pitch)) * root.pitch;
-    // The cell under the pointer, for its name above it; -1 for none.
+    // The cell under the pointer, for its tag above it; -1 for none.
     property <int> hovered: -1;
 
     function scroll-by(distance: length) {
@@ -533,10 +536,10 @@ component BevelTaskbar inherits Rectangle {
                     }
                 }
                 clicked => {
-                    if item.app.pinned {
-                        root.pin-pressed(item.app.id);
+                    if item.open {
+                        root.activate(item.window);
                     } else {
-                        root.activate(item.app.id);
+                        root.pin-pressed(item.app.id);
                     }
                 }
                 right-clicked(x, y) => {
@@ -592,7 +595,8 @@ component BevelTaskbar inherits Rectangle {
         clicked => { root.scroll-by(root.page); }
     }
 
-    // The hovered cell's name, above the bar's top edge and held inside
+    // The hovered cell's tag (its window's title, or its app's name),
+    // above the bar's top edge and held inside
     // the bar's width; nothing clips it in the one-window shell, and the
     // session's surface has the headroom for it.
     if root.hovered >= 0 && root.hovered < root.count: Rectangle {
@@ -606,7 +610,7 @@ component BevelTaskbar inherits Rectangle {
         border-color: Theme.ink;
 
         tag-label := Text {
-            text: root.cells[root.hovered].app.name;
+            text: root.cells[root.hovered].tag;
             font-size: Theme.text-sm;
             color: Theme.ink;
         }
@@ -621,9 +625,9 @@ export component Taskbar inherits Rectangle {
     in property <[TaskItem]> cells;
     in property <bool> start-open;
     callback start;
-    // A click on a cell that isn't a pin: its app's id.
+    // A click on a cell with a window: that window's key ([391]).
     callback activate(string);
-    // A click on a pin: its app's id.
+    // A click on a bare pin: its app's id.
     callback pin-pressed(string);
     // A right-click asking for "Show documentation" ([264]): the entry
     // (`shell/start-menu` on the logo, `shell/taskbar` anywhere else, a

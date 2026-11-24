@@ -95,12 +95,10 @@ pub fn canvas(toolset: Toolset) -> Canvas<Kind> {
     match toolset {
         Toolset::Full => {
             canvas.transforms = true;
-            canvas.picks = true;
             canvas.adjustments = true;
         }
         Toolset::Minimal => {
             canvas.transforms = true;
-            canvas.picks = true;
         }
         Toolset::Promise => {
             // With a selection the brushes reach only inside it; Move's
@@ -1609,9 +1607,9 @@ mod tests {
         assert_eq!(bar(Toolset::Minimal), "tool.move tool.erase tool.blur tool.smudge tool.select edit.undo edit.redo");
         // The switches of the app each is named for.
         let (full, promise, minimal) = (canvas(Toolset::Full), canvas(Toolset::Promise), canvas(Toolset::Minimal));
-        assert!(full.adjustments && full.transforms && full.picks && !full.confined);
+        assert!(full.adjustments && full.transforms && !full.confined);
         assert!(full.piece.undo_cap().is_some() && full.piece.keeps());
-        assert!(promise.confined && !promise.adjustments && !promise.picks);
+        assert!(promise.confined && !promise.adjustments);
         assert!(promise.piece.undo_cap().is_none() && !promise.piece.keeps(), "no undo, no kept poses");
         assert_eq!(promise.piece.doc.layers.len(), 1, "Promise's ground");
         assert!(!minimal.adjustments && !minimal.confined && minimal.piece.undo_cap().is_some());

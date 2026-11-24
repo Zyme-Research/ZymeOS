@@ -1,0 +1,487 @@
+// Print: a small print centre (apps/print.md). The sheet sits in the middle
+// on the dark void, drawn to proportion, the margin the printer can't reach
+// a faint inset; one picture on it, dragged to move and scaled from its
+// corners with its proportions kept. On the right, as Matte and Shotgun
+// have their options: the printers CUPS can see, the paper and which way
+// up, the picture's placing and its printed size, and the print options
+// with Print. Along the top: Open image… and the status line, which
+// follows a page sent. Files dropped on the sheet are taken in as the open
+// does. Every key-down goes to Rust (`key` in src/main.rs).
+import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+import { ZButton, ZSegmented, ZSectionHeader, ZMenu, ZMenuItem } from "@zyme/controls.slint";
+
+// One printer in the list.
+export struct PrinterRow {
+    name: string,
+    // Ready, printing, stopped (and why), or found and set up on first use.
+    state: string,
+    ready: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-xs;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+export component App inherits AppWindow {
+    title: "Print";
+    preferred-width: 1180px;
+    preferred-height: 800px;
+    rail-state: root.status;
+    rail-place: root.place-text;
+
+    // The sheet as shown, in inches: wider than tall when landscape. The
+    // margin is the same all round.
+    in property <float> sheet-width: 8.5;
+    in property <float> sheet-height: 11;
+    in property <float> margin: 0.25;
+    // The picture and where it is on the sheet, in inches from its top-left.
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <float> place-x;
+    in property <float> place-y;
+    in property <float> place-width;
+    in property <float> place-height;
+    // The printers, the one chosen, and what to say when there are none.
+    in property <[PrinterRow]> printers;
+    in property <int> printer-index: -1;
+    in property <bool> listing;
+    in property <string> printers-note;
+    // The paper: its name and size, and the sizes offered, the chosen one
+    // checked.
+    in property <string> paper-label: "Letter";
+    in property <[ZMenuItem]> papers;
+    in property <bool> landscape;
+    in property <bool> millimetres;
+    // The picture's printed size, its pixels per inch at that size, and
+    // whether that's under 150.
+    in property <string> size-text;
+    in property <string> density-text;
+    in property <bool> soft;
+    // Colour or black and white, offered only where the printer has both.
+    in property <bool> colour-offered;
+    in property <bool> colour: true;
+    in property <int> copies: 1;
+    // The printer's own quality choices, if it reports any.
+    in property <[string]> qualities;
+    in property <int> quality-index: -1;
+    in property <bool> can-print;
+    in property <bool> can-cancel;
+    in property <string> status;
+    // The rail's right-hand words: the printer and the paper.
+    in property <string> place-text;
+    in property <string> mod-name: "Ctrl";
+
+    callback open-image();
+    callback refresh();
+    callback printer-chosen(int);
+    callback paper-chosen(string);
+    callback orientation-chosen(int);
+    callback units-chosen(int);
+    callback fit();
+    callback fill();
+    callback actual();
+    callback centre();
+    // A press on the sheet, in inches, and how near a corner counts as on
+    // its handle; the drag from it; the release.
+    callback grab(float, float, float);
+    callback drag(float, float);
+    callback release();
+    callback colour-chosen(bool);
+    callback copies-changed(int);
+    callback quality-chosen(int);
+    callback print();
+    callback cancel();
+    // Whether a drag carries file paths (Rust answers), and the drop.
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(data-transfer);
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string, bool, bool) -> bool;
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text, event.modifiers.control, event.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "PRINT";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open image…";
+                        clicked => { root.open-image(); keys.focus(); }
+                    }
+                }
+                Rectangle { width: 8px; }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The sheet on the void; a picture dropped anywhere on it
+                // is taken in.
+                area := Rectangle {
+                    // A floor: room for a sheet worth seeing, and a line for
+                    // the hint to wrap in, at the window's minimum
+                    // (`core/app-feel.md` §3.15).
+                    min-width: 240px;
+                    background: Theme.pasteboard;
+                    clip: true;
+
+                    property <length> pad: 32px;
+                    // How long an inch is on screen.
+                    property <length> per-inch: max(0.1px, min((self.width - 2 * self.pad) / root.sheet-width, (self.height - 2 * self.pad) / root.sheet-height));
+                    property <length> sheet-x: (self.width - root.sheet-width * self.per-inch) / 2;
+                    property <length> sheet-y: (self.height - root.sheet-height * self.per-inch) / 2;
+                    // The picture on screen.
+                    property <length> pic-x: self.sheet-x + root.place-x * self.per-inch;
+                    property <length> pic-y: self.sheet-y + root.place-y * self.per-inch;
+                    property <length> pic-width: root.place-width * self.per-inch;
+                    property <length> pic-height: root.place-height * self.per-inch;
+                    // How near a corner a press takes its handle.
+                    property <length> reach: 8px;
+
+                    Rectangle {
+                        x: area.sheet-x;
+                        y: area.sheet-y;
+                        width: root.sheet-width * area.per-inch;
+                        height: root.sheet-height * area.per-inch;
+                        background: Theme.ground;
+                        clip: true;
+
+                        if root.has-picture: ZPicture {
+                            x: root.place-x * area.per-inch;
+                            y: root.place-y * area.per-inch;
+                            width: area.pic-width;
+                            height: area.pic-height;
+                            source: root.picture;
+                            image-fit: ImageFit.fill;
+                        }
+                        // The margin, faint: the printer prints nothing
+                        // outside it.
+                        Rectangle {
+                            x: root.margin * area.per-inch;
+                            y: root.margin * area.per-inch;
+                            width: parent.width - 2 * root.margin * area.per-inch;
+                            height: parent.height - 2 * root.margin * area.per-inch;
+                            border-width: Theme.hairline;
+                            border-color: Theme.line;
+                        }
+                    }
+                    // The sheet's edge.
+                    Rectangle {
+                        x: area.sheet-x;
+                        y: area.sheet-y;
+                        width: root.sheet-width * area.per-inch;
+                        height: root.sheet-height * area.per-inch;
+                        border-width: Theme.hairline;
+                        border-color: Theme.line;
+                    }
+
+                    if !root.has-picture: Hint {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(root.sheet-width * area.per-inch - 32px, 320px);
+                        font-size: Theme.text-sm;
+                        horizontal-alignment: center;
+                        text: "Drop a picture here, or Open image… (" + root.mod-name + "+O).";
+                    }
+
+                    // The picture's outline and its corner handles, drawn
+                    // even where it runs off the sheet.
+                    if root.has-picture: Rectangle {
+                        x: area.pic-x;
+                        y: area.pic-y;
+                        width: area.pic-width;
+                        height: area.pic-height;
+                        border-width: Theme.hairline;
+                        border-color: Theme.muted;
+                    }
+                    for corner in [{ fx: 0, fy: 0 }, { fx: 1, fy: 0 }, { fx: 0, fy: 1 }, { fx: 1, fy: 1 }]: Rectangle {
+                        visible: root.has-picture;
+                        x: area.pic-x + corner.fx * area.pic-width - self.width / 2;
+                        y: area.pic-y + corner.fy * area.pic-height - self.height / 2;
+                        width: 7px;
+                        height: 7px;
+                        background: Theme.ground;
+                        border-width: Theme.hairline;
+                        border-color: Theme.ink;
+                    }
+
+                    touch := TouchArea {
+                        property <bool> near-left: abs(self.mouse-x - area.pic-x) <= area.reach;
+                        property <bool> near-right: abs(self.mouse-x - area.pic-x - area.pic-width) <= area.reach;
+                        property <bool> near-top: abs(self.mouse-y - area.pic-y) <= area.reach;
+                        property <bool> near-bottom: abs(self.mouse-y - area.pic-y - area.pic-height) <= area.reach;
+                        property <bool> inside: self.mouse-x >= area.pic-x && self.mouse-x <= area.pic-x + area.pic-width
+                            && self.mouse-y >= area.pic-y && self.mouse-y <= area.pic-y + area.pic-height;
+                        mouse-cursor: !root.has-picture ? default
+                            : (self.near-left && self.near-top) || (self.near-right && self.near-bottom) ? nwse-resize
+                            : (self.near-right && self.near-top) || (self.near-left && self.near-bottom) ? nesw-resize
+                            : self.inside ? move : default;
+                        pointer-event(event) => {
+                            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                                root.grab((self.mouse-x - area.sheet-x) / area.per-inch, (self.mouse-y - area.sheet-y) / area.per-inch, area.reach / area.per-inch);
+                                keys.focus();
+                            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                                root.release();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.drag((self.mouse-x - self.pressed-x) / area.per-inch, (self.mouse-y - self.pressed-y) / area.per-inch);
+                            }
+                        }
+                    }
+
+                    DropArea {
+                        can-drop(event) => { return root.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+                        dropped(event) => {
+                            root.files-dropped(event.data);
+                            return DragAction.copy;
+                        }
+                    }
+                }
+                VRule { }
+
+                // The printers and the options. They scroll where the
+                // window is shorter than the column, so the window's
+                // minimum height isn't the whole column's
+                // (`core/app-feel.md` §3.15).
+                Flickable {
+                    width: 300px;
+                    min-height: 160px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        ZSectionHeader { text: "Printer"; }
+                        for printer[index] in root.printers: Rectangle {
+                            height: 30px;
+                            border-width: Theme.hairline;
+                            border-color: index == root.printer-index ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Text {
+                                    text: printer.name;
+                                    font-size: Theme.text-sm;
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                Text {
+                                    text: printer.state;
+                                    font-size: Theme.text-xs;
+                                    color: printer.ready ? Theme.muted : Theme.alarm;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    overflow: elide;
+                                    horizontal-stretch: 0;
+                                    max-width: 140px;
+                                }
+                            }
+                            row-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.printer-chosen(index); keys.focus(); }
+                            }
+                        }
+                        if root.printers-note != "": Hint {
+                            text: root.printers-note;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: root.listing ? "Looking…" : "Refresh";
+                                enabled: !root.listing;
+                                clicked => { root.refresh(); keys.focus(); }
+                            }
+                        }
+
+                        Rectangle { height: 6px; }
+                        ZSectionHeader { text: "Paper"; }
+                        HorizontalLayout {
+                            alignment: start;
+                            paper-button := ZButton {
+                                text: root.paper-label + "  ▾";
+                                clicked => { paper-menu.open(self.absolute-position.x, self.absolute-position.y + self.height); }
+                            }
+                        }
+                        ZSegmented {
+                            options: ["Portrait", "Landscape"];
+                            current: root.landscape ? 1 : 0;
+                            chosen(index) => { root.orientation-chosen(index); keys.focus(); }
+                        }
+
+                        Rectangle { height: 6px; }
+                        ZSectionHeader { text: "Picture"; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            ZButton {
+                                text: "Fit";
+                                enabled: root.has-picture;
+                                clicked => { root.fit(); keys.focus(); }
+                            }
+                            ZButton {
+                                text: "Fill";
+                                enabled: root.has-picture;
+                                clicked => { root.fill(); keys.focus(); }
+                            }
+                            ZButton {
+                                text: "Actual size";
+                                enabled: root.has-picture;
+                                clicked => { root.actual(); keys.focus(); }
+                            }
+                            ZButton {
+                                text: "Centre";
+                                enabled: root.has-picture;
+                                clicked => { root.centre(); keys.focus(); }
+                            }
+                        }
+                        if root.has-picture: Text {
+                            text: root.size-text;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                        }
+                        if root.has-picture: Text {
+                            text: root.density-text;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
+                        if root.has-picture && root.soft: Hint {
+                            text: "Under 150 pixels per inch: it may print soft.";
+                            color: Theme.alarm;
+                        }
+                        ZSegmented {
+                            options: ["in", "mm"];
+                            current: root.millimetres ? 1 : 0;
+                            chosen(index) => { root.units-chosen(index); keys.focus(); }
+                        }
+
+                        Rectangle { height: 6px; }
+                        ZSectionHeader { text: "Print"; }
+                        if root.colour-offered: ZSegmented {
+                            options: ["Colour", "Black and white"];
+                            current: root.colour ? 0 : 1;
+                            chosen(index) => { root.colour-chosen(index == 0); keys.focus(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            Label {
+                                text: "COPIES";
+                                width: 64px;
+                            }
+                            ZButton {
+                                text: "−";
+                                enabled: root.copies > 1;
+                                clicked => { root.copies-changed(root.copies - 1); keys.focus(); }
+                            }
+                            Text {
+                                text: root.copies;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: 32px;
+                            }
+                            ZButton {
+                                text: "+";
+                                enabled: root.copies < 99;
+                                clicked => { root.copies-changed(root.copies + 1); keys.focus(); }
+                            }
+                        }
+                        if root.qualities.length > 0: ZSegmented {
+                            options: root.qualities;
+                            current: root.quality-index;
+                            chosen(index) => { root.quality-chosen(index); keys.focus(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            ZButton {
+                                text: "Print";
+                                primary: true;
+                                enabled: root.can-print;
+                                clicked => { root.print(); keys.focus(); }
+                            }
+                            if root.can-cancel: ZButton {
+                                text: "Cancel";
+                                clicked => { root.cancel(); keys.focus(); }
+                            }
+                        }
+                        Hint {
+                            text: "What prints is the sheet as shown: the same place, the same size.";
+                        }
+
+                        Rectangle { height: 6px; }
+                        ZSectionHeader { text: "Keys"; }
+                        Text {
+                            text: root.mod-name + "+O  open image…\n" + root.mod-name + "+P  print\nSuper+R  open Print\ndrag  move · corner  scale";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
+                    }
+                }
+            }
+        }
+
+        // The paper sizes, under the paper's button.
+        paper-menu := ZMenu {
+            width: parent.width;
+            height: parent.height;
+            items: root.papers;
+            closed => { keys.focus(); }
+            chosen(id) => { root.paper-chosen(id); }
+        }
+    }
+}

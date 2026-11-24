@@ -273,6 +273,7 @@ mod tests {
             r#"{"title_bars": {"apps_draw": "yes"}}"#,
             r#"{"title_bars": {}}"#,
             r#"{"transparency": {"windows_blur": true}}"#,
+            r#"{"transparency": {"windows_opacity": 80}}"#,
             r#"{"theme": {"look": "original"}}"#,
             "not json",
         ] {
@@ -299,6 +300,7 @@ mod tests {
             r#""title_bars": {"apps_draw": "no"}"#,
             r#""title_bars": {}"#,
             r#""transparency": {"windows_blur": true}"#,
+            r#""transparency": {"windows_opacity": 80}"#,
         ] {
             assert!(read(&format!("{{{bevel}, {on}}}")), "{on}");
         }

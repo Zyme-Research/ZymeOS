@@ -1,0 +1,45 @@
+[package]
+name = "zyme-print"
+version = "0.1.0"
+description = "Zyme OS Print: a print centre: choose a printer and a sheet, place and size a picture on it, and print it through CUPS"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+slint.workspace = true
+zyme-app.workspace = true
+# Pictures in, as Matte and Shotgun read them: rasters, and a `.zyme` piece
+# flattened.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+zyme-format.workspace = true
+# `is_piece`, and the last printer used, kept in `print.json` beside io.json.
+zyme-io.workspace = true
+# The page handed to `lp` is a PDF written here; its picture is compressed
+# with zlib (FlateDecode). Already in the tree under `png`.
+flate2 = "1"
+# CUPS's answers come back to the UI thread.
+futures-channel.workspace = true
+
+[dev-dependencies]
+# The window driven headless in tests, and zyme-app's check that nothing is
+# cut off at the window's minimum size (`zyme_app::testing`).
+i-slint-backend-testing.workspace = true
+zyme-app = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
+# Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
+# Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
+# CUPS's command-line tools (`lpstat`, `lpoptions`, `lp`, `cancel`) are run,
+# not linked: `cups-client` carries them. The .desktop file is how the
+# shell's start menu finds it.
+[package.metadata.deb]
+depends = "$auto, cups-client, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+section = "graphics"
+assets = [
+    ["target/release/zyme-print", "usr/bin/", "755"],
+    ["zyme-print.desktop", "usr/share/applications/", "644"],
+    ["docs/print/*", "usr/share/zyme/docs/print/", "644"],
+]

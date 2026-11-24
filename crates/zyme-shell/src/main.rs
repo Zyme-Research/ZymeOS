@@ -47,7 +47,7 @@ use futures_core::Stream;
 
 use apps::AppInfo;
 use desktop::{Icons, Open};
-use pins::{Bar, Pick, Press};
+use pins::{Bar, Press};
 use power::{Power, Step};
 use toplevels::{Window, WindowList};
 use workspaces::Workspaces;
@@ -69,16 +69,21 @@ const FILES_APP: &str = "zyme-files";
 /// Without a compositor to ask, the shell tracks the processes it starts.
 #[cfg(not(target_os = "linux"))]
 mod toplevels {
+    /// One window: here, one of the shell's children ([391]).
     #[derive(Debug, Clone, PartialEq)]
     pub struct Window {
+        /// The child's process id.
+        pub id: u64,
         pub app_id: String,
+        /// Always "": the shell knows no title for a child.
+        pub title: String,
         pub activated: bool,
     }
 
     pub struct WindowList;
 
     impl WindowList {
-        pub fn activate(&self, _app_id: &str, _pick: super::Pick) {}
+        pub fn activate(&self, _id: u64) {}
         pub fn close_all(&self, _except: &str) {}
         pub fn open(&self, _except: &str) -> usize {
             0
@@ -104,7 +109,7 @@ mod workspaces {
 
     impl Workspaces {
         pub fn switch(&self, _index: usize) {}
-        pub fn activate(&self, _app_id: &str, _pick: super::Pick) {}
+        pub fn activate(&self, _id: u64) {}
     }
 
     pub fn watch(_on_change: impl Fn(Shown) + Send + 'static) -> Option<Workspaces> {
@@ -158,7 +163,12 @@ fn foreign_entry(app_id: &str) -> AppEntry {
 fn crossing(windows: &[Window]) -> ModelRc<OpenWindow> {
     let windows: Vec<OpenWindow> = windows
         .iter()
-        .map(|window| OpenWindow { id: window.app_id.as_str().into(), focused: window.activated })
+        .map(|window| OpenWindow {
+            id: window.app_id.as_str().into(),
+            window: window.id.to_string().into(),
+            title: window.title.as_str().into(),
+            focused: window.activated,
+        })
         .collect();
     ModelRc::new(VecModel::from(windows))
 }
@@ -764,36 +774,33 @@ impl Shell {
         }
     }
 
-    // With the window list, the compositor moves focus and reports it back;
-    // without it, the rule just moves, to the oldest or the newest process
-    // of the app that the shell started.
-    fn activate(&self, id: &SharedString, pick: Pick) {
+    /// A click on a cell with a window ([391]): that window, the one the
+    /// cell stands for, is raised and focused, never another of its app's.
+    /// With the compositor to ask, it moves focus and reports it back;
+    /// without it, the rule just moves to that process of the shell's. A
+    /// click on the focused window's own cell asks again, which changes
+    /// nothing.
+    fn activate(&self, window: u64) {
         match (&self.workspaces, &self.windows) {
-            (Some(workspaces), _) => workspaces.activate(id, pick),
-            (None, Some(windows)) => windows.activate(id, pick),
+            (Some(workspaces), _) => workspaces.activate(window),
+            (None, Some(windows)) => windows.activate(window),
             (None, None) => {
-                let children = self.children.borrow();
-                let mut own = children.iter().filter(|(app, _)| app == id).map(|(_, child)| child.id());
-                let found = match pick {
-                    Pick::Oldest => own.next(),
-                    Pick::Newest => own.next_back(),
-                };
-                drop(children);
-                if found.is_some() {
-                    self.focused.set(found);
+                let found = self.children.borrow().iter().any(|(_, child)| u64::from(child.id()) == window);
+                if found {
+                    self.focused.set(u32::try_from(window).ok());
                     self.follow_children();
                 }
             }
         }
     }
 
-    /// A click on a pin ([307]): its app's window is raised when it has one
-    /// here (the pin's own, its oldest), and the app is started, as the
-    /// start menu starts it, when it has none.
+    /// A click on a bare pin ([307]): the app is started, as the start menu
+    /// starts it; were a window of it here since the cell was drawn, that
+    /// (its oldest, the pin's own) is raised instead.
     fn press_pin(&self, id: &SharedString) {
         let press = self.bar.borrow().press(id);
         match press {
-            Press::Raise => self.activate(id, Pick::Oldest),
+            Press::Raise(window) => self.activate(window),
             Press::Start => self.launch(id),
         }
     }
@@ -861,8 +868,15 @@ impl Shell {
     }
 
     fn windows_changed(&self, windows: &ModelRc<OpenWindow>) {
-        let windows =
-            windows.iter().map(|window| Window { app_id: window.id.to_string(), activated: window.focused }).collect();
+        let windows = windows
+            .iter()
+            .map(|window| Window {
+                id: window.window.parse().unwrap_or_default(),
+                app_id: window.id.to_string(),
+                title: window.title.to_string(),
+                activated: window.focused,
+            })
+            .collect();
         if self.bar.borrow_mut().set_windows(windows) {
             self.show_taskbar();
         }
@@ -965,15 +979,20 @@ impl Shell {
     }
 
     /// The fallback taskbar: every live process the shell started stands
-    /// for a window, in launch order, the rule under the one last started
-    /// or clicked.
+    /// for a window and has a cell of its own ([391]), in launch order, the
+    /// rule under the one last started or clicked.
     fn follow_children(&self) {
         let focused = self.focused.get();
         let windows: Vec<Window> = self
             .children
             .borrow()
             .iter()
-            .map(|(id, child)| Window { app_id: id.to_string(), activated: Some(child.id()) == focused })
+            .map(|(id, child)| Window {
+                id: u64::from(child.id()),
+                app_id: id.to_string(),
+                title: String::new(),
+                activated: Some(child.id()) == focused,
+            })
             .collect();
         if !windows.iter().any(|window| window.activated) {
             self.focused.set(None);
@@ -1063,7 +1082,11 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_desktop_rename_cancel(move || with(&shell, Shell::cancel_rename));
             let shell = Rc::downgrade(self);
-            state.on_activate(move |id| with(&shell, |shell| shell.activate(&id, Pick::Newest)));
+            state.on_activate(move |window| {
+                if let Ok(window) = window.parse() {
+                    with(&shell, |shell| shell.activate(window));
+                }
+            });
             let shell = Rc::downgrade(self);
             state.on_pin_pressed(move |id| with(&shell, |shell| shell.press_pin(&id)));
             let shell = Rc::downgrade(self);

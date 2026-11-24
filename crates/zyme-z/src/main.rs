@@ -317,9 +317,6 @@ impl Studio {
         let mut canvas = Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT);
         // Move turns and distorts the layer too ([90]).
         canvas.transforms = true;
-        // A double-click picks the layer under it, and a click off every
-        // layer puts the handles away ([129]).
-        canvas.picks = true;
         // Blur, Noise and HSV adjustment layers ([133]), and a `.zyme`
         // opened onto an empty canvas keeps them live.
         canvas.adjustments = true;

@@ -33,13 +33,15 @@ export global ShellState {
     in property <int> battery-percent;
     in property <bool> battery-charging;
     in property <bool> battery-low;
-    // The taskbar's cells ([307]): the pinned apps that are installed, in
-    // the order pinned, each open or not; then the apps with a window and
-    // no pin, in order of appearance, and a pinned app's further windows.
-    // Each says whether its window holds the keyboard.
+    // The taskbar's cells, one for each window ([391]): the pinned apps
+    // that are installed, in the order pinned ([307]), each its bare icon
+    // or its oldest window, its further windows each a cell directly
+    // after it; then each window of the apps with no pin, an app's
+    // together, in the order they opened. Each says whether its window
+    // holds the keyboard.
     in property <[TaskItem]> taskbar;
-    // A pin clicked: Rust raises the app's window when it has one here,
-    // and starts the app when it has none.
+    // A bare pin clicked: Rust starts the app (or raises its oldest
+    // window, were one opened since).
     callback pin-pressed(string);
     // "Pin to taskbar" (true) or "Unpin from taskbar" (false) chosen for
     // the app with this id: Rust writes `settings.json`'s `taskbar` area,
@@ -63,6 +65,8 @@ export global ShellState {
     // Asks Rust to open or close the start menu everywhere.
     callback set-start-open(bool);
     callback launch(string);
+    // A cell with a window clicked: Rust raises and focuses that window,
+    // by the key the cell carries (`TaskItem.window`), and no other.
     callback activate(string);
     callback query-changed(string);
     // "Show documentation" chosen ([264]): opens Docs at this entry

@@ -102,21 +102,31 @@ export struct AppEntry {
     pinned: bool,
 }
 
-// One cell of the taskbar ([307]): a pin, with or without a window, or an
-// app that has a window and no pin (or a pinned app's further windows).
+// One cell of the taskbar, one for each window ([391]): a pin ([307]),
+// bare or its app's oldest window, or one window of an app (a pinned
+// app's further windows, or an app with no pin).
 export struct TaskItem {
     app: AppEntry,
-    // It has a window (on this workspace, in the session): a pin's click
-    // raises it; an unpinned cell always has one.
+    // The window it stands for, as Rust keys it (`activate` takes it back);
+    // "" for a bare pin.
+    window: string,
+    // What the hover tag says: the window's title, shortened, or the app's
+    // name where it has none (and for a bare pin).
+    tag: string,
+    // It has a window (on this workspace, in the session): a click raises
+    // that one; a cell that isn't a pin always has one.
     open: bool,
     // That window holds the keyboard.
     focused: bool,
 }
 
 // One window as the compositor lists it, on its way from the listener's
-// thread to the shell's state: its app's id, and whether it has focus.
+// thread to the shell's state: its app's id, its own key and title, and
+// whether it has focus.
 export struct OpenWindow {
     id: string,
+    window: string,
+    title: string,
     focused: bool,
 }
 

@@ -4162,7 +4162,6 @@ fn a_merge_ends_twins_and_kept_poses() {
 /// And an opaque 100 px one at (700, 700) on top, current.
 fn picking() -> Studio {
     let mut studio = new_studio();
-    studio.picks = true;
     let square = |name: &str, pixels: RgbaImage, studio: &mut Studio| {
         studio.piece.place(name.to_owned(), pixels, String::new());
         let layer = studio.piece.layer_mut().expect("placed");
@@ -4235,9 +4234,9 @@ fn a_double_click_picks_the_layer_under_it() {
 
 /// A click where no layer shows hides the handles, the layer staying
 /// current; a click on a layer that isn't current doesn't (the first
-/// of a double-click). A press on the current layer's pixels, or
-/// taking Move up again, brings them back, and a drag from nowhere
-/// still moves the layer.
+/// of a double-click). A press on the current layer's pixels doesn't
+/// bring them back ([385]); a double-click on a layer, or taking Move up
+/// again, does. With them showing, a drag from nowhere moves the layer.
 #[test]
 fn a_click_off_every_layer_hides_the_handles() {
     let mut studio = picking();
@@ -4249,26 +4248,60 @@ fn a_click_off_every_layer_hides_the_handles() {
         assert!(studio.grips().is_none() && studio.nodes().is_empty() && studio.corners().is_empty());
         assert_eq!(studio.piece.current(), Some(4), "the layer stays current");
         click(&mut studio, (750.0, 750.0));
-        assert!(!studio.handles_hidden(), "a press on its pixels brings them back");
+        assert!(studio.handles_hidden(), "a click on its pixels leaves them away");
+        assert!(double_click(&mut studio, (750.0, 750.0)));
+        assert!(!studio.handles_hidden(), "a double-click on it brings them back");
     }
     click(&mut studio, (600.0, 300.0));
     assert!(studio.choose_tool(Kind::Move), "Move again");
     assert!(!studio.handles_hidden());
-    // A drag from the paper moves the layer, handles and all.
+    // Showing, a drag from the paper moves the layer, handles and all.
     stroke(&mut studio, (600.0, 300.0), (640.0, 300.0));
     assert!(!studio.handles_hidden(), "a drag isn't a click");
     assert_eq!(studio.piece.layer_rect(), Rect::sized(740, 700, 100, 100));
-    // Hidden, a press where a handle was is a move, not a resize.
+}
+
+/// With Move's handles put away, Move does nothing ([385], the author's
+/// ruling of 23 November 2026): a click or a drag, from the paper, the
+/// layer's pixels or where a handle was, moves, resizes and turns
+/// nothing and makes no undo step. Panning still works; with the handles
+/// shown again, Move is as it was.
+#[test]
+fn move_does_nothing_while_its_handles_are_away() {
+    let mut studio = picking().with_undo(Cap::DEFAULT);
+    studio.transforms = true;
     click(&mut studio, (600.0, 300.0));
-    stroke(&mut studio, (740.0, 700.0), (750.0, 700.0));
-    assert_eq!(studio.piece.layer_rect(), Rect::sized(750, 700, 100, 100), "moved, not resized");
-    // Without `picks` (Promise), Move is as it was.
-    let mut studio = picking();
-    studio.picks = false;
-    click(&mut studio, (600.0, 300.0));
-    assert!(!studio.handles_hidden());
-    assert!(!double_click(&mut studio, (300.0, 300.0)));
-    assert_eq!(studio.piece.current(), Some(4));
+    assert!(studio.handles_hidden());
+    assert!(!studio.piece.can_undo(), "a click is no step");
+    let layers = |studio: &Studio| {
+        let layers = studio.piece.doc.layers.iter();
+        layers.map(|l| (l.props.x, l.props.y, l.pixels().dimensions())).collect::<Vec<_>>()
+    };
+    let before = layers(&studio);
+    // The paper, the layer's pixels, a corner handle, just outside it.
+    for from in [(600.0, 300.0), (750.0, 750.0), (700.0, 700.0), (690.0, 690.0)] {
+        assert_eq!(studio.press(from.0, from.1), Pressed::Missed, "{from:?}");
+        assert!(!studio.pressing());
+        studio.drag(from.0 + 40.0, from.1 + 30.0);
+        assert!(!studio.release());
+        assert_eq!(layers(&studio), before, "{from:?}: nothing moved");
+        assert!(studio.handles_hidden(), "{from:?}: the handles stay away");
+    }
+    assert!(!studio.piece.can_undo(), "nothing to take back");
+    // The view still pans, with Space held.
+    let origin = studio.camera.origin();
+    studio.hand.key(NavKey::Space, true);
+    assert_eq!(studio.pointer_down(400.0, 400.0, false), None, "a pan");
+    studio.pointer_moved(450.0, 420.0);
+    studio.pointer_up();
+    studio.hand.key(NavKey::Space, false);
+    assert_ne!(studio.camera.origin(), origin, "panned");
+    assert_eq!(layers(&studio), before);
+    // Shown again by a double-click, a drag moves the layer, one step.
+    assert!(double_click(&mut studio, (750.0, 750.0)));
+    stroke(&mut studio, (750.0, 750.0), (790.0, 750.0));
+    assert_eq!(studio.piece.layer_rect(), Rect::sized(740, 700, 100, 100));
+    assert!(studio.piece.can_undo());
 }
 
 /// A studio for adjustment layers ([133]): 400 × 300, undo on,

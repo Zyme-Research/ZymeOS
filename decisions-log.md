@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-11-23 — the taskbar shows one cell for each window; Move does nothing without handles
+
+*Two author rulings of 23 November 2026, from a booted session. [391] (#678) replaces the 13 October 2026 line "One cell per app" and [307]'s single shared cell for a pinned app's further windows. [385] (#672) extends [129] (#212).*
+
+- **[decided]** **Every window gets its own taskbar cell,** and a click raises that cell's own window. An app's cells sit together in the order its windows opened; a pinned app's pin is its oldest window and each further window gets a cell after it; the hover tag shows the window's title. *Two Terminal windows shared one cell, and a click picked one with no way to tell which.* → `core/shell.md`
+- **[decided]** **With Move and no layer's handles showing, a click or a drag changes nothing.** Handles show on a double-click on a layer. The rule is `zyme-canvas`'s own, with no per-app switch (`picks` is gone), so Z, Promise, Deck and Impress all follow it. *Move is also the tool in hand when nothing is happening, so with nothing selected it must do nothing.* → `core/canvas.md`
+
+---
+
 ## 2026-11-22 — Gallery keeps its own window and draws the desktop's look itself
 
 *The author's issue [383] (#663), on the ruling of 21 November 2026 that performance comes before matched chrome unless a way exists that isn't a trade-off. Replaces the route of [364] (#629, Gallery into Slint) and the experiment [370] (#647); #629, #645 and #650 are left for the author to close.*

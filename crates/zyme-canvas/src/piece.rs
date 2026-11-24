@@ -2706,8 +2706,9 @@ impl Piece {
 
     /// The topmost layer that shows at (`x`, `y`) on the canvas
     /// (`shows_at`), by index; none where only the paper or the pasteboard
-    /// is. A double-click with Move picks it ([129]).
-    pub(crate) fn layer_at(&self, x: f32, y: f32) -> Option<usize> {
+    /// is. A double-click with Move picks it ([129]); Promise asks it
+    /// first, so only its picture in hand is picked ([385]).
+    pub fn layer_at(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.doc.layers.len()).rev().find(|&index| self.shows_at(index, x, y))
     }
 

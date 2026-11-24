@@ -18,9 +18,10 @@
 //! - `window-rules/get-focused-output` and `window-rules/list-views` are that
 //!   read: the output's current workspace, its grid and size, and every view
 //!   with its geometry, relative to the current workspace (Wayfire lays the
-//!   other workspaces out beside it, a screen apart);
+//!   other workspaces out beside it, a screen apart), its id and its title;
 //! - `vswitch/set-workspace` switches (a top-bar cell clicked), and
-//!   `window-rules/focus-view` focuses a window (a taskbar cell clicked).
+//!   `window-rules/focus-view` raises and focuses a window by its id (a
+//!   taskbar cell clicked: each cell is one view, [391]).
 //!
 //! Where there's no socket (Hyprland on the dev host, the window shape, the
 //! contained world) `watch` returns `None` and the taskbar keeps to the
@@ -37,7 +38,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::pins::Pick;
 use crate::toplevels::Window;
 
 /// How many workspaces the session has: the base config's `vwidth`.
@@ -64,6 +64,11 @@ const EVENTS: [&str; 9] = [
     "output-removed",
 ];
 
+/// A window's new title, for its cell's hover tag ([391]). Asked for apart
+/// from `EVENTS`: were this Wayfire's `ipc-rules` without it, the watch is
+/// made again without it, and a title is read with the next of the others.
+const TITLE_EVENT: &str = "view-title-changed";
+
 /// What the bar and the taskbar show.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
@@ -80,6 +85,7 @@ pub struct Shown {
 struct View {
     id: u64,
     app_id: String,
+    title: String,
     activated: bool,
     /// From 0; `None` for a sticky view, which is on all of them.
     workspace: Option<usize>,
@@ -120,6 +126,7 @@ impl Desk {
                 Some(View {
                     id: view.get("id")?.as_u64()?,
                     app_id: view.get("app-id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                    title: view.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
                     activated: view.get("activated").and_then(Value::as_bool).unwrap_or(false),
                     workspace: (!sticky).then(|| usize::try_from(column).unwrap_or(0)),
                 })
@@ -138,22 +145,22 @@ impl Desk {
         let mut here: Vec<&View> =
             self.views.iter().filter(|view| view.workspace.is_none_or(|w| w == self.current)).collect();
         here.sort_by_key(|view| view.id);
-        let windows =
-            here.iter().map(|view| Window { app_id: view.app_id.clone(), activated: view.activated }).collect();
+        let windows = here
+            .iter()
+            .map(|view| Window {
+                id: view.id,
+                app_id: view.app_id.clone(),
+                title: view.title.clone(),
+                activated: view.activated,
+            })
+            .collect();
         Shown { current: self.current, occupied, windows }
     }
 
-    /// The oldest or the newest window of `app_id` on the current workspace.
-    fn window(&self, app_id: &str, pick: Pick) -> Option<u64> {
-        let own = self
-            .views
-            .iter()
-            .filter(|view| view.app_id == app_id && view.workspace.is_none_or(|w| w == self.current))
-            .map(|view| view.id);
-        match pick {
-            Pick::Oldest => own.min(),
-            Pick::Newest => own.max(),
-        }
+    /// Whether view `id` is a window on the current workspace, as its cell
+    /// was drawn from: one closed or moved away since is left alone.
+    fn here(&self, id: u64) -> bool {
+        self.views.iter().any(|view| view.id == id && view.workspace.is_none_or(|w| w == self.current))
     }
 }
 
@@ -229,10 +236,10 @@ impl Workspaces {
         self.request("vswitch/set-workspace", json!({ "x": index, "y": 0, "output-id": output }));
     }
 
-    /// Focuses the oldest or the newest window of the app with this id on
-    /// the current workspace.
-    pub fn activate(&self, app_id: &str, pick: Pick) {
-        if let Some(id) = lock(&self.desk).window(app_id, pick) {
+    /// Raises and focuses view `id`, a cell's own window ([391]), while
+    /// it's on the current workspace.
+    pub fn activate(&self, id: u64) {
+        if lock(&self.desk).here(id) {
             self.request("window-rules/focus-view", json!({ "id": id }));
         }
     }
@@ -252,6 +259,16 @@ impl Workspaces {
     }
 }
 
+/// Subscribes `stream` to `EVENTS` and a title's change, or to `EVENTS`
+/// alone where Wayfire refuses that one.
+fn subscribe(stream: &mut (impl Read + Write)) -> io::Result<()> {
+    let mut events = EVENTS.to_vec();
+    events.push(TITLE_EVENT);
+    call(stream, "window-rules/events/watch", json!({ "events": events }))
+        .or_else(|_| call(stream, "window-rules/events/watch", json!({ "events": EVENTS })))
+        .map(drop)
+}
+
 /// Starts following the workspaces, or returns `None` where Wayfire's IPC
 /// isn't there. `on_change` runs on the follower's thread with what to show,
 /// once at the start and whenever it changes.
@@ -260,7 +277,7 @@ pub fn watch(on_change: impl Fn(Shown) + Send + 'static) -> Option<Workspaces> {
     let started = (|| {
         let mut events = connect(&socket)?;
         events.set_read_timeout(Some(PATIENCE))?;
-        call(&mut events, "window-rules/events/watch", json!({ "events": EVENTS }))?;
+        subscribe(&mut events)?;
         // Events come when they come.
         events.set_read_timeout(None)?;
         let mut reads = connect(&socket)?;
@@ -355,24 +372,78 @@ mod tests {
         assert_eq!(shown.occupied, [true, true, false, false, true]);
         assert_eq!(app_ids(&shown), ["foot", "zyme-write"], "the current workspace's, oldest first");
         assert!(shown.windows[0].activated);
-        assert_eq!(desk.window("zyme-z", Pick::Newest), None, "Z is on another workspace");
-        assert_eq!(desk.window("foot", Pick::Newest), Some(3));
+        assert!(!desk.here(7), "Z is on another workspace");
+        assert!(desk.here(3));
     }
 
-    /// A pin raises its app's oldest window here, an ordinary cell the
-    /// newest ([307]); a window on another workspace is neither.
+    /// Each of an app's windows here is one, by its view id and with its
+    /// title ([391]), so each gets a cell of its own; one on another
+    /// workspace is none of them.
     #[test]
-    fn a_cell_picks_the_oldest_or_the_newest_window_here() {
-        let views = json!([
-            view(8, "zyme-files", 300, false),
-            view(4, "zyme-files", 200, true),
-            view(2, "zyme-files", 1920 + 100, false),
-            view(6, "zyme-files", 500, false),
-        ]);
+    fn each_window_here_is_its_own_view_with_its_title() {
+        let mut first = view(4, "foot", 200, false);
+        first["title"] = json!("~/Zyme");
+        let mut second = view(8, "foot", 300, true);
+        second["title"] = json!("htop");
+        let views = json!([second, view(2, "foot", 1920 + 100, false), first]);
         let desk = Desk::read(&output(0), &views).expect("a desk");
-        assert_eq!(desk.window("zyme-files", Pick::Oldest), Some(4), "not the one on the next workspace");
-        assert_eq!(desk.window("zyme-files", Pick::Newest), Some(8));
-        assert_eq!(desk.window("zyme-look", Pick::Oldest), None);
+        let windows = desk.shown().windows;
+        let seen: Vec<_> = windows.iter().map(|w| (w.id, w.title.as_str(), w.activated)).collect();
+        assert_eq!(seen, [(4, "~/Zyme", false), (8, "htop", true)], "oldest first, not the next workspace's");
+        assert!(desk.here(4) && desk.here(8) && !desk.here(2) && !desk.here(99));
+
+        // Through the bar: two cells, each carrying its own view.
+        let mut bar = crate::pins::Bar::default();
+        bar.set_windows(windows);
+        let cells: Vec<_> = bar.cells(&[]).iter().map(|c| (c.window.to_string(), c.tag.to_string())).collect();
+        assert_eq!(cells, [("4".to_owned(), "~/Zyme".to_owned()), ("8".to_owned(), "htop".to_owned())]);
+    }
+
+    /// A cell clicked asks Wayfire to focus its own view, by id, and no
+    /// other; a view gone from here is left alone.
+    #[test]
+    fn a_cell_raises_its_own_view() {
+        let dir = std::env::temp_dir().join(format!("zyme-shell-focus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let socket = dir.join("wayfire.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        let views = json!([view(4, "foot", 200, true), view(8, "foot", 300, false), view(2, "foot", 1920, false)]);
+        let desk = Desk::read(&output(0), &views).expect("a desk");
+        let workspaces = Workspaces { socket, desk: Shared::new(Mutex::new(desk)) };
+
+        workspaces.activate(2);
+        workspaces.activate(8);
+        let (mut end, _) = listener.accept().expect("the shell connects");
+        let request = receive(&mut end).expect("a request");
+        send(&mut end, &json!({ "result": "ok" })).expect("answered");
+        assert_eq!(request["method"], "window-rules/focus-view");
+        assert_eq!(request["data"]["id"], 8, "the second foot's own view, not the first's");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The watch asks for a title's change too, and asks again without it
+    /// where Wayfire doesn't know that event.
+    #[test]
+    fn the_watch_asks_for_titles_where_wayfire_has_them() {
+        for knows_titles in [true, false] {
+            let (mut shell, compositor) = UnixStream::pair().expect("a pair");
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let log = Arc::clone(&asked);
+            wayfire(compositor, move |_, data| {
+                let events = data["events"].as_array().cloned().unwrap_or_default();
+                let titled = events.contains(&json!(TITLE_EVENT));
+                log.lock().expect("log").push(titled);
+                if titled && !knows_titles {
+                    json!({ "error": "Event not found: \"view-title-changed\"" })
+                } else {
+                    json!({ "result": "ok" })
+                }
+            });
+            subscribe(&mut shell).expect("subscribed");
+            let asked = asked.lock().expect("log").clone();
+            assert_eq!(asked, if knows_titles { vec![true] } else { vec![true, false] });
+        }
     }
 
     #[test]

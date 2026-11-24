@@ -593,6 +593,38 @@ mod tests {
         assert!(blur.contains("\nmethod = kawase\n"), "{blur}");
     }
 
+    /// [386] (#673): the first opacity change and the first blur toggle, on
+    /// settings with no `"transparency"` area yet, in either look, leave
+    /// Wayfire's `[decoration]` and the title-bar switch as they were: the
+    /// opacity writes nothing Wayfire reads, the blur only `[core] plugins`.
+    #[test]
+    fn the_first_transparency_change_leaves_every_title_bar_as_it_was() {
+        use crate::theme::Look;
+        for look in [Look::Original, Look::TightBevel] {
+            let mut settings = Settings::default();
+            let mut theme = Theme::default();
+            theme.set_look(look);
+            settings.set_area(crate::theme::AREA, &theme).expect("serialise");
+            let before = generate(BASE, &settings);
+            let own = |settings: &Settings| TitleBars::read(settings).own(Theme::read(settings).look());
+            let own_before = own(&settings);
+
+            let mut transparency = Transparency::default();
+            transparency.set_windows(80.0);
+            settings.set_area(crate::transparency::AREA, &transparency).expect("serialise");
+            assert_eq!(generate(BASE, &settings), before, "{look:?}: the opacity alone writes nothing Wayfire reads");
+            assert_eq!(own(&settings), own_before, "{look:?}: the switch resolves as before");
+
+            transparency.set_blur(true);
+            settings.set_area(crate::transparency::AREA, &transparency).expect("serialise");
+            let blurred = generate(BASE, &settings);
+            assert_eq!(section(&blurred, "decoration"), section(&before, "decoration"), "{look:?}");
+            assert_eq!(section(&blurred, "workarounds"), section(&before, "workarounds"), "{look:?}");
+            assert!(plugins(&blurred).contains(&"decoration"), "{look:?}: decoration stays loaded");
+            assert_eq!(own(&settings), own_before, "{look:?}");
+        }
+    }
+
     #[test]
     fn the_own_title_bars_switch_turns_wayfires_bar_off_for_the_apps_only() {
         let switched = |on: bool| {

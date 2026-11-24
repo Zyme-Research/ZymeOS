@@ -471,6 +471,18 @@ impl Studio {
         }
     }
 
+    /// Move's double-click at the screen point (`x`, `y`) ([129], [385]):
+    /// on the picture in hand it shows its handles again, which a click
+    /// off every picture put away, and with them put away Move does
+    /// nothing (`zyme-canvas`'s rule). Never on the ground: it stays
+    /// underneath, never current while a picture is in hand. True if the
+    /// handles came back.
+    fn double_click(&mut self, x: f32, y: f32) -> bool {
+        let (cx, cy) = self.canvas.camera.to_canvas(x, y);
+        let on_hand = self.in_hand() && self.canvas.piece.layer_at(cx, cy) == Some(1);
+        on_hand && self.canvas.double_click(x, y)
+    }
+
     /// A press on the canvas at (`x`, `y`), for the tool in hand.
     #[cfg(test)]
     fn press(&mut self, x: f32, y: f32) {
@@ -2637,6 +2649,19 @@ fn main() -> Result<(), slint::PlatformError> {
             show_size(&app, &s.canvas);
         });
     }
+    {
+        // Move's double-click on the picture in hand shows its handles
+        // again ([129], [385]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.global::<CanvasState>().on_double_clicked(move |x, y| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.double_click(x, y) {
+                redraw(&app, &mut s.canvas);
+                show(&app, &s);
+            }
+        });
+    }
     // The view's own callbacks (a drag's move, zoom, its size, the
     // navigation keys going up, focus loss) and Shift and Alt held.
     wire_canvas(&app, &studio);
@@ -3595,6 +3620,42 @@ mod tests {
         studio.land("noisy".to_owned(), pixels.clone(), String::new());
         assert!(studio.choose_tool(Tool::Move));
         (studio, pixels)
+    }
+
+    /// A click off the picture in hand puts Move's handles away, and then
+    /// Move does nothing ([385], `zyme-canvas`'s rule): a drag on the
+    /// picture leaves it where it was and the piece as it was. A
+    /// double-click on the picture shows them again, and a drag moves it.
+    #[test]
+    fn move_does_nothing_while_its_handles_are_away() {
+        let (mut studio, _) = noisy_in_hand();
+        let rect = studio.canvas.piece.layer_rect();
+        let centre = ((rect.x0 + 150) as f32, (rect.y0 + 120) as f32);
+        let (sx, sy) = studio.canvas.camera.to_screen(centre.0, centre.1);
+        let drag = |studio: &mut Studio, by: f32| {
+            studio.pointer_down(sx, sy, false);
+            studio.canvas.pointer_moved(sx + by / 2.0, sy);
+            studio.canvas.pointer_moved(sx + by, sy);
+            studio.pointer_up();
+        };
+        // The pasteboard, left of the canvas.
+        let (px, py) = studio.canvas.camera.to_screen(-40.0, centre.1);
+        studio.pointer_down(px, py, false);
+        studio.pointer_up();
+        assert!(studio.canvas.grips().is_none(), "the handles are put away");
+        let unsaved = studio.canvas.piece.unsaved;
+        let before = zyme_format::flatten(&studio.canvas.piece.doc);
+        drag(&mut studio, 60.0);
+        assert_eq!(studio.canvas.piece.layer_rect(), rect, "the picture stays");
+        assert!(zyme_format::flatten(&studio.canvas.piece.doc) == before, "the piece is untouched");
+        assert_eq!(studio.canvas.piece.unsaved, unsaved);
+        assert!(studio.canvas.grips().is_none(), "a press doesn't show them");
+        assert!(!studio.double_click(px, py), "nothing there");
+        assert!(studio.double_click(sx, sy));
+        assert!(studio.canvas.grips().is_some(), "a double-click on the picture shows them");
+        drag(&mut studio, 60.0);
+        let moved = studio.canvas.piece.layer_rect();
+        assert_eq!((moved.x0, moved.y0), (rect.x0 + 60, rect.y0), "shown, a drag moves it");
     }
 
     /// Turns the picture in hand by `degrees` from a press 20 screen px

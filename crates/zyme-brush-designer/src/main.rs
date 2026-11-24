@@ -1011,6 +1011,68 @@ mod tests {
         zyme_app::testing::assert_fits_at_minimum(&app);
     }
 
+    /// The STACK panel fits its width ([384]): the panel is its 380px, and
+    /// every step's card, the ADD A STEP rows and all they hold are placed
+    /// inside it, with every kind of source and step, in both looks, so the
+    /// stack never scrolls sideways. A row that needs more than the panel
+    /// either widens it or runs past its right edge, and fails here.
+    #[test]
+    fn the_stack_panel_fits_its_width() {
+        use i_slint_backend_testing::ElementHandle;
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let steps = || ["levels", "threshold", "blur", "invert", "warp", "combine"].into_iter().filter_map(Op::new);
+        let image =
+            |file: &str| Source::Image { file: file.into(), vignette: 0.3, scale: 1.0, offset_x: 0.0, offset_y: 0.0 };
+        let long = "/a folder/a picture with a very long name that runs on and on past its card.png";
+        let recipes = [
+            ("an image source, no file yet", image(""), Source::noise()),
+            ("an image source with a long name", image(long), Source::noise()),
+            ("a noise source", Source::noise(), image(long)),
+            ("a shape source", Source::shape(), Source::shape()),
+        ];
+        for look in [zyme_app::look::Look::Original, zyme_app::look::Look::TightBevel] {
+            zyme_app::look::show(&app, look);
+            for (case, source, combined) in &recipes {
+                let mut recipe = Recipe::new();
+                recipe.source = source.clone();
+                recipe.steps = steps().collect();
+                // A combine step of each source kind: its card carries its
+                // source's choices and, for an image, its file row.
+                recipe.steps.push(Op::Combine { mode: Mode::Screen, source: combined.clone() });
+                app.set_cards(ModelRc::new(VecModel::from(cards::cards(&recipe))));
+                // A window tall enough to show the whole stack, where every card is
+                // walked, and at its minimum, where the panel keeps its width (and
+                // only the cards the short stack shows are walked).
+                for (size, cards_walked) in
+                    [(slint::LogicalSize::new(1180.0, 4000.0), 300), (zyme_app::testing::minimum_size(&app), 0)]
+                {
+                    app.window().set_size(size);
+                    let panel = ElementHandle::find_by_element_id(&app, "App::recipe").next().expect("the panel");
+                    let left = panel.absolute_position().x;
+                    let right = left + panel.size().width;
+                    // The column widens rather than cut a row off; it
+                    // shouldn't have to.
+                    assert_eq!(panel.size().width, 380.0, "{look:?}, {case}, at {size:?}: the panel's width");
+                    let mut seen = 0;
+                    for element in panel.query_descendants().find_all() {
+                        let x = element.absolute_position().x;
+                        let width = element.size().width;
+                        seen += 1;
+                        assert!(
+                            x >= left - 0.5 && x + width <= right + 0.5,
+                            "{look:?}, {case}, at {size:?}: {} ({}) runs from {x} to {}, past the panel's {left}..{right}",
+                            element.id().unwrap_or_default(),
+                            element.type_name().unwrap_or_default(),
+                            x + width,
+                        );
+                    }
+                    assert!(seen > cards_walked, "{look:?}, {case}, at {size:?}: the cards walked ({seen} elements)");
+                }
+            }
+        }
+    }
+
     /// The status rail ([337]) says the brush's name, its steps and its
     /// size, with saved or unsaved on the right; what the last thing done
     /// said takes their place.

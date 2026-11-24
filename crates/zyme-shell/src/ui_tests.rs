@@ -9,11 +9,11 @@
 //! differently, its own test beside master's (`…_in_tight_bevel`) sets the
 //! look first and checks the Tight bevel's numbers.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, VecModel};
+use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
 
 use crate::{AppEntry, BarPanel, Desktop, DesktopItem, ShellState, TaskItem, TaskbarPanel, Theme, ThemeLook};
 
@@ -714,7 +714,7 @@ fn the_shell_follows_a_change_of_look_while_open() {
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     let state = ui.global::<ShellState>();
     let zed = AppEntry { glyph: "Zz".into(), icon: "z".into(), pinned: true, ..app("zyme-z", "Zed", "z") };
-    state.set_taskbar(ModelRc::new(VecModel::from(vec![TaskItem { app: zed, open: false, focused: false }])));
+    state.set_taskbar(ModelRc::new(VecModel::from(vec![pin_cell(zed)])));
     let cell = || {
         let cell = ElementHandle::find_by_accessible_label(&ui, "Zed")
             .find(|e| e.size().width > 0.0)
@@ -875,7 +875,12 @@ fn app(id: &str, name: &str, docs: &str) -> AppEntry {
 
 /// A taskbar cell for an app with a window and no pin.
 fn open_cell(app: AppEntry) -> TaskItem {
-    TaskItem { app, open: true, focused: false }
+    TaskItem { tag: app.name.clone(), app, window: "7".into(), open: true, focused: false }
+}
+
+/// A bare taskbar cell: a pin with no window, as it's drawn.
+fn pin_cell(app: AppEntry) -> TaskItem {
+    TaskItem { tag: app.name.clone(), app, window: SharedString::new(), open: false, focused: false }
 }
 
 /// "Show documentation" ([264]): a right-click on the top bar, a workspace
@@ -1425,7 +1430,7 @@ mod pinning {
     use super::*;
     use crate::apps::AppInfo;
     use crate::pins::tests::installed;
-    use crate::pins::{self, Bar, Pick, Press};
+    use crate::pins::{self, Bar, Press};
     use crate::toplevels::Window;
     use crate::wallpaper::Follower;
     use crate::{MenuPanel, matching};
@@ -1472,7 +1477,10 @@ mod pinning {
         settings: RefCell<Follower>,
         bar: RefCell<Bar>,
         windows: RefCell<Vec<Window>>,
+        /// The id the next window opened gets, as a compositor gives one.
+        next: Cell<u64>,
         started: RefCell<Vec<String>>,
+        /// The windows raised, by the key their cell carried.
         raised: RefCell<Vec<String>>,
     }
 
@@ -1493,10 +1501,17 @@ mod pinning {
                 settings: RefCell::new(Follower::new(Some(store))),
                 bar: RefCell::default(),
                 windows: RefCell::default(),
+                next: Cell::new(1),
                 started: RefCell::default(),
                 raised: RefCell::default(),
             });
             let state = stand.ui.global::<ShellState>();
+            let weak = Rc::downgrade(&stand);
+            state.on_activate(move |window| {
+                if let Some(stand) = weak.upgrade() {
+                    stand.activate(&window);
+                }
+            });
             let weak = Rc::downgrade(&stand);
             state.on_set_pinned(move |id, pinned| {
                 if let Some(stand) = weak.upgrade() {
@@ -1543,34 +1558,39 @@ mod pinning {
                     self.started.borrow_mut().push(id.to_owned());
                     self.open(id);
                 }
-                Press::Raise => {
-                    self.raised.borrow_mut().push(id.to_owned());
-                    self.focus(id, Pick::Oldest);
-                }
+                Press::Raise(window) => self.activate(&window.to_string()),
             }
         }
 
-        /// The compositor's part: a window of `id` opens and takes focus.
-        fn open(&self, id: &str) {
+        /// A cell with a window clicked: the shell asks for that window,
+        /// and the compositor raises it, focused.
+        fn activate(&self, key: &str) {
+            self.raised.borrow_mut().push(key.to_owned());
             let mut windows = self.windows.borrow_mut();
-            windows.iter_mut().for_each(|window| window.activated = false);
-            windows.push(Window { app_id: id.to_owned(), activated: true });
+            if windows.iter().any(|window| window.id.to_string() == key) {
+                windows.iter_mut().for_each(|window| window.activated = window.id.to_string() == key);
+            }
             drop(windows);
             self.show();
         }
 
-        /// The compositor's part: the oldest or newest window of `id`
-        /// raised, as the shell asks of it.
-        fn focus(&self, id: &str, pick: Pick) {
+        /// The compositor's part: a window of `id` opens and takes focus.
+        /// Returns its key.
+        fn open(&self, id: &str) -> String {
+            let window = self.next.replace(self.next.get() + 1);
             let mut windows = self.windows.borrow_mut();
-            let at = match pick {
-                Pick::Oldest => windows.iter().position(|window| window.app_id == id),
-                Pick::Newest => windows.iter().rposition(|window| window.app_id == id),
-            };
-            if let Some(at) = at {
-                windows.iter_mut().enumerate().for_each(|(index, window)| window.activated = index == at);
-            }
+            windows.iter_mut().for_each(|window| window.activated = false);
+            windows.push(Window { id: window, app_id: id.to_owned(), title: String::new(), activated: true });
             drop(windows);
+            self.show();
+            window.to_string()
+        }
+
+        /// The compositor's part: window `key` takes this title.
+        fn retitle(&self, key: &str, title: &str) {
+            for window in self.windows.borrow_mut().iter_mut().filter(|window| window.id.to_string() == key) {
+                title.clone_into(&mut window.title);
+            }
             self.show();
         }
 
@@ -1638,7 +1658,8 @@ mod pinning {
     /// pinned from the start menu shows after the logo; it survives a
     /// restart of the shell; a click starts it; its window shows as the
     /// pin, marked open; a click then raises that window instead of
-    /// starting a second; a second window gets an ordinary cell; the pin's
+    /// starting a second; a second window gets its own cell after the pin,
+    /// each raising its own window ([391]); the pin's
     /// right-click unpins it, beside Show documentation; unpinned, it
     /// leaves with its last window.
     #[test]
@@ -1677,9 +1698,6 @@ mod pinning {
         let ui = &stand.ui;
         let state = ui.global::<ShellState>();
         let asked = docs_asked(&state);
-        let activated = Rc::new(RefCell::new(Vec::new()));
-        let log = Rc::clone(&activated);
-        state.on_activate(move |id| log.borrow_mut().push(id.to_string()));
         assert_eq!(states(ui, "Zed"), ["Pinned, closed"], "the pin survives a restart");
 
         // A click starts it, and its window shows as the pin.
@@ -1694,19 +1712,21 @@ mod pinning {
 
         // A click on the pin now raises Z's window; nothing more is started.
         click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
-        assert_eq!(*stand.raised.borrow(), ["zyme-z"]);
+        assert_eq!(*stand.raised.borrow(), ["1"], "Z's window, the first opened");
         assert_eq!(stand.started.borrow().len(), 1, "no second Z");
         assert_eq!(states(ui, "Zed"), ["Pinned, focused"]);
         assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
 
-        // A second window of Z gets an ordinary cell, after the others.
-        stand.open("zyme-z");
+        // A second window of Z gets a cell of its own, directly after the
+        // pin, before Files ([391]).
+        let second = stand.open("zyme-z");
         assert_eq!(states(ui, "Zed"), ["Pinned, open", "Not pinned, focused"]);
-        assert!(cell_middle(ui, "Zed", 1) > cell_middle(ui, "Files", 0));
-        click(ui.window(), cell_middle(ui, "Zed", 1), bar_y);
-        assert_eq!(*activated.borrow(), ["zyme-z"], "an ordinary cell asks for its app, as before");
+        assert!(cell_middle(ui, "Zed", 1) < cell_middle(ui, "Files", 0));
         click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
         assert_eq!(states(ui, "Zed"), ["Pinned, focused", "Not pinned, open"], "the pin raises its own window");
+        click(ui.window(), cell_middle(ui, "Zed", 1), bar_y);
+        assert_eq!(states(ui, "Zed"), ["Pinned, open", "Not pinned, focused"], "and the second cell the second");
+        assert_eq!(*stand.raised.borrow(), ["1", "1", second.as_str()]);
 
         // The pin's right-click: Unpin from taskbar, beside Show documentation.
         right_click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
@@ -1721,8 +1741,8 @@ mod pinning {
         assert!(click_label(ui, "Unpin from taskbar"));
         assert!(scratch.pins().is_empty(), "gone from settings.json");
         assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
-        assert_eq!(states(ui, "Zed"), ["Not pinned, focused"], "its windows keep an ordinary cell");
-        assert!(cell_middle(ui, "Zed", 0) < cell_middle(ui, "Files", 0), "in the windows' order: Z opened first");
+        assert_eq!(states(ui, "Zed"), ["Not pinned, open", "Not pinned, focused"], "its windows keep their cells");
+        assert!(cell_middle(ui, "Zed", 1) < cell_middle(ui, "Files", 0), "together, and first: Z opened first");
         stand.close("zyme-z");
         assert!(cells(ui, "Zed").is_empty(), "and it leaves with them");
         assert_eq!(stand.started.borrow().len(), 1);
@@ -1732,7 +1752,8 @@ mod pinning {
     /// pinned from the start menu shows after the logo; it survives a
     /// restart of the shell; a click starts it; its window shows as the
     /// pin, marked open; a click then raises that window instead of
-    /// starting a second; a second window gets an ordinary cell; the pin's
+    /// starting a second; a second window gets its own cell after the pin,
+    /// each raising its own window ([391]); the pin's
     /// right-click unpins it, beside Show documentation; unpinned, it
     /// leaves with its last window.
     #[test]
@@ -1771,9 +1792,6 @@ mod pinning {
         let ui = &stand.ui;
         let state = ui.global::<ShellState>();
         let asked = docs_asked(&state);
-        let activated = Rc::new(RefCell::new(Vec::new()));
-        let log = Rc::clone(&activated);
-        state.on_activate(move |id| log.borrow_mut().push(id.to_string()));
         assert_eq!(states(ui, "Zed"), ["Pinned, closed"], "the pin survives a restart");
 
         // A click starts it, and its window shows as the pin.
@@ -1788,19 +1806,21 @@ mod pinning {
 
         // A click on the pin now raises Z's window; nothing more is started.
         click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
-        assert_eq!(*stand.raised.borrow(), ["zyme-z"]);
+        assert_eq!(*stand.raised.borrow(), ["1"], "Z's window, the first opened");
         assert_eq!(stand.started.borrow().len(), 1, "no second Z");
         assert_eq!(states(ui, "Zed"), ["Pinned, focused"]);
         assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
 
-        // A second window of Z gets an ordinary cell, after the others.
-        stand.open("zyme-z");
+        // A second window of Z gets a cell of its own, directly after the
+        // pin, before Files ([391]).
+        let second = stand.open("zyme-z");
         assert_eq!(states(ui, "Zed"), ["Pinned, open", "Not pinned, focused"]);
-        assert!(cell_middle(ui, "Zed", 1) > cell_middle(ui, "Files", 0));
-        click(ui.window(), cell_middle(ui, "Zed", 1), bar_y);
-        assert_eq!(*activated.borrow(), ["zyme-z"], "an ordinary cell asks for its app, as before");
+        assert!(cell_middle(ui, "Zed", 1) < cell_middle(ui, "Files", 0));
         click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
         assert_eq!(states(ui, "Zed"), ["Pinned, focused", "Not pinned, open"], "the pin raises its own window");
+        click(ui.window(), cell_middle(ui, "Zed", 1), bar_y);
+        assert_eq!(states(ui, "Zed"), ["Pinned, open", "Not pinned, focused"], "and the second cell the second");
+        assert_eq!(*stand.raised.borrow(), ["1", "1", second.as_str()]);
 
         // The pin's right-click: Unpin from taskbar, beside Show documentation.
         right_click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
@@ -1815,11 +1835,68 @@ mod pinning {
         assert!(click_label(ui, "Unpin from taskbar"));
         assert!(scratch.pins().is_empty(), "gone from settings.json");
         assert_eq!(states(ui, "Files"), ["Not pinned, open"]);
-        assert_eq!(states(ui, "Zed"), ["Not pinned, focused"], "its windows keep an ordinary cell");
-        assert!(cell_middle(ui, "Zed", 0) < cell_middle(ui, "Files", 0), "in the windows' order: Z opened first");
+        assert_eq!(states(ui, "Zed"), ["Not pinned, open", "Not pinned, focused"], "its windows keep their cells");
+        assert!(cell_middle(ui, "Zed", 1) < cell_middle(ui, "Files", 0), "together, and first: Z opened first");
         stand.close("zyme-z");
         assert!(cells(ui, "Zed").is_empty(), "and it leaves with them");
         assert_eq!(stand.started.borrow().len(), 1);
+    }
+
+    /// One cell for each window ([391]), in `look`: two windows of an app
+    /// with no pin are two cells, side by side however the others opened;
+    /// a click on each raises its own window and lights its own key; the
+    /// hover tag says the window's title, or the app's name without one.
+    fn two_windows_of_an_unpinned_app_are_two_cells(look: ThemeLook, bar_y: f32) {
+        let scratch = Scratch::new(&format!("two-{look:?}"));
+        let stand = Stand::start_in(scratch.store(), look);
+        let ui = &stand.ui;
+        let first = stand.open("zyme-files");
+        let z = stand.open("zyme-z");
+        let second = stand.open("zyme-files");
+        assert_eq!(states(ui, "Files"), ["Not pinned, open", "Not pinned, focused"]);
+        assert!(cell_middle(ui, "Files", 1) < cell_middle(ui, "Zed", 0), "the second sits by the first");
+
+        click(ui.window(), cell_middle(ui, "Files", 0), bar_y);
+        assert_eq!(states(ui, "Files"), ["Not pinned, focused", "Not pinned, open"]);
+        click(ui.window(), cell_middle(ui, "Zed", 0), bar_y);
+        assert_eq!(states(ui, "Files"), ["Not pinned, open", "Not pinned, open"]);
+        click(ui.window(), cell_middle(ui, "Files", 1), bar_y);
+        assert_eq!(states(ui, "Files"), ["Not pinned, open", "Not pinned, focused"]);
+        assert_eq!(*stand.raised.borrow(), [first.as_str(), z.as_str(), second.as_str()], "each its own window");
+        assert!(stand.started.borrow().is_empty());
+
+        // The hover tag: the window's title where it has one.
+        // (The start menu's rows are labelled too, so the tag is counted.)
+        let tags = |text: &str| {
+            ElementHandle::find_by_accessible_label(ui, text)
+                .filter(|e| e.size().width > 0.0 && e.accessible_role() != Some(AccessibleRole::Button))
+                .count()
+        };
+        let away = LogicalPosition::new(640.0, 400.0);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: away });
+        let names = tags("Files");
+        stand.retitle(&first, "~/Zyme/Pictures");
+        ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(cell_middle(ui, "Files", 0), bar_y),
+        });
+        assert_eq!((tags("~/Zyme/Pictures"), tags("Files")), (1, names), "the title, not the name");
+        ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(cell_middle(ui, "Files", 1), bar_y),
+        });
+        assert_eq!((tags("~/Zyme/Pictures"), tags("Files")), (0, names + 1), "the untitled one: its app's name");
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: away });
+    }
+
+    #[test]
+    fn two_windows_of_an_unpinned_app_are_two_cells_each_raising_its_own() {
+        i_slint_backend_testing::init_no_event_loop();
+        two_windows_of_an_unpinned_app_are_two_cells(ThemeLook::Original, 778.0);
+    }
+
+    #[test]
+    fn two_windows_of_an_unpinned_app_are_two_cells_each_raising_its_own_in_tight_bevel() {
+        i_slint_backend_testing::init_no_event_loop();
+        two_windows_of_an_unpinned_app_are_two_cells(ThemeLook::TightBevel, 800.0 - TASKBAR / 2.0);
     }
 
     /// A pin whose app isn't installed isn't shown and stays in the list,
@@ -1876,6 +1953,8 @@ mod pinning {
         let cells: Vec<TaskItem> = (0..count)
             .map(|n| TaskItem {
                 app: AppEntry { pinned: n < 3, ..app(&format!("zyme-a{n}"), &format!("App {n:03}"), "") },
+                window: if n % 2 == 0 { n.to_string().into() } else { SharedString::new() },
+                tag: format!("App {n:03}").into(),
                 open: n % 2 == 0,
                 focused: n == 4,
             })
@@ -2100,7 +2179,7 @@ mod pinning {
         let taskbar = TaskbarPanel::new().expect("the taskbar's surface");
         taskbar.window().set_size(LogicalSize::new(1280.0, 80.0));
         let state = taskbar.global::<ShellState>();
-        let pin = TaskItem { app: AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") }, open: false, focused: false };
+        let pin = pin_cell(AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") });
         state.set_taskbar(ModelRc::new(VecModel::from(vec![pin, open_cell(app("zyme-files", "Files", "files"))])));
         let asked = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&asked);
@@ -2119,7 +2198,7 @@ mod pinning {
         let (pin_x, files_x, bar_y) = (52.0 + 22.0, 96.0 + 22.0, 58.0);
         click(taskbar.window(), pin_x, bar_y);
         click(taskbar.window(), files_x, bar_y);
-        assert_eq!(took(&asked), ["press zyme-z", "activate zyme-files"]);
+        assert_eq!(took(&asked), ["press zyme-z", "activate 7"], "a bare pin its app; a window its own key");
 
         // The pin's menu, whole inside the 80px surface.
         right_click(taskbar.window(), pin_x, bar_y);
@@ -2181,7 +2260,7 @@ mod pinning {
         tight_bevel(&taskbar.global::<Theme>());
         taskbar.window().set_size(LogicalSize::new(1280.0, TASKBAR + 36.0));
         let state = taskbar.global::<ShellState>();
-        let pin = TaskItem { app: AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") }, open: false, focused: false };
+        let pin = pin_cell(AppEntry { pinned: true, ..app("zyme-z", "Zed", "z") });
         state.set_taskbar(ModelRc::new(VecModel::from(vec![pin, open_cell(app("zyme-files", "Files", "files"))])));
         let asked = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&asked);
@@ -2200,7 +2279,7 @@ mod pinning {
         let (pin_x, files_x, bar_y) = (63.0 + 19.0, 104.0 + 19.0, 36.0 + TASKBAR / 2.0);
         click(taskbar.window(), pin_x, bar_y);
         click(taskbar.window(), files_x, bar_y);
-        assert_eq!(took(&asked), ["press zyme-z", "activate zyme-files"]);
+        assert_eq!(took(&asked), ["press zyme-z", "activate 7"], "a bare pin its app; a window its own key");
 
         // The pin's menu, whole inside the 76px surface.
         right_click(taskbar.window(), pin_x, bar_y);
@@ -2293,7 +2372,13 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     ];
     state.set_results(ModelRc::new(VecModel::from(results)));
     let pinned = |entry: AppEntry| AppEntry { pinned: true, ..entry };
-    let cell = |app: AppEntry, open: bool, focused: bool| TaskItem { app, open, focused };
+    let cell = |app: AppEntry, open: bool, focused: bool| TaskItem {
+        tag: app.name.clone(),
+        window: if open { app.id.clone() } else { SharedString::new() },
+        app,
+        open,
+        focused,
+    };
     // Bare pins, a running pin, the focused pin, a running glyph, a running app.
     let cells = vec![
         cell(pinned(with("zyme-z", "Z", "z")), false, false),
@@ -2356,6 +2441,8 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     let crowd: Vec<TaskItem> = (0..100)
         .map(|n| TaskItem {
             app: AppEntry { pinned: n < 3, ..app(&format!("zyme-a{n}"), &format!("App {n:03}"), "") },
+            window: if n % 2 == 0 { n.to_string().into() } else { SharedString::new() },
+            tag: format!("App {n:03}").into(),
             open: n % 2 == 0,
             focused: n == 4,
         })

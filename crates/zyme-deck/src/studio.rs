@@ -324,11 +324,10 @@ impl Studio {
     pub fn new(io: Option<AppIo>, seed: u64, kit: Kit) -> Studio {
         let mut canvas = Canvas::new(&TOOLS, Gate::default(), SIZE).with_undo(Cap::DEFAULT);
         // Move turns and distorts (Zyme Draw's rotate handle); Hue is an
-        // adjustment layer; a double-click picks which placed picture to
-        // arrange.
+        // adjustment layer. A double-click picks which placed picture to
+        // arrange: the canvas's own, as every app's ([385]).
         canvas.transforms = true;
         canvas.adjustments = true;
-        canvas.picks = true;
         let mut studio = Studio {
             canvas,
             session: Session::new(&registry::deck(), seed),

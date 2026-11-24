@@ -342,10 +342,6 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// Promise do ([206]); whether a pose is kept between them is
     /// `keeping_poses`.
     pub transforms: bool,
-    /// Move picks a layer by a double-click on it, and a click where no
-    /// layer shows puts its handles away ([129]): off unless an app turns
-    /// it on, so Promise's Move stays as it was.
-    pub picks: bool,
     /// Adjustment layers ([133]): Blur, Noise and HSV layers that change
     /// what's below them where their mask is painted
     /// (`add_adjustment`, `adjust_effect`), and a `.zyme` opened with them
@@ -379,9 +375,10 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// does its release spend a use and leave the piece unsaved.
     touched: bool,
     /// Move's handles are put away ([129]): a click where no layer shows
-    /// hides them, the current layer staying current; a press on a
-    /// selected layer's pixels, a double-click's pick, or taking Move up
-    /// again brings them back.
+    /// hides them, the current layer staying current; a double-click's
+    /// pick, or taking Move up again, brings them back. Put away, Move
+    /// does nothing ([385]): no press of it moves, resizes, turns or
+    /// distorts, and none is an undo step.
     handles_hidden: bool,
 }
 
@@ -441,7 +438,6 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             placement: None,
             greys: Greys::DEFAULT,
             transforms: false,
-            picks: false,
             adjustments: false,
             confined: false,
             clip: true,
@@ -682,7 +678,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// away. The view sends it after the second click's release, so no
     /// gesture is under way. True if a layer was picked.
     pub fn double_click(&mut self, x: f32, y: f32) -> bool {
-        if !self.picks || self.tool.kind() != Kind::Move || self.pressing() || self.hand_out() {
+        if self.tool.kind() != Kind::Move || self.pressing() || self.hand_out() {
             return false;
         }
         let (x, y) = self.camera.to_canvas(x, y);
@@ -692,9 +688,10 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         true
     }
 
-    /// Move's handles are put away by a click off every layer ([129]).
-    #[cfg(test)]
-    pub(crate) fn handles_hidden(&self) -> bool {
+    /// Move's handles are put away by a click off every layer ([129]):
+    /// Move does nothing until a double-click on a layer shows them again
+    /// ([385]).
+    pub fn handles_hidden(&self) -> bool {
         self.handles_hidden
     }
 
@@ -1252,6 +1249,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if self.piece.on_adjustment() && matches!(kind, Kind::Move | Kind::Warp) {
             return Pressed::Missed;
         }
+        // With its handles put away, Move does nothing ([385], the
+        // author's ruling of 23 November 2026): it's the tool in hand when
+        // nothing is happening, so a click or a drag then neither moves a
+        // layer nor makes an undo step. Only a double-click on a layer
+        // shows them again (`double_click`); a pan never reaches here.
+        if kind == Kind::Move && self.handles_hidden {
+            return Pressed::Missed;
+        }
         // The mask Brush paints a targeted mask and nothing else ([153]).
         if kind == Kind::Brush && !self.piece.on_mask() {
             return Pressed::Missed;
@@ -1334,11 +1339,6 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // A blur reaches as far past the picture as it spreads its edge.
         if let Some(Stroke::Reveal(reveal)) = &self.stroke {
             self.meets = self.meets.grown(reveal.spread());
-        }
-        // A press on a selected layer's pixels brings Move's handles back
-        // ([129]); the hidden handles took no part in what it started.
-        if kind == Kind::Move && self.handles_hidden {
-            self.handles_hidden = !self.piece.selected().into_iter().any(|index| self.piece.shows_at(index, x, y));
         }
         // Every tool but a group's Move changes only the current layer, so
         // the ones under it stay flat for the whole gesture; a group's Move
@@ -1691,11 +1691,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             // A click where no layer shows puts Move's handles away
             // ([129]); the current layer stays current. Only a click: a
-            // drag from there still moved the layer, as ever. The first
+            // drag from there moves the layer while they show. The first
             // click of a double-click on a layer's pixels never hides
             // them, and the pick that follows shows them anyway.
             Stroke::Move { from, click, .. } => {
-                if self.picks && click && self.piece.layer_at(from.0, from.1).is_none() {
+                if click && self.piece.layer_at(from.0, from.1).is_none() {
                     self.handles_hidden = true;
                 }
                 false

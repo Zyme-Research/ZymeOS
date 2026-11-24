@@ -12,6 +12,80 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [392] #679 — Print: a print centre app (choose a printer, a sheet, place and size a picture, print) (23 November 2026)
+
+**What:** A new core app, `zyme-print` (0.1.0, glyph Pr, in `zyme-desktop` 0.17.0): the printers CUPS lists, a sheet drawn to proportion, one picture dragged, scaled and set by Fit, Fill, Actual size or Centre, then rendered as the sheet shown into a one-page PDF for `lp`, the job followed with Cancel. CUPS only through `lpstat`, `lpoptions`, `lp` and `cancel`. **No printer was available: nothing has been printed by Print yet** (`apps/print.md` §5 lists what's owed).
+**Where:** feature/392-print
+**Choices:**
+- The window follows Matte and Shotgun: Open image… and the status line on top, the sheet on the void in the middle, a 300 px column on the right (PRINTER, PAPER, PICTURE, PRINT, KEYS). Paper sizes come from a `ZMenu` under the paper's button. Copies is − and +, not a slider. Keys: Mod + O and Mod + P. No shared control was missing.
+- `lp` gets a hand-written one-page PDF the paper's size with `-o print-scaling=none`, not a picture file, which CUPS would fit to the printable area. Landscape is turned onto the upright page in the PDF, so no `orientation-requested` is passed and nothing turns it twice. The picture is resampled down to the printer's `Resolution` (else 300, at most 600), never up. One new direct dependency, `flate2`, already in the tree.
+- Sizes are read from `lpoptions -l`'s `PageSize`, matched by name or `<w>x<h>`. The margin is an assumed quarter inch all round, because the four tools don't report the unprintable area. Colour is offered when `ColorModel`/`print-color-mode` has both a colour and a grey choice, and quality comes from `cupsPrintQuality`/`print-quality`.
+- The last printer used is kept in `print.json` beside `io.json`. A changed paper or orientation fits the picture again. The status line reads "Done" once the job leaves `lpstat -o`, which can't tell printed from aborted. The CUPS fixtures were written by hand from the man pages, not captured from a real printer.
+- Print's launch key is **Super+R**: every app in the start menu but Hello needs one ([361]), P is Promise's and R was free. It's a new bind row before Promise in `zyme-settings` (0.35.0) and a `binding_print`/`command_print` pair in `zyme-session`'s `wayfire.ini` (0.21.0), with Settings' docs and piece file and `core/distro.md` updated. `core/distro.md` also gains the Canon Color imageCLASS row in its hardware table, model "to fill in".
+**Files:** `crates/zyme-print/` (new: `Cargo.toml`, `build.rs`, `zyme-print.desktop`, `docs/print/index.md`, `ui/app.slint`, `src/{main,cups,layout,pdf,studio,tests}.rs`), `build/meta/zyme-desktop/DEBIAN/control` (0.17.0), `apps/print.md` (new), `crates/zyme-settings/src/{keys,tests}.rs`, `crates/zyme-settings/docs/settings/index.md`, `crates/zyme-settings/Cargo.toml` (0.35.0), `crates/zyme-session/wayfire.ini`, `crates/zyme-session/Cargo.toml` (0.21.0), `apps/settings.md`, `components.md`, `core/distro.md`, `Cargo.lock`
+
+## [390] #677 — Build: one tiny-skia, not two, or the reason written down (23 November 2026)
+
+**What:** Nothing removed: the reason both `tiny-skia`s (0.11.4 and 0.12.0) are linked is recorded in `core/app-feel.md` §2. Slint 1.18.1's `wayland` feature for its winit backend turns on winit's Adwaita frame outright, so 0.11.4 goes only if the fallback loses Wayland.
+**Where:** fix/390-one-tiny-skia
+**Choices:**
+- Recorded in `core/app-feel.md` §2 (beside the portability rule), as the issue names, rather than `core/drag-and-drop.md`, which holds `zyme_app::init`'s backend choice but is outside this issue's files.
+- Ruled out `slint/backend-winit-x11` alone (the only feature that drops the frame): the winit fallback would lose native Wayland, against `CONTEXT.md` §4.5.
+- Left Gallery's own `winit = "0.30"` (default features) as it is: trimming it would not change `Cargo.lock`, and the issue says to change no dependencies if the duplicate stays.
+- `deny.toml` untouched: `multiple-versions = "allow"` already, so it names no duplicate.
+- No binary sizes measured, since nothing changed.
+
+**Files:** core/app-feel.md
+
+## [386] #673 — Settings: what was found on the title bar dropping at the first opacity or blur change (23 November 2026)
+
+**What:** Only recorded, not fixed: the cause wasn't reproduced headless. What was ruled out, what is left (Wayfire loading `blur`; Slint's Qt backend re-applying window properties when the ground first turns see-through) and how to try it in a booted session are in `core/title-bar.md` §4; two tests guard what was ruled out. The issue stays open.
+**Where:** fix/386-title-bar-on-first-transparency-change
+**Choices:**
+- Reproduced by reasoning and headless tests rather than a session: the first opacity write, then the first blur, on settings with no `"transparency"` area, in both looks, leaves `[decoration]`, `[workarounds]` and the title-bar switch as they were; the opacity alone changes nothing Wayfire reads.
+- Changed no shared code: neither suspect left (Wayfire's plugin load, Slint's `update_window_properties` on a shown window) can be confirmed without a booted session, so any change would be speculative.
+- Recorded the findings as an [open] item in `core/title-bar.md` §4 (rewritten in place), with the steps to try (`WAYLAND_DEBUG=1` on Files, opacity and blur each in a fresh session).
+- No version bump: tests and docs only.
+**Files:** `core/title-bar.md`, `crates/zyme-settings/src/wayfire.rs`, `crates/zyme-app/src/title_bar.rs`
+
+## [391] #678 — Taskbar: one cell for each window, not one for each app (23 November 2026)
+
+**What:** Every window gets its own taskbar cell, an app's together in the order they opened, a pinned app's further windows directly after its pin; a click raises that cell's own window, and the hover tag shows the window's title (or the app's name). This replaces the [decided] "one cell per app" (`decisions-log.md`, 2026-10-13) and [307]'s single shared cell, by the author's ruling of 23 November 2026 in #678.
+**Where:** feature/391-taskbar-cell-per-window
+**Choices:**
+- A cell keeps its window by an `id` on `toplevels::Window`, carried as `TaskItem.window` and handed back by `ShellState.activate`: Wayfire's view id in the session, the order the handle was announced in under `wlr-foreign-toplevel-management` (it has no number of its own), the process id in the fallback. `pins::Pick` is gone; a bare pin still asks Rust, which starts the app or raises its oldest window (`Press::Raise(id)`) if one opened since the cell was drawn.
+- A title longer than 48 characters keeps its first 16 and last 31 around an ellipsis (`pins::tag`), in Rust so it's tested; the end is longer because a terminal's folder is there.
+- A click on the focused window's own cell asks for that window again, which changes nothing, as before (no minimise).
+- The session's watch asks Wayfire for `view-title-changed` so a title stays fresh in the tag, and asks again without it if Wayfire refuses it, so the taskbar never loses its workspaces over it. Whether trixie's Wayfire takes it, whether the compositor raises the right window and how titles read in the tag are owed to a booted session.
+- `zyme-shell` goes to 0.31.0. All four `components.md` rows that live in `crates/zyme-shell/` (Start menu, Top bar, Taskbar, Desktop) move with it, because CI's guard checks every row. `decisions-log.md`'s 2026-10-13 [decided] entry is left for the author to supersede, since it's outside this issue's footprint.
+**Files:** `crates/zyme-shell/src/{pins,toplevels,workspaces,main,ui_tests}.rs`, `crates/zyme-shell/ui/{theme,state,taskbar}.slint`, `crates/zyme-shell/docs/shell/taskbar.md`, `crates/zyme-shell/Cargo.toml` (0.31.0), `Cargo.lock`, `core/shell.md`, `components.md`
+
+
+## [385] #672 — Canvas: Move does nothing on a drag while no layer's handles are showing (Z, Promise) (23 November 2026)
+
+**What:** With Move's handles put away, a Move press is `Pressed::Missed` before any undo step, so a click or a drag moves, resizes, turns and distorts nothing and adds nothing to undo; a single click no longer brings the handles back, only a double-click on a layer (or taking Move up again). Picking is now `zyme-canvas`'s own (the `picks` switch is gone), so Z, Promise, Deck and Impress all follow it; Promise gains Move's double-click, on the picture in hand only.
+**Where:** fix/385-move-needs-handles
+**Choices:**
+- The check sits in `Canvas::press_with`, beside the adjustment-layer miss, before `begin_step`. Pans and zooms are decided earlier in `pointer_down`, so they're untouched. The pointer over the canvas stays the default arrow (no grips means no resize cursor), with no `zyme-app` change.
+- I removed `picks` rather than keeping it as a switch. Promise had it off, so it never had a no-handles state, and the issue's "not a per-app switch, Z and Promise both" needs one. This contradicts `core/canvas.md` §2 "No opinions of its own" (a [decided] line, which listed `picks` among the switches). I rewrote that line, citing the author's ruling of 23 November 2026.
+- Promise's double-click goes through `Studio::double_click` and picks only when the picture in hand is under the pointer (`Piece::layer_at`, now `pub`), so the ground never becomes current. A click on committed ground doesn't hide the handles, because a layer shows there (Z's [129] rule).
+- There is no arrow-key layer nudge in the crate or either app, so there was nothing to stop. Taking Move up again (V) still shows the handles, as [129] has it.
+- Versions: `zyme-canvas` 0.46.0 (the API changed: `picks` gone, `layer_at` and `handles_hidden` public), `zyme-promise` 0.34.0, `zyme-z` 0.56.1. Deck and Impress get one-line removals of `picks` with no bump, and `apps/impress.md` drops its mention of `picks`.
+**Files:** crates/zyme-canvas/src/canvas.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-canvas/src/piece.rs, crates/zyme-canvas/Cargo.toml, crates/zyme-z/src/main.rs, crates/zyme-z/src/tests.rs, crates/zyme-z/Cargo.toml, crates/zyme-promise/src/main.rs, crates/zyme-promise/Cargo.toml, crates/zyme-deck/src/studio.rs, crates/zyme-impress/src/bench.rs, Cargo.lock, components.md, core/canvas.md, apps/z.md, apps/promise.md, apps/impress.md
+
+
+## [384] #671 — Brush designer: the STACK panel fits its width, with no sideways scroll (23 November 2026)
+
+**What:** The STACK panel's cards now fit their 380px. The image step's file name has a line of its own, with "choose image…" and "random picture" under it sharing the width. A row of choices too wide for the space beside its label wraps under it. The stack's `Flickable` is pinned to its own width, so it never scrolls sideways.
+**Where:** fix/384-brush-designer-stack
+**Choices:**
+- The cause was confirmed in Slint's compiler and by a failing test. A `Flickable`'s `content-width` defaults to `max(width, content's min-width)`, so the one-line image row (373px in a 340px column) widened the viewport. The fix uses Impress's pattern: `content-width: self.width`, with the `Flickable`'s `min-width` taken from the stack's (with a 340px floor). A row that ever needs more widens the column instead of being cut off.
+- The panel stays 380px, as a preferred width with no stretch rather than a fixed `width`. That lets the floor above work, and the window's minimum is unchanged (782px wide).
+- A choice row keeps its label in the sliders' 76px column while its options fit beside it. Otherwise the options drop to a full-width line under the label. Today that applies only to combine's mode row (multiply, screen, min, max), in both looks. The label's length is taken from the options' own `min-width`, so nothing is measured in Rust.
+- The test (`the_stack_panel_fits_its_width`) builds every kind of source and step, plus a combine of each source kind. It runs in both looks, at a window tall enough to show the whole stack and at the window's minimum. It requires the panel to be 380px and every element in it to lie inside the panel. Element ids come from the debug info the crate's tests already use. A short `Flickable` only lists the cards in view, so the full walk is done at the tall size.
+- No version bump. This is a layout fix with no behaviour worth naming, so `components.md` is unchanged.
+**Files:** `crates/zyme-brush-designer/ui/app.slint`, `crates/zyme-brush-designer/src/main.rs`
+
 ## [378] #658 — zvm: live boots the ISO built last, not the last by name (22 November 2026)
 
 **What:** `zvm live` and `zvm bare` with no ISO named now boot the non-arm64 `dist/zyme-os-*.iso` modified last, not the last by name, and print which (`zvm: booting dist/…`, on stderr). An ISO named on the command line is booted as before.

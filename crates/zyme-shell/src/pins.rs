@@ -1,4 +1,4 @@
-//! The taskbar's cells, pins first ([307]).
+//! The taskbar's cells, pins first ([307]), one for each window ([391]).
 //!
 //! An app is pinned from the start menu's right-click and unpinned from
 //! there or from its pin's; the pins are `settings.json`'s `taskbar` area
@@ -7,10 +7,12 @@
 //!
 //! [`Bar`] holds the pins as stored and the windows as the compositor (or,
 //! with none to ask, the shell's own children) last gave them, and says
-//! what the taskbar shows: the pinned apps that are installed, each open or
-//! not, then one cell per app with a window and no pin. A pinned app's
-//! oldest window is its pin's; any further window of it gets an ordinary
-//! cell after the pins, as an unpinned app's do. A pin whose app isn't
+//! what the taskbar shows: the pinned apps that are installed, each its
+//! bare icon or its oldest window's cell, with a cell for each of its
+//! further windows directly after it; then, for each app with a window and
+//! no pin, in the order its first window opened, a cell for each of its
+//! windows, oldest first. Every cell with a window carries that window's
+//! key, so a click raises that window and no other. A pin whose app isn't
 //! installed isn't shown and stays in the list.
 
 use std::io;
@@ -20,23 +22,23 @@ use zyme_settings::taskbar::{AREA, Taskbar};
 
 use crate::apps::AppInfo;
 use crate::toplevels::Window;
-use crate::{SHELL_ID, TaskItem, entry, foreign_entry};
+use crate::{AppEntry, SHELL_ID, TaskItem, entry, foreign_entry};
 
-/// Which of an app's windows a cell stands for: a pin its oldest, an
-/// ordinary cell its newest (the only one, for an app with no pin).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick {
-    Oldest,
-    Newest,
-}
+/// The longest hover tag, in characters, before it's shortened.
+const TAG_MAX: usize = 48;
+/// How much of a shortened title's start is kept; the rest of the room
+/// goes to its end, where a terminal's folder is.
+const TAG_HEAD: usize = 16;
 
-/// What a click on a pin does.
+/// What a click on a bare pin does: it was bare when drawn, but a window
+/// of its app may have opened since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     /// The app has no window here: start it, as the start menu does.
     Start,
-    /// It has one: raise that, rather than start a second.
-    Raise,
+    /// It has one now: raise that (its oldest, the pin's), rather than
+    /// start a second.
+    Raise(u64),
 }
 
 /// The pins and the windows the taskbar is drawn from.
@@ -79,42 +81,81 @@ impl Bar {
         shown
     }
 
-    /// The taskbar's cells: the pins, then the windows no pin stands for.
+    /// The windows a cell can stand for: not the shell's, not nameless.
+    fn windows(&self) -> impl Iterator<Item = &Window> {
+        self.windows.iter().filter(|window| !window.app_id.is_empty() && window.app_id != SHELL_ID)
+    }
+
+    /// The taskbar's cells: each pin and its app's windows, then the
+    /// windows no pin stands for, an app's together.
     pub fn cells(&self, registry: &[AppInfo]) -> Vec<TaskItem> {
-        let windows = || self.windows.iter().filter(|window| !window.app_id.is_empty() && window.app_id != SHELL_ID);
         let pinned = self.shown(registry);
-        let mut cells: Vec<TaskItem> = pinned
-            .iter()
-            .map(|app| {
-                let own = windows().find(|window| window.app_id == app.id);
-                TaskItem { app: entry(app, true), open: own.is_some(), focused: own.is_some_and(|w| w.activated) }
-            })
-            .collect();
-        let pins = cells.len();
-        // The pinned apps whose oldest window, the pin's own, has gone by.
-        let mut met: Vec<&str> = Vec::new();
-        for window in windows() {
-            let id = window.app_id.as_str();
-            if pinned.iter().any(|app| app.id == id) && !met.contains(&id) {
-                met.push(id);
-                continue;
-            }
-            match cells[pins..].iter_mut().find(|cell| cell.app.id == id) {
-                Some(cell) => cell.focused |= window.activated,
-                None => {
-                    let known = registry.iter().find(|app| app.id == id);
-                    let app = known.map_or_else(|| foreign_entry(id), |app| entry(app, false));
-                    cells.push(TaskItem { app, open: true, focused: window.activated });
+        let mut cells: Vec<TaskItem> = Vec::new();
+        for app in &pinned {
+            let mut own = self.windows().filter(|window| window.app_id == app.id);
+            match own.next() {
+                None => cells.push(TaskItem {
+                    app: entry(app, true),
+                    window: Default::default(),
+                    tag: app.name.as_str().into(),
+                    open: false,
+                    focused: false,
+                }),
+                Some(oldest) => {
+                    cells.push(cell(entry(app, true), oldest));
+                    cells.extend(own.map(|window| cell(entry(app, false), window)));
                 }
             }
+        }
+        // The other apps, in the order their first window opened.
+        let mut apps: Vec<&str> = Vec::new();
+        for window in self.windows() {
+            let id = window.app_id.as_str();
+            if !pinned.iter().any(|app| app.id == id) && !apps.contains(&id) {
+                apps.push(id);
+            }
+        }
+        for id in apps {
+            let known = registry.iter().find(|app| app.id == id);
+            let app = known.map_or_else(|| foreign_entry(id), |app| entry(app, false));
+            cells.extend(self.windows().filter(|window| window.app_id == id).map(|window| cell(app.clone(), window)));
         }
         cells
     }
 
-    /// A click on the pin of the app with this id.
+    /// A click on the bare pin of the app with this id.
     pub fn press(&self, id: &str) -> Press {
-        if self.windows.iter().any(|window| window.app_id == id) { Press::Raise } else { Press::Start }
+        self.windows().find(|window| window.app_id == id).map_or(Press::Start, |window| Press::Raise(window.id))
     }
+}
+
+/// The cell of one window of `app`.
+fn cell(app: AppEntry, window: &Window) -> TaskItem {
+    TaskItem {
+        tag: tag(&window.title, &app.name).into(),
+        app,
+        window: window.id.to_string().into(),
+        open: true,
+        focused: window.activated,
+    }
+}
+
+/// What the hover tag over a window's cell says: its title where the
+/// compositor gives one, else its app's name. A long title keeps its start
+/// and its end, the end the longer (a terminal's folder), around an
+/// ellipsis.
+pub fn tag(title: &str, name: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        return name.to_owned();
+    }
+    let count = title.chars().count();
+    if count <= TAG_MAX {
+        return title.to_owned();
+    }
+    let head: String = title.chars().take(TAG_HEAD).collect();
+    let tail: String = title.chars().skip(count - (TAG_MAX - TAG_HEAD - 1)).collect();
+    format!("{}…{}", head.trim_end(), tail.trim_start())
 }
 
 /// Pins `app` to the taskbar, after the others, or unpins it: the `taskbar`
@@ -144,8 +185,9 @@ pub(crate) mod tests {
         crate::apps::parse(&format!("zyme-{slug}"), &text).expect("a Zyme app")
     }
 
-    fn window(app_id: &str, activated: bool) -> Window {
-        Window { app_id: app_id.to_owned(), activated }
+    /// Window `id` of `app_id`, untitled.
+    fn window(id: u64, app_id: &str, activated: bool) -> Window {
+        Window { id, app_id: app_id.to_owned(), title: String::new(), activated }
     }
 
     fn registry() -> Vec<AppInfo> {
@@ -153,7 +195,7 @@ pub(crate) mod tests {
     }
 
     /// Each cell as `glyph`, `*` for a pin, then `-` closed, `o` open or
-    /// `f` focused.
+    /// `f` focused, then `#` and its window's key where it has one.
     fn drawn(bar: &Bar, registry: &[AppInfo]) -> Vec<String> {
         bar.cells(registry)
             .iter()
@@ -165,23 +207,46 @@ pub(crate) mod tests {
                 } else {
                     '-'
                 };
-                format!("{}{}{state}", cell.app.glyph, if cell.app.pinned { "*" } else { "" })
+                let window = if cell.window.is_empty() { String::new() } else { format!("#{}", cell.window) };
+                format!("{}{}{state}{window}", cell.app.glyph, if cell.app.pinned { "*" } else { "" })
             })
             .collect()
     }
 
     #[test]
-    fn with_no_pins_there_is_one_cell_per_app_without_the_shell() {
+    fn with_no_pins_there_is_one_cell_per_window_without_the_shell() {
         let mut bar = Bar::default();
         bar.set_windows(vec![
-            window("foot", false),
-            window(SHELL_ID, false),
-            window("org.gnome.Nautilus", true),
-            window("", false),
-            window("foot", false),
+            window(1, "foot", false),
+            window(2, SHELL_ID, false),
+            window(3, "org.gnome.Nautilus", true),
+            window(4, "", false),
+            window(5, "foot", false),
         ]);
-        assert_eq!(drawn(&bar, &[]), ["Foo", "Naf"]);
+        assert_eq!(drawn(&bar, &[]), ["Foo#1", "Foo#5", "Naf#3"], "a second foot sits by the first");
         assert!(drawn(&Bar::default(), &registry()).is_empty(), "nothing is pinned by default");
+    }
+
+    #[test]
+    fn two_windows_of_an_unpinned_app_are_two_cells_each_its_own() {
+        let registry = registry();
+        let mut bar = Bar::default();
+        bar.set_windows(vec![
+            window(10, "zyme-files", false),
+            window(11, "zyme-z", false),
+            window(12, "zyme-files", true),
+        ]);
+        assert_eq!(drawn(&bar, &registry), ["Fio#10", "Fif#12", "Zzo#11"], "together, in the order they opened");
+        // The lit key follows the one window with focus, not its app.
+        bar.set_windows(vec![
+            window(10, "zyme-files", true),
+            window(11, "zyme-z", false),
+            window(12, "zyme-files", false),
+        ]);
+        assert_eq!(drawn(&bar, &registry), ["Fif#10", "Fio#12", "Zzo#11"]);
+        // One closes: its cell goes, and the other keeps its window.
+        bar.set_windows(vec![window(11, "zyme-z", false), window(12, "zyme-files", true)]);
+        assert_eq!(drawn(&bar, &registry), ["Zzo#11", "Fif#12"], "and Z's, now the oldest, leads");
     }
 
     #[test]
@@ -193,20 +258,30 @@ pub(crate) mod tests {
         assert_eq!(drawn(&bar, &registry), ["Zz*-", "Fi*-"], "pinned, no windows");
 
         // Look opens, then Files: Files shows as its pin, Look after the pins.
-        assert!(bar.set_windows(vec![window("zyme-look", false), window("zyme-files", true)]));
-        assert_eq!(drawn(&bar, &registry), ["Zz*-", "Fi*f", "Loo"]);
+        assert!(bar.set_windows(vec![window(1, "zyme-look", false), window(2, "zyme-files", true)]));
+        assert_eq!(drawn(&bar, &registry), ["Zz*-", "Fi*f#2", "Loo#1"]);
         assert!(bar.pinned(&registry[0]) && !bar.pinned(&registry[1]));
     }
 
     #[test]
-    fn a_pinned_apps_second_window_gets_an_ordinary_cell() {
+    fn a_pinned_apps_further_windows_each_get_a_cell_after_the_pin() {
         let registry = registry();
         let mut bar = Bar::default();
-        bar.set_pins(vec!["zyme-files".to_owned()]);
-        bar.set_windows(vec![window("zyme-files", false), window("zyme-z", false), window("zyme-files", true)]);
-        assert_eq!(drawn(&bar, &registry), ["Fi*o", "Zzo", "Fif"], "the pin is the oldest; focus is on the second");
-        bar.set_windows(vec![window("zyme-files", true), window("zyme-files", false), window("zyme-files", false)]);
-        assert_eq!(drawn(&bar, &registry), ["Fi*f", "Fio"], "one cell for the rest, as for any app");
+        bar.set_pins(vec!["zyme-files".to_owned(), "zyme-z".to_owned()]);
+        bar.set_windows(vec![
+            window(1, "zyme-files", false),
+            window(2, "zyme-look", false),
+            window(3, "zyme-files", true),
+            window(4, "zyme-files", false),
+        ]);
+        assert_eq!(
+            drawn(&bar, &registry),
+            ["Fi*o#1", "Fif#3", "Fio#4", "Zz*-", "Loo#2"],
+            "the pin is the oldest; each further one sits directly after it, before the next pin"
+        );
+        // The pin's window closes: the next oldest is the pin's.
+        bar.set_windows(vec![window(3, "zyme-files", true), window(4, "zyme-files", false)]);
+        assert_eq!(drawn(&bar, &registry), ["Fi*f#3", "Fio#4", "Zz*-"]);
     }
 
     #[test]
@@ -216,18 +291,36 @@ pub(crate) mod tests {
         bar.set_pins(vec!["zyme-gone".to_owned(), "zyme-z".to_owned(), "zyme-z".to_owned()]);
         assert_eq!(drawn(&bar, &registry), ["Zz*-"], "and one named twice is shown once");
         // Its window, were one open, is an ordinary cell: nothing is pinned to it.
-        bar.set_windows(vec![window("zyme-gone", false)]);
-        assert_eq!(drawn(&bar, &registry), ["Zz*-", "Zyo"]);
+        bar.set_windows(vec![window(7, "zyme-gone", false)]);
+        assert_eq!(drawn(&bar, &registry), ["Zz*-", "Zyo#7"]);
     }
 
     #[test]
-    fn a_pin_starts_its_app_or_raises_the_window_it_has() {
+    fn a_bare_pin_starts_its_app_or_raises_a_window_opened_since() {
         let mut bar = Bar::default();
         bar.set_pins(vec!["zyme-z".to_owned()]);
         assert_eq!(bar.press("zyme-z"), Press::Start);
-        bar.set_windows(vec![window("zyme-look", true)]);
+        bar.set_windows(vec![window(1, "zyme-look", true)]);
         assert_eq!(bar.press("zyme-z"), Press::Start, "another app's window isn't its own");
-        bar.set_windows(vec![window("zyme-look", true), window("zyme-z", false)]);
-        assert_eq!(bar.press("zyme-z"), Press::Raise);
+        bar.set_windows(vec![window(1, "zyme-look", true), window(5, "zyme-z", false), window(6, "zyme-z", false)]);
+        assert_eq!(bar.press("zyme-z"), Press::Raise(5), "its oldest, the pin's own");
+    }
+
+    #[test]
+    fn the_hover_tag_is_the_windows_title_or_its_apps_name() {
+        let registry = registry();
+        let mut bar = Bar::default();
+        bar.set_pins(vec!["zyme-z".to_owned()]);
+        let titled = |id, title: &str| Window { title: title.to_owned(), ..window(id, "zyme-files", false) };
+        bar.set_windows(vec![titled(1, "Pictures"), titled(2, "  ")]);
+        let tags: Vec<String> = bar.cells(&registry).iter().map(|cell| cell.tag.to_string()).collect();
+        assert_eq!(tags, ["Z", "Pictures", "Files"], "a bare pin and an untitled window say the app's name");
+
+        assert_eq!(tag("~/Zyme", "Terminal"), "~/Zyme");
+        let long = "user@zyme: ~/Zyme/projects/a-rather-long-name/and/deeper/still/here";
+        let short = tag(long, "Terminal");
+        assert_eq!(short.chars().count(), TAG_MAX);
+        assert!(short.starts_with("user@zyme: ~/Zym") && short.ends_with("/deeper/still/here"), "{short}");
+        assert!(short.contains('…'));
     }
 }

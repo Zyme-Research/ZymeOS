@@ -2876,6 +2876,41 @@ fn move_picks_by_double_click_and_hides_its_handles_on_the_pasteboard() {
     assert_eq!(studio.canvas.piece.current(), Some(0), "the layer stays current");
 }
 
+/// With Move's handles put away, Move does nothing ([385], the author's
+/// ruling of 23 November 2026): a drag on the layer, through the window's
+/// pointer, leaves it where it was and makes no undo step. A double-click
+/// on it shows the handles again, and then a drag moves it.
+#[test]
+fn move_does_nothing_while_its_handles_are_away() {
+    let mut studio = studio_with_a_layer();
+    assert!(studio.choose_tool(Kind::Move));
+    let rect = studio.canvas.piece.layer_rect();
+    let (sx, sy) = {
+        let (x, y) = middle(&studio);
+        studio.canvas.camera.to_screen(x, y)
+    };
+    let drag = |studio: &mut Studio| {
+        studio.pointer_down(sx, sy, false);
+        studio.canvas.pointer_moved(sx + 20.0, sy);
+        studio.canvas.pointer_moved(sx + 40.0, sy);
+        studio.canvas.pointer_up();
+    };
+    // The pasteboard, left of the canvas.
+    let (px, py) = studio.canvas.camera.to_screen(-40.0, middle(&studio).1);
+    studio.pointer_down(px, py, false);
+    studio.canvas.pointer_up();
+    assert!(studio.canvas.grips().is_none(), "the handles are put away");
+    let undoable = studio.canvas.piece.can_undo();
+    drag(&mut studio);
+    assert_eq!(studio.canvas.piece.layer_rect(), rect, "the layer stays");
+    assert_eq!(studio.canvas.piece.can_undo(), undoable, "no undo step");
+    assert!(studio.canvas.grips().is_none(), "a press doesn't show them");
+    assert!(studio.canvas.double_click(sx, sy));
+    drag(&mut studio);
+    let moved = studio.canvas.piece.layer_rect();
+    assert_eq!((moved.x0, moved.y0), (rect.x0 + 40, rect.y0), "shown, a drag moves it");
+}
+
 /// Z saves a piece with adjustment layers ([133]) as any piece, and opens
 /// it back whole onto an empty canvas: its layers, their masks and effects
 /// live, the canvas its size, Save writing back to it. Onto a canvas with

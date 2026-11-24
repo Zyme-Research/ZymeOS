@@ -54,7 +54,7 @@ pub struct Bind {
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it). Binds that share a section and key are that
 /// key's alternatives, in this order ([`Keys::activator`]).
-pub const BINDS: [Bind; 38] = [
+pub const BINDS: [Bind; 39] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<super> KEY_SPACE" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind {
@@ -91,6 +91,7 @@ pub const BINDS: [Bind; 38] = [
     Bind { id: "matte", name: "Open Matte", section: "command", key: "binding_matte", default: "<super> KEY_M" },
     Bind { id: "nodes", name: "Open Nodes", section: "command", key: "binding_nodes", default: "<super> KEY_N" },
     Bind { id: "orb", name: "Open Orb", section: "command", key: "binding_orb", default: "<super> KEY_O" },
+    Bind { id: "print", name: "Open Print", section: "command", key: "binding_print", default: "<super> KEY_R" },
     Bind { id: "promise", name: "Open Promise", section: "command", key: "binding_promise", default: "<super> KEY_P" },
     Bind {
         id: "settings",
@@ -845,7 +846,7 @@ mod tests {
             assert!(command.contains(&format!("\ncommand_{id} = {program}\n")), "[command] runs {program}");
             apps += 1;
         }
-        assert_eq!(apps, 17, "Files, Terminal, Z and the fourteen of [361]");
+        assert_eq!(apps, 18, "Files, Terminal, Z, the fourteen of [361] and Print ([392])");
         assert!(bind("hello").is_none(), "Hello gets no key");
         for (id, label) in [
             ("promise", "Super+P"),
@@ -862,6 +863,7 @@ mod tests {
             ("brush_designer", "Super+B"),
             ("docs", "Super+H"),
             ("shotgun", "Super+X"),
+            ("print", "Super+R"),
         ] {
             assert_eq!(Combo::default_of(bind(id).expect("a bind")).label(), label, "{id}");
         }
