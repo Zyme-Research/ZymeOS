@@ -1,7 +1,7 @@
 [package]
 name = "zyme-lite"
-version = "0.1.0"
-description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, in pure Rust on candle; a library and a headless --run"
+version = "0.2.0"
+description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on candle or (with the `ort` feature) ONNX Runtime; a library and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -34,6 +34,20 @@ fastrand.workspace = true
 # The safetensors headers, the vocabulary, and --bench's timings.
 serde.workspace = true
 serde_json.workspace = true
+
+# ONNX Runtime as a second engine beside candle ([405]): the same pipeline,
+# with the VAE encode, the UNet and TAESD's decode run from ONNX files.
+# Off by default, so CI, the workspace build and the candle path never see
+# it. `load-dynamic`: the runtime's shared library (about 20 MB, C++) is
+# opened at run time from `ORT_DYLIB_PATH` or the system's library path, so
+# the build downloads nothing (ort's default fetches it from a CDN) and the
+# library can be the onnxruntime wheel's, a distro's, or later a GPU build.
+# No `api-NN` feature: ort's lowest, API 17, so any runtime from ONNX
+# Runtime 1.17 on loads. No `ndarray`: tensors go in as (shape, Vec<f32>).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"], optional = true }
+
+[features]
+ort = ["dep:ort"]
 
 # Not packaged: an experiment measured against blendbench ([403],
 # `apps/lite.md`), not in zyme-desktop. No window, no .desktop file.

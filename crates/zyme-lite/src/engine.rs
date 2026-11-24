@@ -1,8 +1,18 @@
 //! The engine: stack B's pipeline (diffusers' `StableDiffusionImg2ImgPipeline`
-//! with `LCMScheduler`, the LCM LoRA fused, TAESD decoding) on candle.
+//! with `LCMScheduler`, the LCM LoRA fused, TAESD decoding), its three models
+//! run on candle or, with the `ort` feature, on ONNX Runtime ([`Backend`]).
+//!
+//! *One pipeline, two engines:* only the three model calls differ (the VAE's
+//! encoding, the UNet, TAESD's decoding: [`Models`]). The prompt is encoded
+//! on candle for both, once at load, and the schedule, PyTorch's random
+//! numbers in their order and the pictures are the same code, so the two
+//! engines differ by their kernels' rounding alone and can be compared on one
+//! machine.
 
+use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use candle_core::{DType, Device, Module, Tensor};
@@ -45,6 +55,54 @@ impl Settings {
     }
 }
 
+/// What runs the three models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Backend {
+    /// candle, in pure Rust: always built in.
+    #[default]
+    Candle,
+    /// ONNX Runtime, through the `ort` crate: built in with the `ort`
+    /// feature, its library opened at load from `ORT_DYLIB_PATH` or the
+    /// system's library path, the models read from ONNX files exported once.
+    Ort,
+}
+
+impl Backend {
+    /// Its name on the command line and in timings: `candle` or `ort`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Candle => "candle",
+            Backend::Ort => "ort",
+        }
+    }
+
+    /// Whether this build can run it.
+    pub fn built_in(self) -> bool {
+        match self {
+            Backend::Candle => true,
+            Backend::Ort => cfg!(feature = "ort"),
+        }
+    }
+}
+
+impl fmt::Display for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Backend {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Backend, Error> {
+        match text {
+            "candle" => Ok(Backend::Candle),
+            "ort" => Ok(Backend::Ort),
+            _ => Err(Error::Engine(format!("no engine {text:?}: candle or ort"))),
+        }
+    }
+}
+
 /// SD 1.5's UNet config (`unet/config.json`).
 fn unet_config() -> UNet2DConditionModelConfig {
     let block = |out_channels, use_cross_attn| BlockConfig { out_channels, use_cross_attn, attention_head_dim: 8 };
@@ -64,35 +122,26 @@ fn unet_config() -> UNet2DConditionModelConfig {
     }
 }
 
-/// The models, loaded and ready to blend. `Send`, so an app loads it and
-/// blends with it on a worker thread.
-pub struct Engine {
+/// The three models, on one engine or the other. Each call takes and gives
+/// candle tensors, so the pipeline around them is one.
+enum Models {
+    /// Boxed: candle's models are large to hold inline, ONNX Runtime's small.
+    Candle(Box<CandleModels>),
+    #[cfg(feature = "ort")]
+    Ort(crate::onnx::Sessions),
+}
+
+struct CandleModels {
     unet: UNet2DConditionModel,
     encoder: VaeEncoder,
     decoder: TinyDecoder,
-    /// The prompt, encoded once at load: the text encoder is then dropped
-    /// (about 490 MB), since one prompt is all it would ever encode.
-    context: Tensor,
-    prompt: String,
-    lora_layers: usize,
 }
 
-impl Engine {
-    /// Loads the weights in `dir` (checked first: [`models::verify`]),
-    /// fuses the LCM LoRA into the UNet, and encodes `prompt`.
-    pub fn load(dir: &Path, prompt: &str) -> Result<Engine, Error> {
-        models::verify(dir)?;
+impl Models {
+    /// The candle models from the weights in `dir`, the LCM LoRA fused into
+    /// the UNet; with how many layers it fused.
+    fn candle(dir: &Path) -> Result<(Models, usize), Error> {
         let device = Device::Cpu;
-        let text = |name: &str| fs::read_to_string(dir.join(name)).map_err(|e| Error::io(&dir.join(name), e));
-        let tokenizer = Tokenizer::new(&text("vocab.json")?, &text("merges.txt")?).map_err(Error::Weights)?;
-        let ids = tokenizer.encode(prompt).map_err(Error::Weights)?;
-        let context = {
-            let tensors = weights::read(&dir.join("text_encoder.safetensors"), |_| true)?;
-            let clip =
-                ClipTextTransformer::new(VarBuilder::from_tensors(tensors, DType::F32, &device), &ClipConfig::v1_5())?;
-            clip.forward(&Tensor::new(ids.as_slice(), &device)?.unsqueeze(0)?)?
-        };
-
         let mut unet = weights::read(&dir.join("unet.safetensors"), |_| true)?;
         let lora_layers = {
             let lora = weights::read(&dir.join("lcm-lora.safetensors"), |_| true)?;
@@ -107,7 +156,87 @@ impl Engine {
         let encoder = VaeEncoder::new(VarBuilder::from_tensors(vae, DType::F32, &device))?;
         let taesd = weights::read(&dir.join("taesd.safetensors"), |name| name.starts_with("decoder."))?;
         let decoder = TinyDecoder::new(VarBuilder::from_tensors(taesd, DType::F32, &device))?;
-        Ok(Engine { unet, encoder, decoder, context, prompt: prompt.to_owned(), lora_layers })
+        Ok((Models::Candle(Box::new(CandleModels { unet, encoder, decoder })), lora_layers))
+    }
+
+    /// A picture (1, 3, h, w) in [-1, 1] to its latent distribution's mean
+    /// and standard deviation, each (1, 4, h/8, w/8), unscaled.
+    fn encode(&self, picture: &Tensor) -> Result<(Tensor, Tensor), Error> {
+        match self {
+            Models::Candle(candle) => Ok(candle.encoder.encode(picture)?),
+            #[cfg(feature = "ort")]
+            Models::Ort(sessions) => sessions.encode(picture),
+        }
+    }
+
+    /// The UNet's noise prediction for `latents` at timestep `t`.
+    fn unet(&self, latents: &Tensor, t: usize, context: &Tensor) -> Result<Tensor, Error> {
+        match self {
+            Models::Candle(candle) => Ok(candle.unet.forward(latents, t as f64, context)?),
+            #[cfg(feature = "ort")]
+            Models::Ort(sessions) => sessions.unet(latents, t, context),
+        }
+    }
+
+    /// `latents` (1, 4, h, w) to a picture (1, 3, 8h, 8w) in [0, 1].
+    fn decode(&self, latents: &Tensor) -> Result<Tensor, Error> {
+        match self {
+            Models::Candle(candle) => Ok(candle.decoder.decode(latents)?),
+            #[cfg(feature = "ort")]
+            Models::Ort(sessions) => sessions.decode(latents),
+        }
+    }
+}
+
+/// The models, loaded and ready to blend. `Send`, so an app loads it and
+/// blends with it on a worker thread.
+pub struct Engine {
+    models: Models,
+    backend: Backend,
+    /// The prompt, encoded once at load: the text encoder is then dropped
+    /// (about 490 MB), since one prompt is all it would ever encode.
+    context: Tensor,
+    prompt: String,
+    lora_layers: usize,
+}
+
+impl Engine {
+    /// Loads the weights in `dir` (checked first: [`models::verify`]),
+    /// fuses the LCM LoRA into the UNet, and encodes `prompt`: candle.
+    pub fn load(dir: &Path, prompt: &str) -> Result<Engine, Error> {
+        Engine::load_with(dir, prompt, Backend::Candle, None)
+    }
+
+    /// [`Engine::load`] on `backend`. For [`Backend::Ort`], the three
+    /// models come from the ONNX files in `onnx` (by default
+    /// [`models::onnx_dir`] of `dir`), and only the weights it still reads
+    /// from `dir` are checked ([`models::needed`]). A build without the
+    /// `ort` feature says so, as an [`Error::Engine`].
+    pub fn load_with(dir: &Path, prompt: &str, backend: Backend, onnx: Option<&Path>) -> Result<Engine, Error> {
+        if !backend.built_in() {
+            return Err(not_built_in(backend));
+        }
+        models::verify_files(dir, &models::needed(backend))?;
+        let context = encode_prompt(dir, prompt)?;
+        let (models, lora_layers) = match backend {
+            Backend::Candle => Models::candle(dir)?,
+            #[cfg(feature = "ort")]
+            Backend::Ort => {
+                let onnx = onnx.map_or_else(|| models::onnx_dir(dir), Path::to_owned);
+                (Models::Ort(crate::onnx::Sessions::load(&onnx)?), 0)
+            }
+            #[cfg(not(feature = "ort"))]
+            Backend::Ort => {
+                let _ = onnx;
+                return Err(not_built_in(backend));
+            }
+        };
+        Ok(Engine { models, backend, context, prompt: prompt.to_owned(), lora_layers })
+    }
+
+    /// The engine it runs on.
+    pub fn backend(&self) -> Backend {
+        self.backend
     }
 
     /// The prompt it was loaded with.
@@ -115,7 +244,8 @@ impl Engine {
         &self.prompt
     }
 
-    /// How many LoRA layers were fused into the UNet (278 for SD 1.5).
+    /// How many LoRA layers were fused into the UNet at load: 278 for SD 1.5
+    /// on candle; 0 on ONNX Runtime, whose UNet was fused at export.
     pub fn lora_layers(&self) -> usize {
         self.lora_layers
     }
@@ -152,22 +282,38 @@ impl Engine {
         // added, then the noise put back between steps.
         let mut stages = Stages::default();
         let clock = Instant::now();
-        let (mean, std) = self.encoder.encode(&to_tensor(mixed, &device)?)?;
+        let (mean, std) = self.models.encode(&to_tensor(mixed, &device)?)?;
         let latents = ((mean + (std * randn()?)?)? * SCALING)?;
         let mut latents = lcm.add_noise(&latents, &randn()?, first)?;
         stages.encode = clock.elapsed();
         for index in begin..settings.steps {
             let clock = Instant::now();
             let t = lcm.timesteps()[index];
-            let eps = self.unet.forward(&latents, t as f64, &self.context)?;
+            let eps = self.models.unet(&latents, t, &self.context)?;
             latents = lcm.step(index, &eps, &latents, &mut randn)?;
             stages.steps.push(clock.elapsed());
         }
         let clock = Instant::now();
-        let picture = to_image(&self.decoder.decode(&latents)?)?;
+        let picture = to_image(&self.models.decode(&latents)?)?;
         stages.decode = clock.elapsed();
         Ok((picture, stages))
     }
+}
+
+fn not_built_in(backend: Backend) -> Error {
+    Error::Engine(format!("this zyme-lite was built without the {backend} engine: build it with `--features ort`"))
+}
+
+/// `prompt` through SD 1.5's CLIP text encoder, on candle for both engines:
+/// (1, 77, 768). The encoder is dropped when this returns.
+fn encode_prompt(dir: &Path, prompt: &str) -> Result<Tensor, Error> {
+    let device = Device::Cpu;
+    let text = |name: &str| fs::read_to_string(dir.join(name)).map_err(|e| Error::io(&dir.join(name), e));
+    let tokenizer = Tokenizer::new(&text("vocab.json")?, &text("merges.txt")?).map_err(Error::Weights)?;
+    let ids = tokenizer.encode(prompt).map_err(Error::Weights)?;
+    let tensors = weights::read(&dir.join("text_encoder.safetensors"), |_| true)?;
+    let clip = ClipTextTransformer::new(VarBuilder::from_tensors(tensors, DType::F32, &device), &ClipConfig::v1_5())?;
+    Ok(clip.forward(&Tensor::new(ids.as_slice(), &device)?.unsqueeze(0)?)?)
 }
 
 /// How long a picture's stages took: the VAE's encoding (with the noise
@@ -235,6 +381,30 @@ mod tests {
         let tensor = Tensor::new(&[-0.5f32, 0.5, 1.5], &device)?.reshape((1, 3, 1, 1))?;
         assert_eq!(to_image(&tensor)?.get_pixel(0, 0), &Rgb([0, 128, 255]));
         Ok(())
+    }
+
+    #[test]
+    fn engines_are_named_and_parsed() {
+        assert_eq!("candle".parse::<Backend>().ok(), Some(Backend::Candle));
+        assert_eq!("ort".parse::<Backend>().ok(), Some(Backend::Ort));
+        assert!(matches!("onnx".parse::<Backend>(), Err(Error::Engine(_))));
+        assert_eq!(Backend::default(), Backend::Candle);
+        for backend in [Backend::Candle, Backend::Ort] {
+            assert_eq!(backend.to_string().parse::<Backend>().ok(), Some(backend));
+        }
+        assert!(Backend::Candle.built_in());
+        assert_eq!(Backend::Ort.built_in(), cfg!(feature = "ort"));
+    }
+
+    /// Without the feature, asking for ONNX Runtime says how to get it,
+    /// before any file is looked for.
+    #[cfg(not(feature = "ort"))]
+    #[test]
+    fn ort_without_the_feature_says_how_to_build_it() {
+        let Err(Error::Engine(reason)) = Engine::load_with(Path::new("/nowhere"), PROMPT, Backend::Ort, None) else {
+            panic!("not refused as an engine")
+        };
+        assert!(reason.contains("--features ort"), "{reason}");
     }
 
     #[test]
