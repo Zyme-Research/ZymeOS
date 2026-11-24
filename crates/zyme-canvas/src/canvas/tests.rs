@@ -536,7 +536,7 @@ fn a_mask_tip_shapes_the_dab() {
 }
 
 /// Shift + drag with a brush resizes it, 1 px to 1 size unit within
-/// 6–300: no stroke, nothing marked, nothing spent, the panel following.
+/// 6–500: no stroke, nothing marked, nothing spent, the panel following.
 #[test]
 fn shift_drag_resizes_and_spends_nothing() {
     for tool in Kind::ALL.into_iter().filter(|tool| tool.is_brush()) {

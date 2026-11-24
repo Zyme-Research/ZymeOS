@@ -4,7 +4,7 @@ status: specced
 priority: P1
 platforms: linux, mac, windows
 connects: [design-system, app-template, promise, brush-format, file-browser, io]
-updated: 2026-11-23
+updated: 2026-11-24
 ---
 
 # How apps feel
@@ -95,7 +95,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 *Promise already carries the engine's numbers (`apps/promise.md` §3, §6): 35% dab spacing, dabs piling up within a stroke but never past its strength, one falloff curve. These are the rules around them.*
 
 - **Brush size is in screen pixels; zoom is the precision control.** The zoom is divided out in exactly one place. *"Zoom is the precision control, the slider the coarse one." Before, zooming in grew the stroke, defeating the reason to zoom.* **Hard-won** (0e59b42). Promise moves to this when it gets a camera.
-- **Size from 6 to 300**, one range for the slider, the keys and the drag-resize. Open each tool at the size it's actually used at.
+- **Size from 6 to 500**, one range for the slider, the keys and the drag-resize, for every brush. Open each tool at the size it's actually used at. *The author's ruling of 24 November 2026 ([400], #691), chosen knowing the cost: he asked for 1000 (a texture tip that large works as a stamp), saw it measured and ruled it too heavy, then chose 500 over the 300 at which every brush held 60 fps. On a fitted 4096² canvas only Erase holds 60 fps at 500; the others run at about 19–32 ms a move (`core/performance.md`, "The largest size"). Smaller canvases and closer zooms are comfortable.* The Size slider's travel is squared (`ZSlider`'s `curve: 2`), so 6–100 takes 44% of it and 6–300 77%: *the small sizes are the ones set finely; linear, 6–100 would be a fifth.*
 - **The sliders describe the brush in your hand, not the picture:** settings snapshot at the press and lock at release.
 - **One falloff curve everywhere.** Solid core `0.25 × (1 − softness)` of the radius, then alpha `(1 − t)^(1 + 2 × softness)`. *Otherwise "soft" means two things.* One seeded generator for anything random in a stroke.
 - **Dabs are ellipses in the target's space** (radius ÷ scale on each axis), wherever a layer can be scaled: *a squashed image must not squash the brush.*
@@ -117,7 +117,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Alt is allowed.** ~~Never dispatch Alt combinations (macOS Option characters).~~ *Amended 29 October 2026 ([96]):* the ban came from Zyme Draw, where Alt clashed with some other hotkey system, and it cost Z Photoshop's Alt habits (subtract, Alt-click a mask, Alt-click Add mask). Alt as a pointer modifier (click, drag) is free on every platform. Alt + a key works with Mod; a bare Alt + letter is a last resort, because on macOS Option types characters. The key dispatcher still declines Alt key combinations until a key needs one; a scope that takes one must check `alt`. *The first (4 November 2026, [139]): Z's Mod + Alt + Shift + W for Export layer as PNG (Photoshop's Export As), taken in Z's own dispatcher after its panels and before the shared one.* *Re-assess if the old conflicts come back: note where and with what.*
 - **A focused text field gets every key**; the check lives in the dispatcher, not in each handler.
 - **Shift + a key is the bigger or inverse version of it**, never something unrelated.
-- **Brush size keys, everywhere a brush exists:** `[` / `]` size ±5 (Shift ±10, in screen px). **Shift + drag** on the canvas resizes: the ring anchored at the press, 1 px dragged = 1 size unit, right grows, the slider following. A resize is never a stroke and never spends a use.
+- **Brush size keys, everywhere a brush exists:** `[` / `]` size ±5 (Shift ±10, in screen px), the step times the size in hundreds, rounded, from 150 px (±15 at 300, ±25 at 500; [400]), so the large end is crossed in fewer presses. **Shift + drag** on the canvas resizes: the ring anchored at the press, 1 px dragged = 1 size unit, right grows, the slider following. A resize is never a stroke and never spends a use.
 - **Keys and the panel share one setter**, so the panel always shows what the keys did.
 - **Esc backs out one level and never commits.** A panel open: it closes. A drag in progress that hasn't marked anything: it's abandoned. Otherwise the key falls through.
 - **Destructive actions never sit on a bare letter.** **Hard-won:** Restart on R was *"too cheap"* for something that destroys the piece and moved to Shift+R. *"It destroys the piece, so it takes two keys."*

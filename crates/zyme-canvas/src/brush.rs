@@ -451,9 +451,19 @@ impl Trail {
 
 /// The brush sizes, in screen pixels: one range for the slider, the keys and
 /// Shift + drag (`core/app-feel.md` §3.3). An app's size slider carries the
-/// same two numbers.
-pub(crate) const MIN_SIZE: f32 = 6.0;
-pub(crate) const MAX_SIZE: f32 = 300.0;
+/// same two numbers. 500 by the author's ruling ([400]), knowing the cost:
+/// on a fitted 4096² canvas only Erase holds 60 fps there, and 300 is the
+/// largest size every brush held it at; 1000 was measured and rejected
+/// (`core/performance.md`, "The largest size").
+pub const MIN_SIZE: f32 = 6.0;
+pub const MAX_SIZE: f32 = 500.0;
+
+/// `size` after a size key's `step` (±5, Shift ±10): the step as it is up
+/// to 150 px, then times the size in hundreds, rounded ([400]: ±15 at
+/// 300, ±25 at 500), kept in the range.
+pub(crate) fn stepped(size: f32, step: f32) -> f32 {
+    (size + step * (size / 100.0).round().max(1.0)).clamp(MIN_SIZE, MAX_SIZE)
+}
 
 /// A brush's settings, fixed for the length of a stroke.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -482,8 +492,9 @@ pub struct Settings {
 
 /// A revealing brush's dynamics ([286]), each dab's own: all off to start,
 /// when a stroke is a plain one at its spacing. Photoshop's classic brush
-/// settings; plain numbers a tool keeps, never part of a brush
-/// (`core/brush-format.md` §2).
+/// settings. A tool takes them, with its spacing and flow, from its tip's
+/// preset or the session's tweak of it (`tips`, [398];
+/// `core/brush-format.md` §2).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dynamics {
     /// A mask tip's turn, in degrees anticlockwise, 0–359. Round has no
@@ -571,6 +582,42 @@ mod tests {
         // At half the size it's half as wide.
         let half = Placed { scale: 0.5, shrink: 2.0, ..lying };
         assert!(dab.at(19.0, 0.0, &half) > 0.99 && dab.at(22.0, 0.0, &half) == 0.0);
+    }
+
+    /// The size keys' step grows with the size, whole numbers kept, and
+    /// stops at the range's ends.
+    #[test]
+    fn the_size_keys_step_with_the_size() {
+        assert_eq!(stepped(45.0, 5.0), 50.0);
+        assert_eq!(stepped(140.0, -10.0), 130.0);
+        assert_eq!(stepped(200.0, 5.0), 210.0);
+        assert_eq!(stepped(300.0, -5.0), 285.0);
+        assert_eq!(stepped(500.0, -5.0), 475.0);
+        assert_eq!(stepped(490.0, 10.0), MAX_SIZE);
+        assert_eq!(stepped(8.0, -5.0), MIN_SIZE);
+        let mut size = MIN_SIZE;
+        let presses = std::iter::from_fn(|| {
+            size = stepped(size, 10.0);
+            (size < MAX_SIZE).then_some(size)
+        })
+        .count();
+        assert!(presses < 30, "{presses} Shift presses from the bottom to the top, 50 at a flat ±10");
+    }
+
+    /// A tip scaled up far past its own pixels ([400]: an 8 × 8 checker
+    /// at 1000 layer pixels, the largest size on screen at 30% zoom, each
+    /// of its pixels 125 across) is smoothed, not
+    /// blocky: bilinear between its pixels, so across one of its edges the
+    /// table steps by a little at a time, never from black to white.
+    #[test]
+    fn a_tip_scaled_up_is_smooth() {
+        use crate::shapes::Stencil;
+        let data = (0..64).map(|i| if (i % 8 + i / 8) % 2 == 0 { u16::MAX } else { 0 }).collect();
+        let checker = Scaled::new(&Stencil::new("checker", zyme_brush::Mask { width: 8, height: 8, data }), 1000.0);
+        let row: Vec<f32> = (0..1000).map(|x| checker.at(x as f32 - 499.5, 62.5 - 500.0)).collect();
+        let steepest = row.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+        assert!(steepest < 0.02, "a step of {steepest} between neighbours");
+        assert!(row.iter().any(|&a| a > 0.99) && row.iter().any(|&a| a < 0.01), "still the checker");
     }
 
     fn plain(x: f32, y: f32) -> Placed {

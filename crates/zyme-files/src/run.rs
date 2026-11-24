@@ -70,6 +70,8 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
         panes.inspector.metadata = Some(metadata);
         panes.follow_tags = true;
         panes.tagged.borrow_mut().refresh();
+        // The number keys that tag, kept with the person's settings.
+        panes.keys = TagKeys::new(zyme_settings::Store::open());
         panes.pull.send = Some(pulls);
         // io.json, followed on the tick: badges, menus, the sidebar's app
         // folders outside ~/Zyme.

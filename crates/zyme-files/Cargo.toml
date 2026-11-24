@@ -1,6 +1,6 @@
 [package]
 name = "zyme-files"
-version = "0.34.0"
+version = "0.36.0"
 description = "Zyme OS file browser: browse, open and choose files, in the desktop language"
 edition.workspace = true
 license.workspace = true

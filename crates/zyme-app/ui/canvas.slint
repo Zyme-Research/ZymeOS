@@ -68,7 +68,8 @@ export global CanvasState {
     in property <int> canvas-width: 1600;
     in property <int> canvas-height: 2000;
     // The tool in hand is a brush (it has a ring), and its diameter in
-    // screen pixels, 6–300 (an app's Size slider binds to it).
+    // screen pixels, 6–500 (an app's Size slider binds to it, along a
+    // curve: `ZSlider`'s `curve`).
     in property <bool> brush;
     in-out property <float> size;
     // The tool in hand makes selections (Marquee, Lasso): a crosshair.

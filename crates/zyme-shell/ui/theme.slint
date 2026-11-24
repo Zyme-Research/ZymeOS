@@ -120,6 +120,19 @@ export struct TaskItem {
     focused: bool,
 }
 
+// One row of the session's Keys sheet ([393]): a bind's combination as it
+// stands (`Super+/`), and what it does (`Keys sheet`).
+export struct SessionKey {
+    keys: string,
+    what: string,
+}
+
+// One group of the Keys sheet, under its heading (`SESSION`, `LAUNCH`, …).
+export struct KeyGroup {
+    title: string,
+    rows: [SessionKey],
+}
+
 // One window as the compositor lists it, on its way from the listener's
 // thread to the shell's state: its app's id, its own key and title, and
 // whether it has focus.

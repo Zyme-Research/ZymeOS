@@ -14,14 +14,14 @@ updated: 2026-11-21
 
 ## 1. Purpose
 
-**The welcome on first boot, then what this computer is, and which installed apps may run badly on it and why.** Zyme's core runs on cheap hardware (`CONTEXT.md` §2, principle 10) and a few apps ask for more; Hello is where a person finds out, before opening one, that Gallery will crawl on a machine without a graphics card.
+**The welcome on first boot, then what this computer is, and which installed apps may run badly on it and why.** Zyme is one suite built to suit most machines (`CONTEXT.md` §2, principle 10), and an app a machine can't run stays in it and says so; Hello is where a person finds out, before opening one, that Gallery will crawl on a machine without a graphics card.
 
 ## 2. Decided
 
 *18 November 2026 (#528).*
 
 - **Hello is its home.** `zyme-hello`, until now the packaging loop's smoke test, is the app; no new one.
-- **Each app declares its needs in its `.desktop` file,** beside `X-Zyme-Glyph`, read through `zyme_io::installed`. An app that declares nothing needs nothing. *The `.desktop` file is already how the desktop learns what is installed, so an app that has never run can be judged.* The declaration is the one source for the Extras shelf too (#314, [184]: "what each needs from the machine").
+- **Each app declares its needs in its `.desktop` file,** beside `X-Zyme-Glyph`, read through `zyme_io::installed`. An app that declares nothing needs nothing. *The `.desktop` file is already how the desktop learns what is installed, so an app that has never run can be judged.*
 - **Verdicts come from rules on hard facts, with no benchmark:** runs well, may be slow, or won't run, the last two with one line saying why.
 - **The hardware is read once on open and shown plainly:** the CPU's model and core count, RAM, free space on the home disk, and each GPU wgpu sees with its backend and whether it is real or software rendering. Linux first; on macOS and Windows it shows what the same calls give and leaves the rest out.
 - **Apps with a warning come first, in the alarm hue;** a machine with none says so in one line.
@@ -92,7 +92,6 @@ updated: 2026-11-21
 
 ## 5. Ideas
 
-- The Extras shelf reads the same declarations to say what an extra needs before it's installed.
 - A CPU floor (cores) and a "needs a network" declaration.
 - A line per app saying what would fix it ("add memory").
 

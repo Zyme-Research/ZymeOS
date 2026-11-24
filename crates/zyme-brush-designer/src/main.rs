@@ -3,6 +3,7 @@
 //! (`core/brush-format.md`). What a brush does when used is up to each app.
 
 mod cards;
+mod dynamics;
 mod import;
 mod recipe;
 mod render;
@@ -14,6 +15,7 @@ use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
+use dynamics::Trial;
 use import::Importer;
 use recipe::{Op, Recipe, Source};
 use render::Renderer;
@@ -57,27 +59,41 @@ struct Designer {
     /// The recipe as last opened, saved or started afresh: the status
     /// rail's unsaved or saved ([337]) is whether `recipe` still is it.
     clean: Recipe,
+    /// The brush's dynamics preset ([399]), the Dynamics tab's, saved
+    /// into the bundle as `dynamics.json`; and the preset as last opened,
+    /// saved or started, which `changed` compares it with as the sliders
+    /// read (`dynamics::same`).
+    preset: zyme_brush::Preset,
+    clean_preset: zyme_brush::Preset,
+    /// The Dynamics tab's test sheet.
+    trial: Trial,
 }
 
 impl Designer {
     fn render(&mut self) -> Vec<String> {
         let render = self.renderer.render(&self.recipe, self.bundle.as_deref());
         self.mask = render.mask;
+        self.trial.forget_tip();
         render.warnings
     }
 
     fn reset(&mut self) {
         self.recipe = Recipe::new();
         self.clean = self.recipe.clone();
+        self.preset = zyme_brush::Preset::default();
+        self.clean_preset = self.preset;
         self.bundle = None;
         self.opened_as = None;
         self.derived_from = None;
     }
 
-    /// Whether there's work Save hasn't written: the recipe changed since
-    /// it was opened, saved or started, or its bundle deleted while open.
+    /// Whether there's work Save hasn't written: the recipe or the preset
+    /// changed since it was opened, saved or started (the preset as its
+    /// sliders read it), or its bundle deleted while open.
     fn changed(&self) -> bool {
-        self.recipe != self.clean || self.bundle.as_deref().is_some_and(|bundle| !bundle.exists())
+        self.recipe != self.clean
+            || !dynamics::same(&self.preset, &self.clean_preset)
+            || self.bundle.as_deref().is_some_and(|bundle| !bundle.exists())
     }
 
     fn open(&mut self, dir: &Path) -> Result<String, String> {
@@ -86,6 +102,15 @@ impl Designer {
             .map_err(|_| format!("{} has no recipe, so it can't be edited here", brush.manifest.name))?;
         self.recipe = serde_json::from_str(&recipe).map_err(|e| format!("recipe: {e}"))?;
         self.clean = self.recipe.clone();
+        // A brush with no preset shows the defaults; one this build can't
+        // read (a newer version) too, said on stderr, as Z reads it.
+        self.preset = zyme_brush::load_preset(dir)
+            .unwrap_or_else(|e| {
+                eprintln!("zyme-brush-designer: {} without its preset: {e}", dir.display());
+                None
+            })
+            .unwrap_or_default();
+        self.clean_preset = self.preset;
         self.bundle = Some(dir.to_owned());
         self.opened_as = Some(brush.manifest.name.clone());
         self.derived_from = brush.manifest.derived_from;
@@ -103,7 +128,8 @@ impl Designer {
         self.save_to(name, &brushes.join(format!("{}.{}", file_stem(name), zyme_brush::EXTENSION)))
     }
 
-    /// Writes the bundle as `target`, built beside it and swapped in.
+    /// Writes the bundle as `target`, built beside it and swapped in, with
+    /// the brush's preset: a brush saved here always carries one.
     fn save_to(&mut self, name: &str, target: &Path) -> Result<PathBuf, String> {
         let staging = target.with_extension("zb-saving");
         if staging.exists() {
@@ -168,13 +194,12 @@ impl Designer {
                 height: recipe.height,
                 derived_from: derived_from.clone(),
             },
-            mask: zyme_brush::Mask {
-                width: recipe.width,
-                height: recipe.height,
-                data: self.mask.iter().map(|v| (v.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16).collect(),
-            },
+            mask: zyme_brush::Mask { width: recipe.width, height: recipe.height, data: dynamics::to_u16(&self.mask) },
         };
         zyme_brush::save(&staging, &brush).map_err(|e| e.to_string())?;
+        // Into the new bundle before the swap, or the old one's preset
+        // would go with it.
+        zyme_brush::save_preset(&staging, &self.preset).map_err(|e| e.to_string())?;
 
         let old = target.with_extension("zb-old");
         if target.exists() {
@@ -187,6 +212,7 @@ impl Designer {
 
         self.clean = recipe.clone();
         self.recipe = recipe;
+        self.clean_preset = self.preset;
         self.bundle = Some(target.to_owned());
         self.opened_as = Some(name.to_owned());
         self.derived_from = derived_from;
@@ -237,7 +263,22 @@ fn preview(mask: &[f32], width: u32, height: u32) -> slint::Image {
     slint::Image::from_rgb8(pixels)
 }
 
-/// Pushes everything to the window: cards, library and the mask.
+/// The Dynamics tab's sliders show `preset` ([399]).
+fn show_preset(app: &App, preset: &zyme_brush::Preset) {
+    let [spacing, flow, size_jitter, scatter, flow_jitter, angle, angle_jitter, follow] = dynamics::shown(preset);
+    app.set_d_spacing(spacing);
+    app.set_d_flow(flow);
+    app.set_d_size_jitter(size_jitter);
+    app.set_d_scatter(scatter);
+    app.set_d_flow_jitter(flow_jitter);
+    app.set_d_angle(angle);
+    app.set_d_angle_jitter(angle_jitter);
+    app.set_d_follow(follow != 0.0);
+}
+
+/// Pushes everything to the window: cards, library and the mask, and on a
+/// change of structure (a brush opened, started or saved among them) the
+/// preset.
 fn show(app: &App, designer: &mut Designer, structure: bool) {
     let warnings = designer.render();
     let recipe = &designer.recipe;
@@ -250,6 +291,7 @@ fn show(app: &App, designer: &mut Designer, structure: bool) {
         app.set_status(warning.into());
     }
     if structure {
+        show_preset(app, &designer.preset);
         app.set_cards(ModelRc::new(VecModel::from(cards::cards(&designer.recipe))));
         designer.library = zyme_brush::list();
         let yours = zyme_brush::user_dir();
@@ -284,12 +326,54 @@ impl Handles {
     /// rebuilding; a slider drag must not rebuild them, or the slider being
     /// dragged would be replaced under the pointer.
     fn apply(&self, structure: bool, change: impl FnOnce(&App, &mut Designer)) {
-        let (Some(app), Some(designer)) = (self.app.upgrade(), self.designer.upgrade()) else { return };
-        let mut designer = designer.borrow_mut();
-        app.set_status(SharedString::new());
-        change(&app, &mut designer);
-        show(&app, &mut designer, structure);
+        self.with(|app, designer| {
+            app.set_status(SharedString::new());
+            change(app, designer);
+            show(app, designer, structure);
+        });
     }
+
+    /// Works the designer with no redraw of the mask: the Dynamics tab's
+    /// sliders and its sheet's strokes, which mustn't re-render the recipe.
+    fn with(&self, work: impl FnOnce(&App, &mut Designer)) {
+        let (Some(app), Some(designer)) = (self.app.upgrade(), self.designer.upgrade()) else { return };
+        work(&app, &mut designer.borrow_mut());
+    }
+
+    /// A stroke on the test sheet: the sheet's picture shows what `draw`
+    /// changed.
+    fn stroke(&self, draw: impl FnOnce(&App, &mut Designer) -> bool) {
+        self.with(|app, designer| {
+            if draw(app, designer) {
+                app.set_sheet(designer.trial.sheet.picture());
+            }
+        });
+    }
+}
+
+/// Save: the brush under the name typed, into your brushes. True if it
+/// was written.
+fn save_brush(app: &App, designer: &mut Designer) -> bool {
+    let Some(brushes) = zyme_brush::user_dir() else {
+        app.set_status("no home directory to save into".into());
+        return false;
+    };
+    match designer.save(&app.get_brush_name(), &brushes) {
+        Ok(path) => {
+            app.set_status(format!("saved {}", path.display()).into());
+            true
+        }
+        Err(why) => {
+            app.set_status(why.into());
+            false
+        }
+    }
+}
+
+/// Logical pixels on the sheet as the sheet's own (the window's), at
+/// least one.
+fn pixels(length: f32, scale: f32) -> u32 {
+    (length * scale).round().max(1.0) as u32
 }
 
 /// Slint passes indices as i32; a negative one matches nothing.
@@ -306,6 +390,8 @@ fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
     let json = fs::read_to_string(recipe).map_err(|e| format!("{}: {e}", recipe.display()))?;
     let recipe_read: Recipe = serde_json::from_str(&json).map_err(|e| format!("recipe: {e}"))?;
     let existing = zyme_brush::load(out).ok().map(|brush| brush.manifest);
+    // An existing bundle's preset stays: the shipped ones' `dynamics.json`.
+    let preset = zyme_brush::load_preset(out).ok().flatten().unwrap_or_default();
     let name = match &existing {
         Some(manifest) => manifest.name.clone(),
         None => display_name(out),
@@ -321,11 +407,21 @@ fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
         library: Vec::new(),
         importer: Importer::none(),
         clean: Recipe::new(),
+        preset,
+        clean_preset: preset,
+        trial: Trial::new(),
     };
     if let Some(warning) = designer.render().into_iter().next() {
         return Err(warning);
     }
     designer.save_to(&name, out)
+}
+
+/// The window goes, and with it the app.
+fn close(app: &App) {
+    if let Err(why) = app.hide() {
+        eprintln!("zyme-brush-designer: couldn't close: {why}");
+    }
 }
 
 /// "torn-edge.zb" → "Torn edge".
@@ -372,6 +468,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library: Vec::new(),
         importer,
         clean: Recipe::new(),
+        preset: zyme_brush::Preset::default(),
+        clean_preset: zyme_brush::Preset::default(),
+        trial: Trial::new(),
     }));
     show(&app, &mut designer.borrow_mut(), true);
     if let Some(why) = joined {
@@ -470,15 +569,73 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
     });
-    let h = handles;
+    let h = handles.clone();
     app.on_save(move || {
-        h.apply(true, |app, d| match zyme_brush::user_dir() {
-            None => app.set_status("no home directory to save into".into()),
-            Some(brushes) => match d.save(&app.get_brush_name(), &brushes) {
-                Ok(path) => app.set_status(format!("saved {}", path.display()).into()),
-                Err(why) => app.set_status(why.into()),
-            },
+        h.apply(true, |app, d| {
+            save_brush(app, d);
         })
+    });
+
+    // The Dynamics tab ([399]): a slider moved sets its own value of the
+    // preset, seen on the next stroke; the mask isn't rendered again.
+    let h = handles.clone();
+    app.on_dynamic_changed(move |index, value| {
+        h.with(|app, d| {
+            dynamics::set(&mut d.preset, at(index), value);
+            app.set_status(SharedString::new());
+            app.set_changed(d.changed());
+        })
+    });
+    // The test sheet: a press starts a stroke of the open mask at the test
+    // size, in the window's own pixels, a move lays its dabs and the
+    // release clears it.
+    let h = handles.clone();
+    app.on_sheet_pressed(move |x, y, width, height| {
+        h.stroke(|app, d| {
+            let scale = app.window().scale_factor();
+            let mask = dynamics::Mask { width: d.recipe.width, height: d.recipe.height, data: &d.mask };
+            let sheet = (pixels(width, scale), pixels(height, scale));
+            d.trial.press(&mask, &d.preset, app.get_test_size() * scale, (x * scale, y * scale), sheet)
+        })
+    });
+    let h = handles.clone();
+    app.on_sheet_moved(move |x, y| {
+        h.stroke(|app, d| {
+            let scale = app.window().scale_factor();
+            d.trial.sheet.to(x * scale, y * scale)
+        })
+    });
+    let h = handles.clone();
+    app.on_sheet_released(move || {
+        h.stroke(|_, d| {
+            d.trial.sheet.release();
+            true
+        })
+    });
+
+    // Closing with work unsaved (the stack, the preset or the name) asks
+    // first, through `@zyme`'s close sheet; with nothing to save it closes.
+    let weak = app.as_weak();
+    app.window().on_close_requested(move || {
+        let Some(app) = weak.upgrade().filter(App::get_unsaved) else {
+            return slint::CloseRequestResponse::HideWindow;
+        };
+        app.set_closing_open(true);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    let h = handles;
+    app.on_closing_save(move || {
+        let mut saved = false;
+        h.apply(true, |app, d| saved = save_brush(app, d));
+        if saved {
+            h.with(|app, _| close(app));
+        }
+    });
+    let weak = app.as_weak();
+    app.on_closing_discard(move || {
+        if let Some(app) = weak.upgrade() {
+            close(&app);
+        }
     });
 
     app.run()?;
@@ -548,6 +705,9 @@ mod tests {
             library: Vec::new(),
             importer: Importer::none(),
             clean: Recipe::new(),
+            preset: zyme_brush::Preset::default(),
+            clean_preset: zyme_brush::Preset::default(),
+            trial: Trial::new(),
         };
         assert!(designer.render().is_empty(), "no warnings");
         assert_eq!(designer.mask.len(), 512 * 512);
@@ -589,6 +749,9 @@ mod tests {
             library: Vec::new(),
             importer: Importer::none(),
             clean: Recipe::new(),
+            preset: zyme_brush::Preset::default(),
+            clean_preset: zyme_brush::Preset::default(),
+            trial: Trial::new(),
         };
         assert!(designer.render().is_empty());
         let (w, h) = (512, 512);
@@ -604,8 +767,9 @@ mod tests {
         zyme_brush::bundles(&Path::new(env!("CARGO_MANIFEST_DIR")).join("brushes"))
     }
 
-    /// Every shipped bundle loads, its manifest matches its mask, and its
-    /// recipe reads back at the same size, so it can be reopened here.
+    /// Every shipped bundle loads, its manifest matches its mask, its
+    /// recipe reads back at the same size, so it can be reopened here, and
+    /// its preset is the plain defaults.
     #[test]
     fn shipped_brushes_load() {
         let bundles = shipped();
@@ -619,6 +783,10 @@ mod tests {
             let recipe: Recipe =
                 serde_json::from_str(&fs::read_to_string(bundle.join(RECIPE)).expect("recipe")).expect("parses");
             assert_eq!((recipe.width, recipe.height), (manifest.width, manifest.height));
+            // Each has a dynamics preset at the plain defaults ([398]),
+            // so nothing changes until a brush is given its own.
+            let preset = zyme_brush::load_preset(&bundle).unwrap_or_else(|e| panic!("{}: {e}", bundle.display()));
+            assert_eq!(preset, Some(zyme_brush::Preset::default()), "{}", manifest.name);
         }
     }
 
@@ -671,6 +839,9 @@ mod tests {
             library: Vec::new(),
             importer: Importer::none(),
             clean: Recipe::new(),
+            preset: zyme_brush::Preset::default(),
+            clean_preset: zyme_brush::Preset::default(),
+            trial: Trial::new(),
         };
         assert_eq!(designer.open(&torn).expect("open"), "Torn edge");
         designer.recipe.steps.extend(Op::new("blur"));
@@ -695,6 +866,9 @@ mod tests {
             library: Vec::new(),
             importer: Importer::none(),
             clean: Recipe::new(),
+            preset: zyme_brush::Preset::default(),
+            clean_preset: zyme_brush::Preset::default(),
+            trial: Trial::new(),
         }
     }
 
@@ -1009,6 +1183,12 @@ mod tests {
         zyme_app::testing::assert_fits_at_minimum(&app);
         app.set_brushes(ModelRc::default());
         zyme_app::testing::assert_fits_at_minimum(&app);
+        // The Dynamics tab ([399]) at the same minimum: the window doesn't
+        // change size with the tab.
+        let minimum = zyme_app::testing::minimum_size(&app);
+        app.set_tab(1);
+        assert_eq!(zyme_app::testing::minimum_size(&app), minimum, "the same minimum on either tab");
+        zyme_app::testing::assert_fits_at_minimum(&app);
     }
 
     /// The STACK panel fits its width ([384]): the panel is its 380px, and
@@ -1153,5 +1333,161 @@ mod tests {
         fs::remove_dir_all(&saved).expect("deleted while open");
         assert!(designer.changed(), "deleted while open: unsaved work");
         fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A preset off the sliders' grid, and every dynamic set.
+    const GRIT: zyme_brush::Preset = zyme_brush::Preset {
+        spacing: 0.333,
+        flow: 0.4,
+        angle: 45.0,
+        angle_jitter: 1.0,
+        follow: true,
+        size_jitter: 0.5,
+        scatter: 2.5,
+        flow_jitter: 0.25,
+    };
+
+    /// The Done-when path for the preset ([399]): set on the tab, it's
+    /// saved into the `.zb` with the mask, read back as written on open,
+    /// and is what Z's list reads for that brush (`zyme_canvas::tips`). A
+    /// slider moved is a change until saved; a value only shown rounded is
+    /// none.
+    #[test]
+    fn the_preset_round_trips_through_the_zb() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let dir = scratch("preset");
+        let mut designer = fresh(renderer);
+        assert_eq!(designer.preset, zyme_brush::Preset::default(), "a new brush has the defaults");
+        designer.preset = GRIT;
+        assert!(designer.changed(), "a preset set is unsaved work");
+        assert!(designer.render().is_empty());
+        let saved = designer.save("Grit", &dir).expect("save");
+        assert!(!designer.changed());
+        assert_eq!(zyme_brush::load_preset(&saved).expect("read"), Some(GRIT), "written as set");
+        let found = zyme_canvas::tips::read(std::slice::from_ref(&saved));
+        assert_eq!(found.iter().map(|found| found.preset).collect::<Vec<_>>(), [GRIT], "what Z reads");
+
+        let Designer { renderer, .. } = designer;
+        let mut reopened = fresh(renderer);
+        reopened.open(&saved).expect("open");
+        assert_eq!(reopened.preset, GRIT, "read back as written, 0.333 and all");
+        assert!(!reopened.changed(), "shown rounded is no change");
+        dynamics::set(&mut reopened.preset, dynamics::SPACING, 33.0);
+        assert!(!reopened.changed(), "set to the 33 it shows");
+        dynamics::set(&mut reopened.preset, dynamics::FLOW, 55.0);
+        assert!(reopened.changed(), "moved");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// [398]'s gap closed: a save builds a fresh bundle and swaps it in,
+    /// and an opened brush's preset goes into it, untouched by a change to
+    /// the stack. A brush with no preset opens at the defaults and saves
+    /// them, so a brush saved here always carries one.
+    #[test]
+    fn an_opened_brushes_preset_survives_a_save() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let dir = scratch("survives");
+        let mut designer = fresh(renderer);
+        assert!(designer.render().is_empty());
+        let saved = designer.save("Kept", &dir).expect("save");
+        zyme_brush::save_preset(&saved, &GRIT).expect("a preset set elsewhere");
+
+        let Designer { renderer, .. } = designer;
+        let mut opened = fresh(renderer);
+        opened.open(&saved).expect("open");
+        opened.recipe.steps.extend(Op::new("blur"));
+        assert!(opened.render().is_empty());
+        opened.save("Kept", &dir).expect("saved again");
+        assert_eq!(zyme_brush::load_preset(&saved).expect("read"), Some(GRIT), "the preset survives the swap");
+        let renamed = opened.save("Kept too", &dir).expect("saved as");
+        assert_eq!(zyme_brush::load_preset(&renamed).expect("read"), Some(GRIT), "and goes with a new name");
+
+        zyme_brush::remove_preset(&saved).expect("no preset");
+        let Designer { renderer, .. } = opened;
+        let mut bare = fresh(renderer);
+        bare.preset = GRIT;
+        bare.open(&saved).expect("open");
+        assert_eq!(bare.preset, zyme_brush::Preset::default(), "no preset: the defaults");
+        assert!(bare.render().is_empty());
+        bare.save("Kept", &dir).expect("save");
+        assert_eq!(zyme_brush::load_preset(&saved).expect("read"), Some(zyme_brush::Preset::default()));
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A stroke on the test sheet lays the open mask, at the test size, by
+    /// the preset; a changed slider is seen on the next stroke, and the
+    /// release clears it.
+    #[test]
+    fn a_stroke_on_the_sheet_lays_the_brush() {
+        let Ok(renderer) = Renderer::new() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let mut designer = fresh(renderer);
+        assert!(designer.render().is_empty());
+        let covered = |d: &mut Designer, preset: &zyme_brush::Preset| {
+            let mask = dynamics::Mask { width: d.recipe.width, height: d.recipe.height, data: &d.mask };
+            assert!(d.trial.press(&mask, preset, 40.0, (40.0, 100.0), (400, 200)));
+            for x in [120.0, 200.0, 280.0, 360.0] {
+                d.trial.sheet.to(x, 100.0);
+            }
+            let cover = d.trial.sheet.cover();
+            let along = cover[100 * 400 + 200];
+            let total: f32 = cover.iter().sum();
+            d.trial.sheet.release();
+            assert!(d.trial.sheet.cover().iter().all(|&c| c == 0.0), "the release clears it");
+            (along, total)
+        };
+        let (along, plain) = covered(&mut designer, &zyme_brush::Preset::default());
+        assert!(along > 0.9, "the round shape's middle, laid white: {along}");
+        let (_, thin) = covered(&mut designer, &zyme_brush::Preset { flow: 0.2, spacing: 1.0, ..Default::default() });
+        assert!(thin < plain / 2.0, "a lower flow and wider spacing lay less: {thin} against {plain}");
+    }
+
+    /// The Dynamics tab ([399]): the test sheet fills the middle, and the
+    /// panel keeps the stack's 380px with all its controls inside it, in
+    /// both looks, tall and at the minimum.
+    #[test]
+    fn the_dynamics_tab_fits_its_width() {
+        use i_slint_backend_testing::ElementHandle;
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        app.set_tab(1);
+        for look in [zyme_app::look::Look::Original, zyme_app::look::Look::TightBevel] {
+            zyme_app::look::show(&app, look);
+            for size in [slint::LogicalSize::new(1180.0, 1400.0), zyme_app::testing::minimum_size(&app)] {
+                app.window().set_size(size);
+                let sheet = ElementHandle::find_by_element_id(&app, "App::test-sheet").next().expect("the sheet");
+                assert!(sheet.size().width >= 160.0 && sheet.size().height >= 160.0, "{look:?}: {:?}", sheet.size());
+                let panel = ElementHandle::find_by_element_id(&app, "App::recipe").next().expect("the panel");
+                assert_eq!(panel.size().width, 380.0, "{look:?}, at {size:?}: the panel's width");
+                let (left, right) = (panel.absolute_position().x, panel.absolute_position().x + panel.size().width);
+                assert!(sheet.absolute_position().x + sheet.size().width <= left, "the sheet beside the panel");
+                for element in panel.query_descendants().find_all() {
+                    let (x, width) = (element.absolute_position().x, element.size().width);
+                    assert!(
+                        x >= left - 0.5 && x + width <= right + 0.5,
+                        "{look:?}, at {size:?}: {} ({}) runs from {x} to {}, past the panel's {left}..{right}",
+                        element.id().unwrap_or_default(),
+                        element.type_name().unwrap_or_default(),
+                        x + width,
+                    );
+                }
+            }
+            let shows = |label: &str| {
+                ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0)
+            };
+            app.window().set_size(slint::LogicalSize::new(1180.0, 1400.0));
+            for label in ["Mask", "Dynamics", "Spacing", "Angle jitter", "Follow stroke", "TEST SHEET"] {
+                assert!(shows(label), "{look:?}: {label}");
+            }
+            assert!(!shows("STACK"), "the stack is the other tab's");
+        }
     }
 }

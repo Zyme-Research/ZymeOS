@@ -67,7 +67,8 @@ pub enum CanvasKey {
     Swallow,
     /// Esc during a press that hasn't marked: abandon it.
     BackOut,
-    /// The brush's size by this many screen pixels.
+    /// The brush's size by this many screen pixels, times the size in
+    /// hundreds from 150 (`brush::stepped`).
     Size(f32),
     /// Fit the canvas to the view.
     Fit,

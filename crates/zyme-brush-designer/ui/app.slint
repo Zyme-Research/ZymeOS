@@ -1,9 +1,10 @@
 // Brush Designer: your brushes on the left, the mask in the middle, the
-// recipe's stack of steps on the right.
+// recipe's stack of steps on the right. Its Dynamics tab ([399]) puts the
+// test sheet in the middle and the brush's preset on the right.
 import { Theme, AppWindow, SaveState, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZSegmented, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
 
 // One step of the stack, as the Rust side describes it. Every card is the
 // same shape: choices (rows of toggles, one selected), sliders, a reroll if it
@@ -51,6 +52,14 @@ component Label inherits Text {
 component Rule inherits Rectangle {
     height: Theme.hairline;
     background: Theme.line;
+}
+
+// A slider of the Dynamics panel: whole numbers, its label's column wide
+// enough for "Angle jitter", as Z's brush settings panel's sliders are.
+component DynamicSlider inherits ZSlider {
+    label-width: 84px;
+    value-width: 36px;
+    integer: true;
 }
 
 component StepCard inherits Rectangle {
@@ -169,7 +178,36 @@ export component App inherits AppWindow {
     // while it says something, else the brush's name, its steps and its
     // size; on the right, unsaved or saved, with the dot. A new brush not
     // yet touched has neither. A name typed but not saved is unsaved.
-    property <bool> unsaved: root.changed || root.brush-name != root.saved-name;
+    out property <bool> unsaved: root.changed || root.brush-name != root.saved-name;
+
+    // Which tab shows: 0 the mask and its stack, 1 Dynamics ([399]).
+    in-out property <int> tab: 0;
+    // The brush's preset as the Dynamics panel shows it, Z's sliders'
+    // numbers (percents, degrees): set by Rust when a brush opens, starts
+    // or saves; a slider moved reports itself (`dynamic-changed`, its
+    // index the Rust side's `dynamics::SPACING` and the rest).
+    in-out property <float> d-spacing: 10;
+    in-out property <float> d-flow: 100;
+    in-out property <float> d-size-jitter;
+    in-out property <float> d-scatter;
+    in-out property <float> d-flow-jitter;
+    in-out property <float> d-angle;
+    in-out property <float> d-angle-jitter;
+    in-out property <bool> d-follow;
+    callback dynamic-changed(int, float);
+    // The test sheet: its picture, and the size a stroke on it is, in
+    // logical pixels; the sheet's only, never saved (a preset has none).
+    in property <image> sheet;
+    in-out property <float> test-size: 60;
+    // A press (where, and the sheet's size), a move while pressed, the
+    // release.
+    callback sheet-pressed(length, length, length, length);
+    callback sheet-moved(length, length);
+    callback sheet-released();
+    // The close sheet: the window was asked to close with work unsaved.
+    in-out property <bool> closing-open;
+    callback closing-save();
+    callback closing-discard();
     rail-state: root.status != "" ? root.status
         : (root.brush-name != "" ? root.brush-name : "Untitled") + " · " + root.steps
             + (root.steps == 1 ? " step · " : " steps · ") + root.size-label;
@@ -313,7 +351,7 @@ export component App inherits AppWindow {
                     ZButton { text: "save"; clicked => { root.save(); } }
                 }
 
-                Rectangle {
+                if root.tab == 0: Rectangle {
                     vertical-stretch: 1;
                     // A floor: the mask is never squeezed to nothing between
                     // the two columns or under the name.
@@ -337,6 +375,48 @@ export component App inherits AppWindow {
                             width: parent.width - 2 * Theme.hairline;
                             height: parent.height - 2 * Theme.hairline;
                             source: root.mask;
+                        }
+                    }
+                }
+
+                // The test sheet ([399]): black, filling the middle. A
+                // stroke lays the brush in white through the canvas's own
+                // stroke code, as Z and Promise lay it, and clears at the
+                // release. Its picture is the window's own pixels, so it's
+                // drawn 1:1.
+                if root.tab == 1: test-sheet := Rectangle {
+                    vertical-stretch: 1;
+                    min-width: 160px;
+                    min-height: 160px;
+                    background: black;
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+                    clip: true;
+
+                    Image {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.sheet;
+                        image-fit: fill;
+                    }
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(event) => {
+                            if event.button != PointerEventButton.left {
+                                return;
+                            }
+                            if event.kind == PointerEventKind.down {
+                                root.sheet-pressed(self.mouse-x, self.mouse-y, self.width, self.height);
+                            } else if event.kind == PointerEventKind.up {
+                                root.sheet-released();
+                            }
+                        }
+                        moved => {
+                            if self.pressed {
+                                root.sheet-moved(self.mouse-x, self.mouse-y);
+                            }
                         }
                     }
                 }
@@ -368,57 +448,165 @@ export component App inherits AppWindow {
             // The recipe. 380px, as wide as every card's rows need ([384]):
             // were a row ever to need more, the column widens to it rather
             // than cut it off, and the test holds it to 380px.
+            //
+            // Its head is the tabs ([399]): Mask, the stack as it always
+            // was, and Dynamics, the brush's preset beside the test sheet.
             recipe := VerticalLayout {
                 preferred-width: 380px;
                 horizontal-stretch: 0;
                 padding: 20px;
                 spacing: 10px;
 
-                Label { text: "STACK"; }
+                ZSegmented {
+                    options: ["Mask", "Dynamics"];
+                    current: root.tab;
+                    chosen(index) => { root.tab = index; }
+                }
 
-                // The stack scrolls down, never sideways: the cards are as
-                // wide as the column, which is at least as wide as they need
-                // and never less than its 380px, padding and all.
-                Flickable {
+                if root.tab == 0: VerticalLayout {
                     vertical-stretch: 1;
-                    min-width: max(340px, stack.min-width);
-                    content-width: self.width;
-                    content-height: stack.preferred-height;
+                    spacing: 10px;
 
-                    stack := VerticalLayout {
-                        width: parent.width;
-                        alignment: start;
-                        spacing: 10px;
+                    Label { text: "STACK"; }
 
-                        for card[index] in root.cards: StepCard {
-                            card: card;
-                            param-changed(param, value) => { root.param-changed(index, param, value); }
-                            select(choice, option) => { root.select(index, choice, option); }
-                            reroll => { root.reroll(index); }
-                            remove => { root.remove(index); }
-                            shift(by) => { root.shift(index, by); }
-                            choose-image => { root.choose-image(index); }
-                            import => { root.import(); }
+                    // The stack scrolls down, never sideways: the cards are as
+                    // wide as the column, which is at least as wide as they need
+                    // and never less than its 380px, padding and all.
+                    Flickable {
+                        vertical-stretch: 1;
+                        min-width: max(340px, stack.min-width);
+                        content-width: self.width;
+                        content-height: stack.preferred-height;
+
+                        stack := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            spacing: 10px;
+
+                            for card[index] in root.cards: StepCard {
+                                card: card;
+                                param-changed(param, value) => { root.param-changed(index, param, value); }
+                                select(choice, option) => { root.select(index, choice, option); }
+                                reroll => { root.reroll(index); }
+                                remove => { root.remove(index); }
+                                shift(by) => { root.shift(index, by); }
+                                choose-image => { root.choose-image(index); }
+                                import => { root.import(); }
+                            }
+                        }
+                    }
+
+                    Rule { }
+                    Label { text: "ADD A STEP"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for kind in ["levels", "threshold", "blur"]: ZButton {
+                            horizontal-stretch: 1;
+                            text: kind;
+                            clicked => { root.add(kind); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for kind in ["invert", "warp", "combine"]: ZButton {
+                            horizontal-stretch: 1;
+                            text: kind;
+                            clicked => { root.add(kind); }
                         }
                     }
                 }
 
-                Rule { }
-                Label { text: "ADD A STEP"; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for kind in ["levels", "threshold", "blur"]: ZButton {
-                        horizontal-stretch: 1;
-                        text: kind;
-                        clicked => { root.add(kind); }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for kind in ["invert", "warp", "combine"]: ZButton {
-                        horizontal-stretch: 1;
-                        text: kind;
-                        clicked => { root.add(kind); }
+                // The brush's dynamics ([399]): Z's and Promise's set, at
+                // their ranges (`ZBrushSettings` and the options bar's
+                // Spacing), saved into the brush with its mask. Then the
+                // test size, the sheet's alone. It scrolls in a short
+                // window, as the stack does, so the window's minimum isn't
+                // the panel's.
+                if root.tab == 1: Flickable {
+                    vertical-stretch: 1;
+                    // The column keeps the stack's width on either tab.
+                    min-width: 340px;
+                    content-width: self.width;
+                    content-height: dynamics-panel.preferred-height;
+
+                    dynamics-panel := VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        spacing: 8px;
+
+                        Label { text: "DYNAMICS"; }
+                        DynamicSlider {
+                            label: "Spacing";
+                            value <=> root.d-spacing;
+                            minimum: 1;
+                            maximum: 200;
+                            changed(value) => { root.dynamic-changed(0, value); }
+                        }
+                        DynamicSlider {
+                            label: "Flow";
+                            value <=> root.d-flow;
+                            minimum: 1;
+                            maximum: 100;
+                            changed(value) => { root.dynamic-changed(1, value); }
+                        }
+                        Rule { }
+                        DynamicSlider {
+                            label: "Size jitter";
+                            value <=> root.d-size-jitter;
+                            maximum: 100;
+                            changed(value) => { root.dynamic-changed(2, value); }
+                        }
+                        DynamicSlider {
+                            label: "Scatter";
+                            value <=> root.d-scatter;
+                            maximum: 500;
+                            changed(value) => { root.dynamic-changed(3, value); }
+                        }
+                        DynamicSlider {
+                            label: "Flow jitter";
+                            value <=> root.d-flow-jitter;
+                            maximum: 100;
+                            changed(value) => { root.dynamic-changed(4, value); }
+                        }
+                        Rule { }
+                        DynamicSlider {
+                            label: "Angle";
+                            value <=> root.d-angle;
+                            maximum: 359;
+                            changed(value) => { root.dynamic-changed(5, value); }
+                        }
+                        DynamicSlider {
+                            label: "Angle jitter";
+                            value <=> root.d-angle-jitter;
+                            maximum: 100;
+                            changed(value) => { root.dynamic-changed(6, value); }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "Follow stroke";
+                                active: root.d-follow;
+                                clicked => {
+                                    root.d-follow = !root.d-follow;
+                                    root.dynamic-changed(7, root.d-follow ? 1 : 0);
+                                }
+                            }
+                        }
+                        Rule { }
+                        Label { text: "TEST SHEET"; }
+                        DynamicSlider {
+                            label: "Size";
+                            value <=> root.test-size;
+                            minimum: 6;
+                            maximum: 500;
+                            curve: 2;
+                        }
+                        Text {
+                            text: "Draw on the sheet to try the brush; the stroke clears when you let go. The size is the sheet's only: a brush carries none.";
+                            wrap: word-wrap;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
                     }
                 }
             }
@@ -433,6 +621,17 @@ export component App inherits AppWindow {
             root.files-dropped(event.data);
             return DragAction.copy;
         }
+    }
+
+    // The close sheet (`@zyme`'s, Z's and Write's): modal, Enter saves, Esc
+    // keeps the window.
+    if root.closing-open: ZCloseSheet {
+        app: "Brush Designer";
+        heading: "UNSAVED BRUSH";
+        line: (root.brush-name != "" ? root.brush-name : "This brush") + " isn't saved. Save it before Brush Designer closes?";
+        cancel => { root.closing-open = false; }
+        save => { root.closing-save(); }
+        discard => { root.closing-discard(); }
     }
 
     // A row's right-click menu: Move to trash, greyed on a shipped brush.

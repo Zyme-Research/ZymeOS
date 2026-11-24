@@ -3504,6 +3504,11 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
         derived_from: None,
     };
     zyme_brush::save(&dir.join("half.zb"), &zyme_brush::Brush { manifest, mask }).expect("bundle");
+    // Its own preset ([398]): a quarter of the size apart, at 80% flow.
+    let preset = zyme_brush::Preset { spacing: 0.25, flow: 0.8, ..Default::default() };
+    zyme_brush::save_preset(&dir.join("half.zb"), &preset).expect("preset");
+    let half = |file: &str| std::fs::read(dir.join("half.zb").join(file)).expect("bundle file");
+    let untouched = (half("manifest.json"), half("mask.png"), half("dynamics.json"));
 
     i_slint_backend_testing::init_no_event_loop();
     let app = App::new().expect("window");
@@ -3538,13 +3543,15 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
     press(centre("Half"));
     assert_eq!(app.get_tip_name(), "Half");
     assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
-    assert_eq!(app.global::<ZBrush>().get_spacing(), 10.0, "a tenth of the size to start");
+    let brush = app.global::<ZBrush>();
+    assert_eq!((brush.get_spacing(), brush.get_flow()), (25.0, 80.0), "Half's preset");
+    assert!(!brush.get_tweaked());
     assert!(studio.borrow().canvas.tip().is_some());
 
     // The brush settings panel ([286]) beside it: what it shows is the
-    // tool's flow and dynamics, and Reset is a plain stroke again.
-    let brush = app.global::<ZBrush>();
-    assert_eq!((brush.get_flow(), brush.get_follow(), brush.get_scatter()), (100.0, false, 0.0), "all off to start");
+    // brush's preset ([398]; Half has none, so the plain defaults), a
+    // change is the brush's for the session, and Back to preset undoes it.
+    assert_eq!((brush.get_follow(), brush.get_scatter()), (false, 0.0), "no dynamics in the preset");
     press(centre("Dynamics ▾"));
     press(centre("Follow stroke"));
     assert!(brush.get_follow(), "a mask tip has an angle to follow the stroke with");
@@ -3559,27 +3566,27 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
         assert_eq!((kept.spacing, kept.flow), (0.04, 0.4));
         let dynamics = zyme_canvas::Dynamics { follow: true, scatter: 2.5, angle_jitter: 1.0, ..Default::default() };
         assert_eq!(kept.dynamics, dynamics);
-        s.keep_brush();
-        // Another tool has its own, and Erase's come back with it.
+        assert!(s.keep_brush(), "Half is tweaked for the session");
+        // Noise has Round, with its own; Erase's brush comes back with its
+        // tweak, and so does Half chosen again after Round.
         s.choose_tool(Kind::Noise);
         show(&app, &mut s);
         assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_follow()), (10.0, 100.0, false));
+        assert!(!brush.get_tweaked());
         s.choose_tool(Kind::Erase);
+        assert!(s.choose_tip(0) && s.choose_tip(1));
         show(&app, &mut s);
         assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_scatter()), (4.0, 40.0, 250.0));
+        assert!(brush.get_tweaked());
     }
-    press(centre("Reset"));
+    press(centre("Back to preset"));
     assert_eq!(
-        (brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
-        (100.0, false, 0.0, 0.0)
+        (brush.get_spacing(), brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
+        (25.0, 80.0, false, 0.0, 0.0),
+        "Half's preset again"
     );
-    brush.set_spacing(10.0);
-    {
-        let mut s = studio.borrow_mut();
-        read_brush(&app, s.canvas.settings_mut());
-        assert_eq!(s.canvas.settings().dynamics, zyme_canvas::Dynamics::default());
-        s.keep_brush();
-    }
+    assert!(!brush.get_tweaked());
+    assert_eq!(studio.borrow().canvas.settings().dynamics, zyme_canvas::Dynamics::default());
 
     // Blur keeps its own (Round); Smudge takes none.
     studio.borrow_mut().choose_tool(Kind::Blur);
@@ -3610,6 +3617,8 @@ fn the_brushes_menu_gives_the_revealing_brushes_a_mask_tip() {
         );
         assert_eq!(after.get_pixel(cx + 8, cy), before.get_pixel(cx + 8, cy), "{tool:?}: the black half doesn't");
     }
+    studio.borrow_mut().keep_brush();
+    assert_eq!((half("manifest.json"), half("mask.png"), half("dynamics.json")), untouched, "Z never writes a brush");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

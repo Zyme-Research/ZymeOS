@@ -704,7 +704,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             CanvasKey::BackOut => self.back_out(),
             CanvasKey::Size(step) => {
                 let settings = self.settings_mut();
-                settings.size = (settings.size + step).clamp(brush::MIN_SIZE, brush::MAX_SIZE);
+                settings.size = brush::stepped(settings.size, step);
             }
             CanvasKey::Fit => self.camera.fit(),
             CanvasKey::Hand(key) => self.hand.key(key, true),

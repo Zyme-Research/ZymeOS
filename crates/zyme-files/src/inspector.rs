@@ -38,6 +38,7 @@ use futures_channel::mpsc::UnboundedSender;
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
 use zyme_filing::listing::{self, Entry};
 use zyme_filing::metadata::{self, Group};
+use zyme_filing::tag_keys::{self, Toggle};
 use zyme_filing::{lineage, tags};
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
@@ -109,6 +110,19 @@ pub type ReadMetadata = (PathBuf, Vec<Group>);
 /// The folder a picture is in.
 fn folder_of(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
+}
+
+/// `pictures`' names, by the folder each is in. A name that isn't UTF-8
+/// can't be tagged, and is said in `pane`'s error.
+fn names_by_folder<'a>(pictures: impl Iterator<Item = &'a Path>, pane: &mut Browser) -> BTreeMap<PathBuf, Vec<String>> {
+    let mut folders: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for path in pictures {
+        match path.file_name().and_then(|name| name.to_str()) {
+            Some(name) => folders.entry(folder_of(path).to_owned()).or_default().push(name.to_owned()),
+            None => pane.error = format!("can't tag {}: its name isn't UTF-8", path.display()),
+        }
+    }
+    folders
 }
 
 pub struct Inspector {
@@ -251,12 +265,75 @@ impl Inspector {
         !pane.in_trash && self.home.as_deref().is_some_and(|home| own_folder(folder_of(path), home))
     }
 
+    /// Whether `entry`, in `pane`, takes tags: a picture in one of your own
+    /// folders.
+    pub fn taggable(&self, pane: &Browser, entry: &Entry) -> bool {
+        is_picture(entry) && self.own(pane, &entry.path)
+    }
+
     /// The selected pictures in your own folders, in the listing's order.
     fn selected_pictures<'a>(&self, pane: &'a Browser) -> Vec<&'a Entry> {
-        pane.entries
-            .iter()
-            .filter(|entry| pane.selection.contains(&entry.path) && is_picture(entry) && self.own(pane, &entry.path))
-            .collect()
+        pane.entries.iter().filter(|entry| pane.selection.contains(&entry.path) && self.taggable(pane, entry)).collect()
+    }
+
+    /// A tag key pressed ([396]): `tag` on `pictures`, or off them all when
+    /// every one has it already (`tag_keys::toggle`), spelled as it already
+    /// is anywhere. What it did, and to how many; `None` when nothing could
+    /// be (the reason, if any, in `pane`'s error).
+    pub fn toggle_tag(&mut self, pane: &mut Browser, pictures: &[PathBuf], tag: &str) -> Option<(Toggle, usize)> {
+        let folders = names_by_folder(pictures.iter().map(PathBuf::as_path), pane);
+        let mut has = Vec::new();
+        {
+            let mut tagged = self.tagged.borrow_mut();
+            for (dir, names) in &folders {
+                match tagged.fresh(dir) {
+                    Ok(folder) => {
+                        has.extend(names.iter().map(|name| folder.of(name).iter().any(|known| tags::same(known, tag))))
+                    }
+                    Err(err) => {
+                        pane.error = err;
+                        return None;
+                    }
+                }
+            }
+        }
+        let toggle = tag_keys::toggle(has.iter().copied())?;
+        let changed = has.iter().filter(|&&has| has == (toggle == Toggle::Remove)).count();
+        let tag = self.tagged.borrow().spelling(tag).unwrap_or_else(|| tag.to_owned());
+        match toggle {
+            Toggle::Add => self.edit_folders(pane, folders, |tags, name| tags.add(name, &tag)),
+            Toggle::Remove => self.edit_folders(pane, folders, |tags, name| tags.remove(name, &tag)),
+        }
+        Some((toggle, changed))
+    }
+
+    /// Pictures dropped on a tag in TAGS ([397]): `tag` given to each, as
+    /// it's spelled there. How many didn't have it already; none when a
+    /// folder's tag file can't be read (said in `pane`'s error).
+    pub fn give_tag(&mut self, pane: &mut Browser, pictures: &[PathBuf], tag: &str) -> usize {
+        let folders = names_by_folder(pictures.iter().map(PathBuf::as_path), pane);
+        let mut lacking = 0;
+        {
+            let mut tagged = self.tagged.borrow_mut();
+            for (dir, names) in &folders {
+                match tagged.fresh(dir) {
+                    Ok(folder) => {
+                        lacking += names
+                            .iter()
+                            .filter(|name| !folder.of(name).iter().any(|known| tags::same(known, tag)))
+                            .count()
+                    }
+                    Err(err) => {
+                        pane.error = err;
+                        return 0;
+                    }
+                }
+            }
+        }
+        if lacking > 0 {
+            self.edit_folders(pane, folders, |tags, name| tags.add(name, tag));
+        }
+        lacking
     }
 
     /// Adds a typed tag to every selected picture, spelled as it already is
@@ -285,26 +362,28 @@ impl Inspector {
     /// The selected pictures' names, by the folder each is in. A name that
     /// isn't UTF-8 can't be tagged, and is said.
     fn selected_folders(&self, pane: &mut Browser) -> BTreeMap<PathBuf, Vec<String>> {
-        let mut folders: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-        let mut unnamed = None;
-        for entry in self.selected_pictures(pane) {
-            match entry.path.file_name().and_then(|name| name.to_str()) {
-                Some(name) => folders.entry(folder_of(&entry.path).to_owned()).or_default().push(name.to_owned()),
-                None => unnamed = Some(format!("can't tag {}: its name isn't UTF-8", entry.path.display())),
-            }
-        }
-        if let Some(err) = unnamed {
-            pane.error = err;
-        }
-        folders
+        let selected: Vec<PathBuf> = self.selected_pictures(pane).iter().map(|entry| entry.path.clone()).collect();
+        names_by_folder(selected.iter().map(PathBuf::as_path), pane)
     }
 
     /// Applies `edit` to each selected picture's tags and saves each
     /// folder's tag file once. Only in your own folders; a folder whose tag
     /// file can't be read is never written over.
     fn edit_tags(&mut self, pane: &mut Browser, edit: impl Fn(&mut tags::FolderTags, &str)) {
+        let folders = self.selected_folders(pane);
+        self.edit_folders(pane, folders, edit);
+    }
+
+    /// Applies `edit` to these pictures' tags, by folder, saving each
+    /// folder's tag file once.
+    fn edit_folders(
+        &mut self,
+        pane: &mut Browser,
+        folders: BTreeMap<PathBuf, Vec<String>>,
+        edit: impl Fn(&mut tags::FolderTags, &str),
+    ) {
         let mut tagged = self.tagged.borrow_mut();
-        for (dir, names) in self.selected_folders(pane) {
+        for (dir, names) in folders {
             let folder = match tagged.fresh(&dir) {
                 Ok(folder) => folder,
                 Err(err) => {

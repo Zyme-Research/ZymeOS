@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.9.0"
+version = "0.10.2"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,9 @@ authors.workspace = true
 slint.workspace = true
 zyme-app.workspace = true
 zyme-brush.workspace = true
+# The Dynamics tab's test sheet ([399]) strokes the brush through the canvas's
+# own stroke code (`zyme_canvas::sheet`), so it shows what Z and Promise lay.
+zyme-canvas.workspace = true
 # Its own device for the recipe's compute passes, separate from Slint's.
 wgpu.workspace = true
 pollster.workspace = true

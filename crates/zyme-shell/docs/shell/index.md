@@ -4,6 +4,8 @@ The desktop is what's around your windows: the [top bar](shell/top-bar) along th
 
 Right-click any piece of it and choose **Show documentation** to read about that piece here.
 
+`Super + /` shows the desktop's keys: the start menu's, each app's, the workspaces', the windows' and a laptop's, each as it's set now. They're the desktop's alone; each app lists its own in its Keys sheet. **Change keys…** opens [Settings](settings) where they're changed, and `Esc`, `Super + /` again or a click anywhere else closes the list.
+
 ## The pieces
 
 - [The top bar](shell/top-bar): the [workspaces](shell/workspaces), the battery and the clock.

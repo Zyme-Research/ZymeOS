@@ -43,6 +43,11 @@ pub(crate) struct Panes {
     /// Orb is installed, so the menu offers "Open in Orb" ([306]). Set as
     /// the window opens (`orb::installed`); never in the tests' windows.
     pub(crate) orb: bool,
+    /// The number keys that tag ([396]), kept in `settings.json`; and the
+    /// tag waiting for its key after Set key…, until a number, Esc or the
+    /// next action.
+    pub(crate) keys: TagKeys,
+    pub(crate) keying: Option<String>,
 }
 
 impl Panes {
@@ -77,6 +82,8 @@ impl Panes {
             follow_drives: false,
             drive_rows: Rc::new(VecModel::default()),
             orb: false,
+            keys: TagKeys::new(None),
+            keying: None,
         }
     }
 
@@ -327,11 +334,12 @@ impl Panes {
             self.restyle();
         }
         let plugged = self.follow_drives && self.drives.poll().is_some();
+        let keyed = self.keys.refresh();
         let changed = self.panes.iter_mut().fold(false, |any, pane| pane.follow_disk() | any);
         if changed {
             self.inspector.forget();
         }
-        changed || listed || assigned || plugged
+        changed || listed || assigned || plugged || keyed
     }
 
     /// A drive in DRIVES clicked: opened in the active pane when it's
@@ -590,6 +598,309 @@ impl Panes {
         self.regather();
     }
 
+    /// The tag keys work here ([396]): browsing (the pickers have no tags),
+    /// and not in the trash.
+    fn tags_here(&self) -> bool {
+        let pane = self.active();
+        pane.picking.is_none() && pane.tagged.is_some() && !pane.in_trash
+    }
+
+    /// Set key… in a tag's menu: the next number is its key.
+    pub(crate) fn start_keying(&mut self, tag: &str) {
+        if self.tags_here() {
+            self.keying = Some(tag.to_owned());
+        }
+    }
+
+    /// The number pressed after Set key…: `key` is `tag`'s now, moved from
+    /// any tag that had it, said in the status line.
+    pub(crate) fn set_tag_key(&mut self, tag: &str, key: &str) {
+        let Some(key) = tag_keys::key_of(key, false) else { return };
+        let note = match self.keys.change(|keys, _| keys.give(key, tag)) {
+            Ok(Some(lost)) => format!("{key} now tags {tag}, not {lost}"),
+            Ok(None) => format!("{key} now tags {tag}"),
+            Err(err) => return self.active_mut().error = err,
+        };
+        self.active_mut().note = note;
+    }
+
+    /// Clear key in a tag's menu: it has no key now.
+    pub(crate) fn clear_tag_key(&mut self, tag: &str) {
+        match self.keys.change(|keys, _| keys.forget(tag)) {
+            Ok(Some(key)) => self.active_mut().note = format!("{key} no longer tags {tag}"),
+            Ok(None) => {}
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// TAGS as listed: every tag in `~/Zyme`'s tree with its count, and the
+    /// made ones no picture has, at 0 ([397]).
+    pub(crate) fn listed_tags(&self) -> Vec<Listed> {
+        tags::with_made(self.tagged.borrow().listed(), self.keys.made())
+    }
+
+    /// The tag TAGS lists as `tag`, in any case, spelled as it's listed.
+    fn listed_as(&self, tag: &str) -> Option<String> {
+        self.listed_tags().into_iter().find(|listed| tags::same(&listed.name, tag)).map(|listed| listed.name)
+    }
+
+    /// New tag… in TAGS ([397]): its name asked in the prompt strip.
+    pub(crate) fn start_new_tag(&mut self) {
+        if self.tags_here() {
+            self.active_mut().start_prompt(Prompt::NewTag);
+        }
+    }
+
+    /// Rename in a tag's menu ([397]): its new name asked in the prompt
+    /// strip, the old one there to edit.
+    pub(crate) fn start_rename_tag(&mut self, tag: &str) {
+        if self.tags_here() {
+            self.active_mut().start_prompt(Prompt::RenameTag(tag.to_owned()));
+        }
+    }
+
+    /// The prompt strip's name, typed: a tag's is answered here, a file's
+    /// or folder's by the pane.
+    pub(crate) fn prompt_accepted(&mut self, text: &str) {
+        match self.active().prompt.clone() {
+            Prompt::NewTag => self.new_tag(text),
+            Prompt::RenameTag(from) => self.rename_typed(&from, text),
+            _ => self.active_mut().prompt_accepted(text),
+        }
+    }
+
+    /// A tag's typed name made plain, or why not, the prompt left open with
+    /// it so it can be fixed.
+    fn typed_tag(&mut self, text: &str) -> Option<String> {
+        let tag = tags::clean(text);
+        if tag.is_none() {
+            let pane = self.active_mut();
+            pane.prompt_text = text.to_owned();
+            pane.error = "a tag is a word or a few, up to 64 characters".to_owned();
+        }
+        tag
+    }
+
+    /// A new tag named ([397]): listed in TAGS at 0 until it's deleted,
+    /// kept beside the tag keys. A name in use is refused, the prompt left
+    /// open.
+    fn new_tag(&mut self, text: &str) {
+        let Some(tag) = self.typed_tag(text) else { return };
+        if let Some(known) = self.listed_as(&tag) {
+            let pane = self.active_mut();
+            pane.prompt_text = text.to_owned();
+            pane.error = format!("{known} is already a tag");
+            return;
+        }
+        match self.keys.change(|_, made| made.make(&tag)) {
+            Ok(_) => {
+                let pane = self.active_mut();
+                pane.prompt = Prompt::Closed;
+                pane.note = format!("{tag} made: drag pictures onto it in TAGS");
+            }
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// A tag's new name typed ([397]). The name of another tag in use
+    /// merges the two, asked first in the bottom bar; anything else renames
+    /// it at once (only a new spelling, `paper` to `Paper`, too).
+    fn rename_typed(&mut self, from: &str, text: &str) {
+        let Some(to) = self.typed_tag(text) else { return };
+        self.active_mut().prompt = Prompt::Closed;
+        if to == from {
+            return;
+        }
+        match self.listed_as(&to).filter(|into| !tags::same(into, from)) {
+            Some(into) => self.active_mut().asking = Some(Ask::MergeTag { from: from.to_owned(), into }),
+            None => self.rename_tag(from, &to, false),
+        }
+    }
+
+    /// `~/Zyme`'s tree as it is now, for a change to every folder in it.
+    fn tag_folders(&self) -> Vec<PathBuf> {
+        let mut tagged = self.tagged.borrow_mut();
+        tagged.refresh();
+        tagged.walked().to_vec()
+    }
+
+    /// Folders rewritten ([397]): read again, so TAGS and the views show
+    /// it, and those that couldn't be said in the bottom bar.
+    fn rewritten(&mut self, done: &tags::Rewritten, doing: &str) {
+        {
+            let mut tagged = self.tagged.borrow_mut();
+            for dir in &done.written {
+                tagged.saved(dir);
+            }
+        }
+        let error = match done.failed.as_slice() {
+            [] => return,
+            [(dir, err)] => format!("can't {doing} in {}, left as it was: {err}", dir.display()),
+            [(dir, err), rest @ ..] => format!(
+                "can't {doing} in {} folders, left as they were: {}: {err}, and {} more",
+                done.failed.len(),
+                dir.display(),
+                rest.len()
+            ),
+        };
+        self.active_mut().error = error;
+    }
+
+    /// Renames `from` to `to` on every picture under `~/Zyme` ([397]),
+    /// merging with `to` when it's in use (`merging`). Its key follows it,
+    /// unless it merges into a tag that has a key of its own, which keeps
+    /// that one; a made tag follows it too; and so does any pane showing
+    /// its view.
+    fn rename_tag(&mut self, from: &str, to: &str, merging: bool) {
+        let done = tags::rename_everywhere(&self.tag_folders(), from, to);
+        self.rewritten(&done, &format!("rename {from}"));
+        let kept = self.keys.change(|keys, made| {
+            if merging && keys.key_for(to).is_some() {
+                keys.forget(from);
+            } else {
+                keys.rename(from, to);
+            }
+            made.rename(from, to);
+        });
+        for pane in &mut self.panes {
+            pane.tag_renamed(from, Some(to));
+        }
+        self.regather();
+        let pane = self.active_mut();
+        if let Err(err) = kept {
+            pane.error = err;
+        }
+        let on = if done.pictures == 0 { String::new() } else { format!(" on {}", count_pictures(done.pictures)) };
+        pane.note = if merging { format!("{from} merged into {to}{on}") } else { format!("{from} renamed {to}{on}") };
+    }
+
+    /// Delete in a tag's menu ([397]): asked first in the bottom bar,
+    /// saying how many pictures have it.
+    pub(crate) fn ask_delete_tag(&mut self, tag: &str) {
+        if !self.tags_here() {
+            return;
+        }
+        let pictures = self.listed_tags().iter().find(|listed| tags::same(&listed.name, tag)).map_or(0, |l| l.count);
+        self.active_mut().asking = Some(Ask::DeleteTag { tag: tag.to_owned(), pictures });
+    }
+
+    /// Takes `tag` off every picture under `~/Zyme` ([397]), and its key and
+    /// its being made with it; a pane showing its view goes back to its
+    /// folder.
+    fn delete_tag(&mut self, tag: &str) {
+        let done = tags::delete_everywhere(&self.tag_folders(), tag);
+        self.rewritten(&done, &format!("delete {tag}"));
+        let kept = self.keys.change(|keys, made| {
+            keys.forget(tag);
+            made.forget(tag);
+        });
+        for pane in &mut self.panes {
+            pane.tag_renamed(tag, None);
+        }
+        self.regather();
+        let pane = self.active_mut();
+        if let Err(err) = kept {
+            pane.error = err;
+        }
+        pane.note = match done.pictures {
+            0 => format!("{tag} deleted"),
+            n => format!("{tag} deleted, taken off {}", count_pictures(n)),
+        };
+    }
+
+    /// Pictures dragged onto tag `index` in TAGS ([397]): given it. Only
+    /// pictures in your own folders; anything else is refused, said in the
+    /// bottom bar.
+    fn drop_on_tag(&mut self, index: usize, paths: &[PathBuf]) {
+        let Some(tag) = self.tag_rows.row_data(index).map(|row| row.name.to_string()) else { return };
+        if !self.tags_here() || paths.is_empty() {
+            return;
+        }
+        let entries = gather(paths);
+        let source = &self.panes[self.active];
+        let pictures: Vec<PathBuf> = entries
+            .iter()
+            .filter(|entry| self.inspector.taggable(source, entry))
+            .map(|entry| entry.path.clone())
+            .collect();
+        let refused = paths.len() - pictures.len();
+        let active = &mut self.panes[self.active];
+        let given = if pictures.is_empty() { 0 } else { self.inspector.give_tag(active, &pictures, &tag) };
+        self.regather();
+        let pane = self.active_mut();
+        if !pictures.is_empty() {
+            pane.note = match (given, pictures.as_slice()) {
+                (0, [one]) => format!("{} has {tag} already", file_name(one)),
+                (0, _) => format!("{} have {tag} already", count_pictures(pictures.len())),
+                (_, [one]) => format!("{tag} given to {}", file_name(one)),
+                (n, _) => format!("{tag} given to {}", count_pictures(n)),
+            };
+        }
+        if refused > 0 {
+            let what = if pictures.is_empty() { String::new() } else { format!("{refused} not tagged: ") };
+            pane.error = format!("{what}only pictures in your own folders take tags");
+        }
+    }
+
+    /// A number key pressed alone ([396]): its tag on, or off, what it acts
+    /// on. The large view's picture while it's open; else the selection, if
+    /// anything is selected; else the picture under the pointer
+    /// (`hovered`: a pane and an item in it). Only pictures in your own
+    /// folders, only while browsing and not in the trash; the window sends
+    /// none while a text field has the keys.
+    pub(crate) fn tag_key(&mut self, typed: &str, hovered: Option<(usize, usize)>) {
+        let Some(key) = tag_keys::key_of(typed, false) else { return };
+        // Only where tags are: a tag view, or a folder of your own.
+        let pane = self.active();
+        let home = self.inspector.home.as_deref();
+        let own = pane.tag.is_some() || home.is_some_and(|home| inspector::own_folder(&pane.dir, home));
+        if !self.tags_here() || !own {
+            return;
+        }
+        let Some(tag) = self.keys.keys().tag(key).map(str::to_owned) else {
+            self.active_mut().note = format!("No tag on {key}");
+            return;
+        };
+        let pane = self.active();
+        let (from, paths) = if let Some(viewing) = &pane.viewing {
+            (self.active, vec![viewing.clone()])
+        } else if !pane.selection.is_empty() {
+            (self.active, pane.selected())
+        } else if let Some((at, index)) = hovered
+            && let Some(path) = self.panes.get(at).filter(|other| !other.in_trash).and_then(|other| other.path(index))
+        {
+            (at, vec![path.to_owned()])
+        } else {
+            return;
+        };
+        let from = &self.panes[from];
+        let pictures: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| from.entry(path).is_some_and(|entry| self.inspector.taggable(from, entry)))
+            .collect();
+        let active = &mut self.panes[self.active];
+        let Some((toggle, changed)) = self.inspector.toggle_tag(active, &pictures, &tag) else { return };
+        let whom = match pictures.as_slice() {
+            [one] => one.file_name().map_or_else(|| "1 picture".to_owned(), |name| name.to_string_lossy().into_owned()),
+            _ if changed == 1 => "1 picture".to_owned(),
+            _ => format!("{changed} pictures"),
+        };
+        let tag = self.tagged.borrow().spelling(&tag).unwrap_or(tag);
+        active.note = match toggle {
+            Toggle::Add => format!("{tag} added to {whom}"),
+            Toggle::Remove => format!("{tag} taken off {whom}"),
+        };
+        self.regather();
+    }
+
+    /// The Keys sheet's rows: Files' keys, then each number key a tag has.
+    pub(crate) fn key_rows(&self) -> Vec<KeyRow> {
+        let row = |keys: &str, what: &str| KeyRow { keys: keys.into(), what: what.into() };
+        let mut rows: Vec<KeyRow> = keyed::SHEET.iter().map(|(keys, what)| row(keys, what)).collect();
+        rows.extend(self.keys.keys().held().map(|(key, tag)| row(&key.to_string(), &format!("Tag {tag}"))));
+        rows
+    }
+
     /// The inspector's pull button, into the active pane's folder.
     pub(crate) fn start_pull(&mut self, typed: &str) {
         self.pull.start(&mut self.panes[self.active], typed, false);
@@ -601,6 +912,8 @@ impl Panes {
         let pane = &mut self.panes[self.active];
         match pane.asking.take() {
             Some(Ask::Pull(count)) => self.pull.start(pane, &count.to_string(), true),
+            Some(Ask::DeleteTag { tag, .. }) => self.delete_tag(&tag),
+            Some(Ask::MergeTag { from, into }) => self.rename_tag(&from, &into, true),
             asked => {
                 pane.asking = asked;
                 pane.confirmed();
@@ -639,6 +952,11 @@ impl Panes {
         paths: Vec<PathBuf>,
         how: Paste,
     ) -> Option<Transfer> {
+        // A tag in TAGS gives itself to the pictures ([397]); nothing moves.
+        if kind == "tag" {
+            self.drop_on_tag(index, &paths);
+            return None;
+        }
         // The PLACES heading adds the folders among them; nothing moves.
         if kind == "places" {
             for dir in paths.iter().filter_map(|path| places::placeable(path)) {
@@ -711,14 +1029,13 @@ impl Panes {
         // TAGS: every tag in ~/Zyme's tree, the active pane's marked.
         let current = self.active().tag.as_deref();
         let rows: Vec<TagRow> = if self.follow_tags {
-            self.tagged
-                .borrow()
-                .listed()
+            self.listed_tags()
                 .iter()
                 .map(|listed| TagRow {
                     name: listed.name.as_str().into(),
                     count: listed.count.to_string().into(),
                     current: current.is_some_and(|tag| zyme_filing::tags::same(tag, &listed.name)),
+                    key: self.keys.keys().key_for(&listed.name).map(String::from).unwrap_or_default().into(),
                 })
                 .collect()
         } else {
@@ -728,6 +1045,19 @@ impl Panes {
             self.tag_rows.set_vec(rows);
         }
         app.set_tags(ModelRc::from(Rc::clone(&self.tag_rows)));
+        // Set key… waits for a number, said where the status is.
+        if !self.tags_here() {
+            self.keying = None;
+        }
+        app.set_keying(self.keying.as_deref().unwrap_or_default().into());
+        if let Some(tag) = &self.keying {
+            let note = format!("press 1–9 or 0 for {tag}'s key · Esc cancels");
+            let pane = &mut self.panes[self.active];
+            pane.note = note;
+            app.set_status(pane.summary().into());
+            app.set_rail_status(pane.rail_state().into());
+        }
+        app.set_key_rows(ModelRc::from(Rc::new(VecModel::from(self.key_rows()))));
         self.present_roles(app);
         self.present_drives(app);
         app.set_places_open(!self.folded.places);
@@ -778,4 +1108,14 @@ impl Panes {
         }
         app.set_elsewhere(ModelRc::from(Rc::clone(&self.elsewhere_rows)));
     }
+}
+
+/// "1 picture", "12 pictures".
+fn count_pictures(n: usize) -> String {
+    if n == 1 { "1 picture".to_owned() } else { format!("{n} pictures") }
+}
+
+/// A path's file name, as the status line says it.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }

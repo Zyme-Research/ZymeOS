@@ -12,6 +12,99 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
+
+**What:** The largest brush size goes from 300 to 500 for every brush, Smudge included, by the author's ruling. 1000 was measured and rejected as too heavy. At 500 on a fitted 4096² canvas only Erase holds 60 fps; the author chose 500 knowing that. The Size slider's travel is now squared, the size keys' step grows with the size, and the bench has rows at the top size.
+**Where:** fix/400-brush-size-cap (after fix/400-brush-size-1000, #707)
+**Choices:**
+- One top for every brush (`MAX_SIZE` = 500). The 1000 build's separate Smudge top (`SMUDGE_MAX_SIZE`, `Kind::largest`, `CanvasState.largest`) is removed.
+- The slider's travel is squared (`ZSlider`'s new `curve`, default 1, so other sliders are unchanged). 6–100 takes 44% of the track and 6–300 77%; linear, 6–100 would get a fifth.
+- The size keys' ±5 (Shift ±10) is multiplied by the size in hundreds, rounded, from 150 px (`brush::stepped`). That gives ±15 at 300 and ±25 at 500, and about 25 Shift presses cross the range instead of 49.
+- The measurements went into `core/performance.md`: 4096² fitted, 200–750 px, three runs each, plus 1000. Rules 1 and 6 are marked as knowingly exceeded at the top on the largest canvas, and 300 is noted as the size where every brush still held 60 fps. The bench's "… top" rows follow `MAX_SIZE`, and `ZYME_BENCH_SIZE` reruns them at any size up to 1000.
+- A mask tip scaled past its own pixels stays bilinear (smooth, not blocky), and a test now pins that. The Brush designer's test sheet copes with a tip larger than the sheet.
+
+**Files:** crates/zyme-canvas/src/{brush,canvas,glue,keys,lib,sheet,tool}.rs, crates/zyme-canvas/src/canvas/tests.rs, crates/zyme-canvas/Cargo.toml, crates/zyme-app/ui/{controls,canvas}.slint, crates/zyme-app/Cargo.toml, crates/zyme-z/src/perf.rs, crates/zyme-z/ui/app.slint, crates/zyme-z/docs/z/{blur,brush,erase,noise,smudge}.md, crates/zyme-z/Cargo.toml, crates/zyme-promise/ui/app.slint, crates/zyme-promise/docs/promise/{blur,erase,noise,smudge}.md, crates/zyme-promise/Cargo.toml, crates/zyme-brush-designer/ui/app.slint, crates/zyme-brush-designer/Cargo.toml, core/canvas.md, core/performance.md, core/app-feel.md, core/brush-format.md, apps/promise.md, components.md, Cargo.lock
+
+## [397] #688 — Files: make, rename, delete and drop onto tags from the TAGS list (24 November 2026)
+
+**What:** TAGS now makes a tag before any picture has it (New tag…, listed at 0 until deleted), renames and deletes one across every folder under `~/Zyme` (a name in use merging, merge and delete asked first in the bottom bar), and gives a tag to pictures dropped on it; the key follows. `zyme-filing` 0.10.0 rewrites the folders, a folder that can't be read or written reported while the rest are done.
+**Where:** feature/397-tags-list
+**Choices:**
+- Menus follow PLACES': a tag's menu is Rename, Set key…, Clear key, a line, Delete, a line, New tag…, ending with the heading's own item as a place's menu does; the TAGS heading's right-click has New tag… alone, and a muted New tag… row stands at the list's foot. TAGS now shows while browsing even with no tags. Names are typed in the existing prompt strip (NEW TAG, RENAME TAG).
+- An empty tag is remembered beside the keys, in `settings.json`'s `"tags"` area as `"made": [...]` (`zyme_filing::tags::Made`), read and written in the same `Store::change` as the keys, so two windows agree. Files sets the field through `Settings::get`/`set`, so `zyme-settings` is untouched. Not `~/Zyme`'s root `.zyme-library.json`, which `save` removes once nothing in it is tagged, and a named tag is the person's, as its key is. A made tag stays listed until deleted.
+- A rename while that tag's view is open moves the view (and the back/forward history) to the new name; a merge's view gathers both; a delete takes the pane back to the folder the view was opened from (else `~/Zyme`) and drops it from the history.
+- Merging into a tag that already has a key keeps that key; otherwise the renamed tag's key goes with it. A rename that only changes the spelling (`paper` to `Paper`) is not a merge and is done at once.
+- A drop on a tag is answered as a copy (`Drops.drop-tag`, like the PLACES heading), so no source deletes anything; dragged things that aren't pictures in your own folders are refused in the bottom bar, the rest still given the tag.
+
+**Files:** `crates/zyme-filing/{Cargo.toml,src/tags.rs}` (0.10.0), `crates/zyme-files/{Cargo.toml,src/browser.rs,src/inspector.rs,src/keyed.rs,src/main.rs,src/panes.rs,src/tests.rs,src/wire.rs,ui/app.slint}` (0.36.0), `apps/files.md`, `components.md`, `Cargo.lock`
+
+## [399] #690 — Brush designer: a Dynamics tab with a test sheet, saved into the brush (23 November 2026)
+
+**What:** A Dynamics tab beside the mask's: Z's spacing, flow and dynamics sliders beside a black test sheet a stroke lays the brush on in white through `zyme_canvas::sheet` (cleared at the release), with an unsaved test size. The preset is saved into the `.zb` with the mask and read back on open, closing [398]'s gap where a designer save dropped `dynamics.json`.
+**Where:** feature/399-dynamics-tab
+**Choices:**
+- The tab control is a `ZSegmented` (Mask, Dynamics) at the head of the right column. Mask is the mask and STACK as before. Dynamics swaps the mask for the sheet and STACK for a DYNAMICS panel with the same 380 px, the same scrolling and the same window minimum, so the window stays the same size when the tab changes. `ZBrushSettings` can't be used as it is (it's a popup over the window with Back to preset and no Spacing), so the panel is the designer's own, with its labels, ranges and slider widths. `zyme-app` is untouched.
+- The sheet is `zyme_canvas::sheet::Sheet` (0.48.0), a plain coverage buffer with no document. It uses the canvas's own `Trail`, a `Scaled` mask tip, `tips::feel`'s clamping and a revealing brush's source-over coverage. Only the rows a move's dabs reach are worked, split into bands on threads, and the picture is repainted only there. The sheet uses the window's own pixels, so it's drawn 1:1. The tip is the open mask, made at the first press after it renders.
+- No pen pressure on the sheet: nothing in the stack reads a tablet, and a preset carries no pressure. The test size is a 6–300 px slider (60 to start), the sheet's only.
+- Moving a slider sets only its own value, and "changed" compares presets as the sliders read them (whole percents, whole degrees). A loaded off-grid value (spacing 0.333) is saved as written and isn't UNSAVED just because it's shown rounded. `--render` keeps an existing bundle's preset.
+- "Closing unsaved asks as it does for the stack": the designer didn't ask for the stack either, so the window's close now opens `@zyme`'s `ZCloseSheet` (UNSAVED BRUSH) whenever UNSAVED shows (stack, preset or name). A failed save leaves the window open.
+
+**Files:** `crates/zyme-canvas/{Cargo.toml (0.48.0), src/lib.rs, src/sheet.rs (new), src/tips.rs}`, `crates/zyme-brush-designer/{Cargo.toml (0.10.0), src/main.rs, src/dynamics.rs (new), ui/app.slint, docs/brush-designer/index.md}`, `core/brush-format.md`, `core/canvas.md`, `components.md`, `Cargo.lock`
+
+
+## [396] #687 — Files: number keys tag pictures, each tag's key set in the TAGS list (23 November 2026)
+
+**What:** A tag's right-click menu in TAGS gives it a number key (Set key…, then 1–9 or 0; Clear key), shown beside its name, and that number pressed alone toggles the tag on the large view's picture, the selection or the picture under the pointer. Keys live in `settings.json`; `?` opens a Keys sheet. Tested headless only; not seen on screen.
+**Where:** feature/396-tag-keys
+**Choices:**
+- The keys are kept in `settings.json`'s `"tags"` area (`{"keys": {"3": "portrait"}}`, new `zyme_settings::tags`, 0.37.0), not `files.json`: each change is read afresh and written back (`Store::change`), so two Files windows keep each other's keys, and the tick follows the file by its stamp. What the keys mean is `zyme_filing::tag_keys` (0.9.0): `Keys::give` (moves a key and returns the tag that lost it), `forget`, `rename`, `key_of`, and `toggle`. `forget` and `rename` are there for [397] and nothing calls them yet.
+- In TAGS the key sits after the name and before the count. Under Original it's the number in mono in a hairline box; under Tight bevel it's on a raised `ZKey` (labelled `key 3` for tests). The tag menu is one `tag-items` list chosen by id, so [397]'s New tag…, Rename and Delete can join it.
+- Status lines: "portrait added to 3 pictures", "portrait taken off a.png" (the name when one picture), "No tag on 4", "3 now tags landscape, not portrait", "3 no longer tags portrait". While Set key… waits, the status line says "press 1–9 or 0 for portrait's key · Esc cancels", in both looks. Esc or any other action calls it off.
+- A press is ignored in a picker, the trash and any folder outside your own (there it says nothing, not even "No tag on"), and while a field has the keys (the window's FocusScope only acts when it holds focus itself). The pointer's item comes from each pane (`hovered`, set by the rows' and cells' hover). The selection wins over the pointer, and the large view wins over both.
+- Files had no Keys sheet, so `?` now opens `@zyme`'s `ZKeysSheet`: Files' keys, then a row for each number a tag holds. It reserves room at the window's minimum while it's up, as Write's does. No `zyme-app` change.
+
+**Files:** `crates/zyme-files/{Cargo.toml, src/keyed.rs (new), src/main.rs, src/panes.rs, src/inspector.rs, src/wire.rs, src/run.rs, src/tests.rs, ui/app.slint, docs/files/index.md, docs/files/file-manager.md}` (0.35.0), `crates/zyme-filing/{Cargo.toml, src/lib.rs, src/tag_keys.rs (new)}` (0.9.0), `crates/zyme-settings/{Cargo.toml, src/lib.rs, src/tags.rs (new)}` (0.37.0), `apps/files.md`, `components.md`, `Cargo.lock`
+
+## [402] #697 — Docs: one suite of tools, the core and extras split retired (23 November 2026)
+
+**What:** The project documents now describe one suite, `zyme-desktop`, built to suit most machines, with Hello's check saying what runs where; the lightweight core and optional extras are gone, by the author's ruling.
+**Where:** fix/402-one-suite
+**Choices:**
+- The two-tiers item lives in `CONTEXT.md` §4.2 (the issue says §4.5); rewritten there in place as the new [decided] line, and principle 10 ("The core runs on cheap hardware") rewritten with it, since it stated the same split.
+- §8's open question on which tier Deck belongs to went with the tiers; the resource budget stays, for the suite, still measured on a Pi. §4.7's "the OS stays CUDA-free and light" line left as is: nothing requires CUDA, which it still states.
+- Gallery's "what would send it to extras" became its hardware test: it stays in `zyme-desktop` whatever the result, and a machine that fails it is one Hello warns about. Its Docs page says the same in plain words.
+- Hello's mentions of the Extras shelf removed (the shelf's row is gone; #314 is the author's to close).
+- "Core" in the tier sense reworded in `apps/write.md`, `apps/print.md`, `apps/files.md` and the Metapackage row; "core" in other senses (Core libraries, `gallery-core`, the core loop) left.
+
+**Files:** CONTEXT.md, components.md, decisions-log.md, core/distro.md, apps/hello.md, apps/gallery.md, apps/write.md, apps/print.md, apps/files.md, crates/zyme-gallery/docs/gallery/index.md
+
+## [398] #689 — Brushes: dynamics belong to the brush, a preset in the .zb that Z and Promise take on and tweak for the session (23 November 2026)
+
+**What:** A `.zb` may carry a dynamics preset (`dynamics.json`: spacing, flow and each dynamic, no size), read and written by `zyme-brush` 0.3.0 with no GPU. Choosing a tip in Z or Promise sets Spacing and the Dynamics panel to it; a change lasts the session for that brush, Back to preset undoes it, and nothing writes to a bundle. Replaces two [decided] lines of `core/brush-format.md` §2 by the author's ruling (`decisions-log.md`).
+**Where:** feature/398-brush-dynamics-preset
+**Choices:**
+- The preset is its own file, `dynamics.json` beside the recipe, with its own version (`"dynamics": 1`), not a manifest field: the manifest stays what every app needs to load a mask, and the preset can come and go without rewriting it. Keys use `Settings`' and `z.json`'s old names. A missing key reads as its default. A newer version is refused (`Error::DynamicsVersion`) but the brush still loads, read as having no preset. API: `Preset` (its `Default` is today's defaults), `load_preset`, `save_preset`, `remove_preset`, `DYNAMICS_VERSION`. `save` still writes only the manifest and mask, so the preset survives it.
+- Session tweaks live in `zyme_canvas::tips::Brushes`, in memory, keyed by the bundle's file name (Round has its own key). So a tweak belongs to the brush, not the tool: every tool in the app with that brush takes it. It survives a re-read of the list. Setting the values back by hand to the preset's (to the sliders' whole percents) counts as no tweak. `keep` no longer does IO, and `reset` and `tweaked` are new.
+- The settings file now keeps only each tool's tip (`"erase": { "tip": "torn-edge.zb" }`). A file from before keeps its tips, and its old spacing and dynamics are passed over, because they now come from the tip.
+- Back to preset replaces the panel's Reset, at the same spot, greyed while the brush has no tweak. It works through the `ZBrush` global (`tweaked`, `to-preset`), so no app's `.slint` changed. Z's and Promise's tool docs say so.
+- The eight shipped brushes get a `dynamics.json` equal to `Preset::default()`, with an assertion in the designer's `shipped_brushes_load`. The designer's own version isn't bumped: tests and data only.
+
+**Files:** `crates/zyme-brush/{Cargo.toml,src/lib.rs}` (0.3.0), `crates/zyme-canvas/{Cargo.toml,src/tips.rs,src/brush.rs}` (0.47.0), `crates/zyme-app/{Cargo.toml,ui/controls.slint}` (0.43.0), `crates/zyme-z/{Cargo.toml,src/main.rs,src/tests.rs}` (0.57.0), `crates/zyme-z/docs/z/{blur,brush,erase,noise}.md`, `crates/zyme-promise/{Cargo.toml,src/main.rs}` (0.35.0), `crates/zyme-promise/docs/promise/{blur,erase,noise}.md`, `crates/zyme-brush-designer/brushes/*.zb/dynamics.json` (new, eight), `crates/zyme-brush-designer/src/main.rs`, `core/brush-format.md`, `core/canvas.md`, `apps/z.md`, `apps/promise.md`, `decisions-log.md`, `components.md`, `Cargo.lock`
+
+
+## [393] #683 — Session: Super+/ opens a Keys sheet of the session's hotkeys, read-only, with a way into Settings (23 November 2026)
+
+**What:** Super+/ (a new bind, `binding_keys`, listed and changeable in Settings ▸ Windows & keys) toggles a shell-drawn Keys sheet: every session bind, grouped, with its combination as `settings.json` holds it, and one item, Change keys…, opening `zyme-settings --page keys`. Tested headless only; not seen in a booted session.
+**Where:** feature/393-keys-sheet
+**Choices:**
+- The bind reaches the shell the way the start menu's does: `command_keys = pkill -USR2 -x zyme-shell`, and SIGUSR2 toggles the sheet in both shapes. No default had Super+/, and the existing clash check covers it. [375] (#655, a stored bind against a new default) isn't merged, so a `settings.json` that already binds Super+/ elsewhere would double it until [375] lands.
+- Grouping is `zyme_settings::keys::Group`, worked out from where Wayfire reads each bind so a new bind needs no list. Order: SESSION (Start menu, Keys sheet) and LAUNCH (18) in the left column; WORKSPACES (10), WINDOWS (5) and LAPTOP (5) in the right. The columns are 22 and 23 lines tall, so the sheet fits between the bars of a 768px screen and scrolls when it doesn't. There is no "modes" group because the session has no mode bind.
+- The sheet is the shell's own `ui/keys-sheet.slint`, drawn in `ZKeysSheet`'s language and on `Theme`'s tokens, so it follows both looks. `ZKeysSheet` itself has no groups and no item, and `zyme-app` stays untouched. In the session it stands alone, centred, on the start menu's overlay surface, which holds the keyboard. The menu and the sheet each close the other. Esc closes it, Enter is Change keys…, other keys wait, and a click off the sheet closes it.
+- The rows are made as the sheet opens, from the wallpaper's follower polled at that moment, and again on its 500 ms tick while it's open. A bind changed in Settings therefore shows changed with no restart.
+- The window shape uses Ctrl+/ (or Super+/ where the host lets it through) as its stand-in, as Ctrl+Space is for the menu. Versions: `zyme-shell` 0.32.0 (all four of its `components.md` rows), `zyme-settings` 0.36.0, `zyme-session` 0.22.0. I also made a small edit outside the footprint: `core/distro.md`'s list of the session's binds names Super+/.
+
+**Files:** `crates/zyme-shell/{Cargo.toml, src/keys_sheet.rs (new), src/main.rs, src/wallpaper.rs, src/ui_tests.rs, ui/keys-sheet.slint (new), ui/panels.slint, ui/desktop.slint, ui/state.slint, ui/theme.slint, docs/shell/{index,start-menu,top-bar}.md}`, `crates/zyme-settings/{Cargo.toml, src/keys.rs, src/tests.rs, docs/settings/index.md}`, `crates/zyme-session/{Cargo.toml, wayfire.ini}`, `core/shell.md`, `apps/settings.md`, `components.md`, `core/distro.md`, `Cargo.lock`
+
 ## [268] #468 — cargo-deny advisories: url bumped, chrono's notice recorded (23 November 2026)
 
 **What:** The daily advisories run passes again. `url` goes 2.5.8 → 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()`), and `deny.toml` ignores RUSTSEC-2026-0543 (chrono unmaintained) with its reason.

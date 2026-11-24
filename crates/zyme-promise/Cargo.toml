@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.34.0"
+version = "0.35.2"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true

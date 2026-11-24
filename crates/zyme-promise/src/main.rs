@@ -1041,11 +1041,20 @@ impl Studio {
         self.select(SelectKey::Feather)
     }
 
-    /// Every tool that takes a tip has the one `brushes` keeps for it, and
-    /// its spacing ([205]), flow and dynamics ([286]).
+    /// Every tool that takes a tip has the one `brushes` keeps for it
+    /// ([205]), and that brush's spacing, flow and dynamics ([286]): its
+    /// preset, or the session's tweak of it ([398]).
     fn apply_tips(&mut self) {
         for tool in Tool::ALL.into_iter().filter(|tool| tool.kind().takes_tip()) {
             self.canvas.set_tip(tool, self.brushes.tip(tool.kind()));
+        }
+        self.apply_dynamics();
+    }
+
+    /// Every tool that takes a tip has its brush's spacing, flow and
+    /// dynamics, as the session has them now ([398]).
+    fn apply_dynamics(&mut self) {
+        for tool in Tool::ALL.into_iter().filter(|tool| tool.kind().takes_tip()) {
             self.brushes.apply(tool.kind(), self.canvas.settings_of_mut(tool));
         }
     }
@@ -1076,12 +1085,26 @@ impl Studio {
     }
 
     /// Spacing or one of the brush settings panel's let go: the tool in
-    /// hand's spacing, flow and dynamics are kept in `promise.json`.
-    fn keep_brush(&mut self) {
+    /// hand's spacing, flow and dynamics are its brush's for the rest of
+    /// the session ([398]), every tool with that brush taking them. Never
+    /// written: not to the brush, not to `promise.json`. True if the
+    /// brush is now tweaked.
+    fn keep_brush(&mut self) -> bool {
         let (tool, settings) = (self.canvas.tool().kind(), self.canvas.settings());
-        if let Err(e) = self.brushes.keep(tool, &settings) {
-            self.status = format!("Couldn't keep the brush's settings: {e}");
+        self.brushes.keep(tool, &settings);
+        self.apply_dynamics();
+        self.brushes.tweaked(tool)
+    }
+
+    /// The brush settings panel's Back to preset ([398]): the tool in
+    /// hand's brush loses the session's tweak, and every tool with it
+    /// has its preset again. True if there was one.
+    fn brush_to_preset(&mut self) -> bool {
+        let reset = self.brushes.reset(self.canvas.tool().kind());
+        if reset {
+            self.apply_dynamics();
         }
+        reset
     }
 
     /// What the key dispatcher needs to know of the studio.
@@ -2147,6 +2170,7 @@ fn show_tips(app: &App, studio: &Studio) {
     app.set_tip_name(brushes.name(tool).into());
     app.set_mask_tip(studio.canvas.tip().is_some());
     show_brush(app, &studio.canvas.settings());
+    app.global::<ZBrush>().set_tweaked(brushes.tweaked(tool));
 }
 
 /// The Brushes menu's callbacks ([205]).
@@ -2184,8 +2208,23 @@ fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
         });
     }
     {
-        let studio = Rc::clone(studio);
-        app.on_brush_released(move || studio.borrow_mut().keep_brush());
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_brush_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let tweaked = studio.borrow_mut().keep_brush();
+            app.global::<ZBrush>().set_tweaked(tweaked);
+        });
+    }
+    {
+        // Back to preset ([398]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.global::<ZBrush>().on_to_preset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.brush_to_preset() {
+                show(&app, &s);
+            }
+        });
     }
 }
 
@@ -3465,6 +3504,11 @@ mod tests {
             derived_from: None,
         };
         zyme_brush::save(&dir.join("half.zb"), &zyme_brush::Brush { manifest, mask }).expect("bundle");
+        // Its own preset ([398]): a quarter of the size apart, at 80% flow.
+        let preset = zyme_brush::Preset { spacing: 0.25, flow: 0.8, ..Default::default() };
+        zyme_brush::save_preset(&dir.join("half.zb"), &preset).expect("preset");
+        let half = |file: &str| std::fs::read(dir.join("half.zb").join(file)).expect("bundle file");
+        let untouched = (half("manifest.json"), half("mask.png"), half("dynamics.json"));
         let file = dir.join("promise.json");
 
         i_slint_backend_testing::init_no_event_loop();
@@ -3506,18 +3550,16 @@ mod tests {
         press(centre("Half"));
         assert_eq!(app.get_tip_name(), "Half");
         assert!(app.get_mask_tip(), "Softness greys, Spacing shows");
-        assert_eq!(app.global::<ZBrush>().get_spacing(), 10.0, "a tenth of the size to start");
+        let brush = app.global::<ZBrush>();
+        assert_eq!((brush.get_spacing(), brush.get_flow()), (25.0, 80.0), "Half's preset");
+        assert!(!brush.get_tweaked());
         assert!(studio.borrow().canvas.tip().is_some());
 
         // The brush settings panel ([286], `@zyme`'s, as Z's) beside it:
-        // what it shows is the tool's flow and dynamics, kept in
-        // `promise.json`, and Reset is a plain stroke again.
-        let brush = app.global::<ZBrush>();
-        assert_eq!(
-            (brush.get_flow(), brush.get_follow(), brush.get_scatter()),
-            (100.0, false, 0.0),
-            "all off to start"
-        );
+        // what it shows is the brush's preset ([398]), a change is the
+        // brush's for the session and written nowhere, and Back to preset
+        // undoes it.
+        assert_eq!((brush.get_follow(), brush.get_scatter()), (false, 0.0), "no dynamics in the preset");
         press(centre("Dynamics ▾"));
         press(centre("Follow stroke"));
         assert!(brush.get_follow(), "a mask tip has an angle to follow the stroke with");
@@ -3533,24 +3575,29 @@ mod tests {
             let dynamics =
                 zyme_canvas::Dynamics { follow: true, scatter: 2.5, angle_jitter: 1.0, ..Default::default() };
             assert_eq!(kept.dynamics, dynamics);
-            s.keep_brush();
+            assert!(s.keep_brush(), "Half is tweaked for the session");
             let stored = settings::read(&file).expect("promise.json");
-            assert_eq!(stored["brushes"]["erase"]["follow"], true);
-            assert_eq!(stored["brushes"]["erase"]["scatter"], 2.5);
-            assert_eq!(stored["brushes"]["blur"]["scatter"], 0.0, "Blur keeps its own");
+            assert!(stored["brushes"]["erase"].get("follow").is_none(), "a tweak isn't kept in promise.json");
+            // Blur has Round, with its own; Half chosen again after Round
+            // comes back with its tweak.
+            assert!(s.choose_tool(Tool::Blur));
+            show(&app, &s);
+            assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_follow()), (10.0, 100.0, false));
+            assert!(!brush.get_tweaked());
+            assert!(s.choose_tool(Tool::Erase));
+            assert!(s.choose_tip(0) && s.choose_tip(1));
+            show(&app, &s);
+            assert_eq!((brush.get_spacing(), brush.get_flow(), brush.get_scatter()), (4.0, 40.0, 250.0));
+            assert!(brush.get_tweaked());
         }
-        press(centre("Reset"));
+        press(centre("Back to preset"));
         assert_eq!(
-            (brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
-            (100.0, false, 0.0, 0.0)
+            (brush.get_spacing(), brush.get_flow(), brush.get_follow(), brush.get_scatter(), brush.get_angle_jitter()),
+            (25.0, 80.0, false, 0.0, 0.0),
+            "Half's preset again"
         );
-        brush.set_spacing(10.0);
-        {
-            let mut s = studio.borrow_mut();
-            read_brush(&app, s.canvas.settings_mut());
-            assert_eq!(s.canvas.settings().dynamics, zyme_canvas::Dynamics::default());
-            s.keep_brush();
-        }
+        assert!(!brush.get_tweaked());
+        assert_eq!(studio.borrow().canvas.settings().dynamics, zyme_canvas::Dynamics::default());
 
         // Blur keeps its own (Round); Smudge takes none.
         assert!(studio.borrow_mut().choose_tool(Tool::Blur));
@@ -3598,6 +3645,11 @@ mod tests {
         }
         let stored = settings::read(&file).expect("promise.json");
         assert!(stored["brushes"].get("brush").is_none() && stored["brushes"].get("smudge").is_none());
+        assert_eq!(
+            (half("manifest.json"), half("mask.png"), half("dynamics.json")),
+            untouched,
+            "Promise never writes a brush"
+        );
 
         // Gone, it's Round.
         std::fs::remove_dir_all(dir.join("half.zb")).expect("gone");

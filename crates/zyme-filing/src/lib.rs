@@ -26,6 +26,9 @@
 //! And which things are Zyme's own kinds of file (`kinds`, [266]): a piece,
 //! a board, a brush, a folder with a role, so Files and the desktop both
 //! offer "Show documentation" on exactly those.
+//!
+//! And the tag keys (`tag_keys`, [396]): which tag each number key 1–9 and
+//! 0 is on, a key moving when it's given again, and the toggle a press is.
 
 pub mod clipboard;
 pub mod drives;
@@ -37,4 +40,5 @@ pub mod metadata;
 pub mod opener;
 pub mod ops;
 pub mod provenance;
+pub mod tag_keys;
 pub mod tags;

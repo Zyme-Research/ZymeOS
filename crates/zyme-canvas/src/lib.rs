@@ -52,6 +52,9 @@
 //! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
 //!   tip, spacing, flow and dynamics in the app's settings file, Z's and
 //!   Promise's.
+//! - `sheet`: a test sheet ([399], the brush designer's Dynamics tab): a
+//!   brush stroked on a plain buffer with no document, through the same
+//!   trail, tip and preset a revealing brush takes, cleared at the release.
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's
 //!   ([127], [91], [204]): the piece flattened or a layer's part, encoded
 //!   and written straight into the output folder on a worker thread.
@@ -108,6 +111,7 @@ pub mod scale;
 pub mod select;
 pub mod selection;
 pub mod shapes;
+pub mod sheet;
 pub mod size;
 pub(crate) mod smudge;
 pub(crate) mod tiles;
@@ -117,7 +121,7 @@ pub mod transform;
 pub mod view;
 pub(crate) mod warp;
 
-pub use brush::{Dynamics, MAX_SCATTER, MAX_SPACING, MIN_FLOW, MIN_SPACING, SPACING, Settings};
+pub use brush::{Dynamics, MAX_SCATTER, MAX_SIZE, MAX_SPACING, MIN_FLOW, MIN_SIZE, MIN_SPACING, SPACING, Settings};
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;

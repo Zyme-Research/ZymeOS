@@ -4,7 +4,7 @@ A brush that picks the picture up and drags it along, like a finger through wet 
 
 ## Options
 
-- **Size**: the brush, 6 to 300 screen pixels.
+- **Size**: the brush, 6 to 500 screen pixels.
 - **Softness**: how gently the edge of the brush fades.
 - **Strength**: how far each dab carries what it picked up.
 

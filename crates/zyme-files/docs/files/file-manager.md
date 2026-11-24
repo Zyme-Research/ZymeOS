@@ -29,4 +29,4 @@ Down the left are your places (`Zyme`, Home, Desktop and the others), drives, an
 - **Move or copy by dragging:** drop onto a folder, a place or a step of the path; hold `Ctrl` to copy instead.
 - **Trash:** `Delete` moves the selection to the trash. Open the trash from the sidebar to **Put back** what you want, or **Empty trash** to delete for good.
 
-See [Files](files) for opening files, the inspector and the rest of the keys.
+See [Files](files) for opening files, the inspector, tagging with the number keys and the rest of the keys.
