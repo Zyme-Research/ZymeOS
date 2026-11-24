@@ -12,6 +12,33 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [398] #689 — Brushes: dynamics belong to the brush, a preset in the .zb that Z and Promise take on and tweak for the session (23 November 2026)
+
+**What:** A `.zb` may carry a dynamics preset (`dynamics.json`: spacing, flow and each dynamic, no size), read and written by `zyme-brush` 0.3.0 with no GPU. Choosing a tip in Z or Promise sets Spacing and the Dynamics panel to it; a change lasts the session for that brush, Back to preset undoes it, and nothing writes to a bundle. Replaces two [decided] lines of `core/brush-format.md` §2 by the author's ruling (`decisions-log.md`).
+**Where:** feature/398-brush-dynamics-preset
+**Choices:**
+- The preset is its own file, `dynamics.json` beside the recipe, with its own version (`"dynamics": 1`), not a manifest field: the manifest stays what every app needs to load a mask, and the preset can come and go without rewriting it. Keys use `Settings`' and `z.json`'s old names. A missing key reads as its default. A newer version is refused (`Error::DynamicsVersion`) but the brush still loads, read as having no preset. API: `Preset` (its `Default` is today's defaults), `load_preset`, `save_preset`, `remove_preset`, `DYNAMICS_VERSION`. `save` still writes only the manifest and mask, so the preset survives it.
+- Session tweaks live in `zyme_canvas::tips::Brushes`, in memory, keyed by the bundle's file name (Round has its own key). So a tweak belongs to the brush, not the tool: every tool in the app with that brush takes it. It survives a re-read of the list. Setting the values back by hand to the preset's (to the sliders' whole percents) counts as no tweak. `keep` no longer does IO, and `reset` and `tweaked` are new.
+- The settings file now keeps only each tool's tip (`"erase": { "tip": "torn-edge.zb" }`). A file from before keeps its tips, and its old spacing and dynamics are passed over, because they now come from the tip.
+- Back to preset replaces the panel's Reset, at the same spot, greyed while the brush has no tweak. It works through the `ZBrush` global (`tweaked`, `to-preset`), so no app's `.slint` changed. Z's and Promise's tool docs say so.
+- The eight shipped brushes get a `dynamics.json` equal to `Preset::default()`, with an assertion in the designer's `shipped_brushes_load`. The designer's own version isn't bumped: tests and data only.
+
+**Files:** `crates/zyme-brush/{Cargo.toml,src/lib.rs}` (0.3.0), `crates/zyme-canvas/{Cargo.toml,src/tips.rs,src/brush.rs}` (0.47.0), `crates/zyme-app/{Cargo.toml,ui/controls.slint}` (0.43.0), `crates/zyme-z/{Cargo.toml,src/main.rs,src/tests.rs}` (0.57.0), `crates/zyme-z/docs/z/{blur,brush,erase,noise}.md`, `crates/zyme-promise/{Cargo.toml,src/main.rs}` (0.35.0), `crates/zyme-promise/docs/promise/{blur,erase,noise}.md`, `crates/zyme-brush-designer/brushes/*.zb/dynamics.json` (new, eight), `crates/zyme-brush-designer/src/main.rs`, `core/brush-format.md`, `core/canvas.md`, `apps/z.md`, `apps/promise.md`, `decisions-log.md`, `components.md`, `Cargo.lock`
+
+
+## [393] #683 — Session: Super+/ opens a Keys sheet of the session's hotkeys, read-only, with a way into Settings (23 November 2026)
+
+**What:** Super+/ (a new bind, `binding_keys`, listed and changeable in Settings ▸ Windows & keys) toggles a shell-drawn Keys sheet: every session bind, grouped, with its combination as `settings.json` holds it, and one item, Change keys…, opening `zyme-settings --page keys`. Tested headless only; not seen in a booted session.
+**Where:** feature/393-keys-sheet
+**Choices:**
+- The bind reaches the shell the way the start menu's does: `command_keys = pkill -USR2 -x zyme-shell`, and SIGUSR2 toggles the sheet in both shapes. No default had Super+/, and the existing clash check covers it. [375] (#655, a stored bind against a new default) isn't merged, so a `settings.json` that already binds Super+/ elsewhere would double it until [375] lands.
+- Grouping is `zyme_settings::keys::Group`, worked out from where Wayfire reads each bind so a new bind needs no list. Order: SESSION (Start menu, Keys sheet) and LAUNCH (18) in the left column; WORKSPACES (10), WINDOWS (5) and LAPTOP (5) in the right. The columns are 22 and 23 lines tall, so the sheet fits between the bars of a 768px screen and scrolls when it doesn't. There is no "modes" group because the session has no mode bind.
+- The sheet is the shell's own `ui/keys-sheet.slint`, drawn in `ZKeysSheet`'s language and on `Theme`'s tokens, so it follows both looks. `ZKeysSheet` itself has no groups and no item, and `zyme-app` stays untouched. In the session it stands alone, centred, on the start menu's overlay surface, which holds the keyboard. The menu and the sheet each close the other. Esc closes it, Enter is Change keys…, other keys wait, and a click off the sheet closes it.
+- The rows are made as the sheet opens, from the wallpaper's follower polled at that moment, and again on its 500 ms tick while it's open. A bind changed in Settings therefore shows changed with no restart.
+- The window shape uses Ctrl+/ (or Super+/ where the host lets it through) as its stand-in, as Ctrl+Space is for the menu. Versions: `zyme-shell` 0.32.0 (all four of its `components.md` rows), `zyme-settings` 0.36.0, `zyme-session` 0.22.0. I also made a small edit outside the footprint: `core/distro.md`'s list of the session's binds names Super+/.
+
+**Files:** `crates/zyme-shell/{Cargo.toml, src/keys_sheet.rs (new), src/main.rs, src/wallpaper.rs, src/ui_tests.rs, ui/keys-sheet.slint (new), ui/panels.slint, ui/desktop.slint, ui/state.slint, ui/theme.slint, docs/shell/{index,start-menu,top-bar}.md}`, `crates/zyme-settings/{Cargo.toml, src/keys.rs, src/tests.rs, docs/settings/index.md}`, `crates/zyme-session/{Cargo.toml, wayfire.ini}`, `core/shell.md`, `apps/settings.md`, `components.md`, `core/distro.md`, `Cargo.lock`
+
 ## [392] #679 — Print: a print centre app (choose a printer, a sheet, place and size a picture, print) (23 November 2026)
 
 **What:** A new core app, `zyme-print` (0.1.0, glyph Pr, in `zyme-desktop` 0.17.0): the printers CUPS lists, a sheet drawn to proportion, one picture dragged, scaled and set by Fit, Fill, Actual size or Centre, then rendered as the sheet shown into a one-page PDF for `lp`, the job followed with Cancel. CUPS only through `lpstat`, `lpoptions`, `lp` and `cancel`. **No printer was available: nothing has been printed by Print yet** (`apps/print.md` §5 lists what's owed).
