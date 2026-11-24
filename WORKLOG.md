@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [405] #709 — Zyme Lite: an ONNX Runtime engine beside candle, built; the measurement waits for bare metal (24 November 2026)
+
+**What:** `zyme-lite` 0.2.0 runs its three models on candle or, with `--features ort` and `--engine ort`, on ONNX Runtime from files exported once by `blendbench/tools/export_onnx.py`; both stay, chosen by the switch (author's ruling). blendbench gains chain L, and `tools/lite_engines.sh` runs both engines on one blend with time, peak RAM and the pictures' difference. #709 stays open for the author's quiet run of B, K and L.
+**Where:** burn/zyme-lite (feature/405-lite-ort-export, feature/405-lite-ort-engine)
+**Choices:**
+- `ort` 2.0.0-rc.15 with `load-dynamic`, no API feature (any ONNX Runtime from 1.17): the library is found at run time through `ORT_DYLIB_PATH`, nothing downloaded at build time; 1.31.1 pinned for the export and tests.
+- One pipeline, a `Models` seam for the three calls; the prompt is still encoded on candle at load for both engines, and ort reads only the text encoder and the tokenizer's files.
+- Export with torch's dynamo exporter at opset 20, from chain B's own `build_pipeline` (diffusers' `fuse_lora`); stack traces stripped, so two runs give the same SHA-256s. The ONNX pins in `models::ONNX_FILES` stay empty until the author's first real export.
+- ONNX Runtime's CPU memory arena off (memory pattern on): 4.9 GB at peak instead of 6.5 GB on the full-size UNet, no slower after the first step.
+- `--bench` takes two pictures as well as one mixed, and writes `engine` and `peak_rss_bytes`; `--diff` gives MAD and PSNR as `compare.py` does.
+
+**Files:** crates/zyme-lite/{Cargo.toml,src/{engine,onnx,models,main,lib}.rs}, Cargo.lock, blendbench/tools/{export_onnx.py,lite_engines.sh}, blendbench/requirements-export-onnx.txt, blendbench/chains/{K,L}.py, apps/lite.md, components.md
+
 ## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
 
 **What:** The largest brush size goes from 300 to 500 for every brush, Smudge included, by the author's ruling. 1000 was measured and rejected as too heavy. At 500 on a fitted 4096² canvas only Erase holds 60 fps; the author chose 500 knowing that. The Size slider's travel is now squared, the size keys' step grows with the size, and the bench has rows at the top size.

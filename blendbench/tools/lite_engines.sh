@@ -7,7 +7,7 @@
 # the ort engine, from the repository root:
 #
 #   cargo build --release -p zyme-lite --features ort
-#   export ORT_DYLIB_PATH=~/onnx-venv/lib/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.31.1
+#   export ORT_DYLIB_PATH=$(ls blendbench/.venv-export/lib/python3.*/site-packages/onnxruntime/capi/libonnxruntime.so.1.*)
 #   blendbench/tools/lite_engines.sh ~/Pictures/a.jpg ~/Pictures/b.png --threads 4
 #
 # Usage: lite_engines.sh <a> <b> [--seed N] [--repeat N] [--threads N]
@@ -48,7 +48,7 @@ else
   cat >&2 <<'EOF'
 ORT_DYLIB_PATH isn't set, so the ort engine is skipped. Point it at ONNX Runtime's
 library (1.17 or later), e.g. from a venv with `pip install onnxruntime`:
-  export ORT_DYLIB_PATH=~/onnx-venv/lib/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.31.1
+  export ORT_DYLIB_PATH=$(ls blendbench/.venv-export/lib/python3.*/site-packages/onnxruntime/capi/libonnxruntime.so.1.*)
 EOF
 fi
 
