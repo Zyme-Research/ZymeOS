@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [403] #698 — Zyme Lite: a headless Rust port of the benchmark's blend on candle, measured against it (23 November 2026)
+
+**What:** `zyme-lite` 0.1.0, stack B ported to Rust on candle (library + headless `--run`, blendbench's chain K), with blendbench brought in as the referee. It makes stack B's pictures (65–69 dB PSNR, same seed) at 4.9 GB against 5.1 GB, but takes 27–28 s against 9–10 s: **verdict, try `ort`; don't build [404] on candle.**
+**Where:** feature/403-zyme-lite-port
+**Choices:**
+- PyTorch's random numbers ported (MT19937 and ATen's 16-wide Box–Muller), drawn in diffusers' order, so a seed means what it means to stack B and the pictures can be compared number for number; the LCM scheduler and TAESD ported from diffusers 0.39, the CLIP BPE tokenizer written over SD 1.5's own `vocab.json`/`merges.txt`.
+- LoRA fused at load (all 278 layers, about a second), weights read tensor by tensor rather than mapped, the VAE decoder never loaded, and the text encoder dropped after encoding the one prompt: hence the lower peak.
+- One prompt, "mixed media collage artwork" (blendbench's own suggestion; its photo prompt pulled art towards photo-realism); `--bench --prompt` gives blendbench's for the comparison.
+- Weights in `<data>/zyme/lite/models` (not the cache: 4.4 GB a cleaner may empty), resumable over HTTP ranges, hashed once and then vouched for by size and time in `verified.json`.
+- Own 3 × 3 convolution (nine shifted matrix products) for the VAE encoder's and TAESD's full-size layers, 5–7× candle's there; candle's UNet kept stock (a scratch fork on it reached 5.7 s a step, not enough to change the verdict). blendbench's harness gained `--machine`, `--prompt`, `--repeat`, self-timed chains and `tools/compare.py`; the author's artwork file names are replaced by pair numbers in `RESULTS.md` and `results.csv`.
+
+**Files:** `crates/zyme-lite/` (new: `Cargo.toml`, `src/{lib,main,engine,models,weights,conv,vae,taesd,scheduler,rng,tokenizer,picture}.rs`), `blendbench/` (new: the author's harness, chains and write-up, plus `chains/K.py`, `tools/compare.py`, `.gitignore`, this machine's rows in `results.csv`), `apps/lite.md` (new), `components.md`, `Cargo.lock`
+
 ## [399] #690 — Brush designer: a Dynamics tab with a test sheet, saved into the brush (23 November 2026)
 
 **What:** A Dynamics tab beside the mask's: Z's spacing, flow and dynamics sliders beside a black test sheet a stroke lays the brush on in white through `zyme_canvas::sheet` (cleared at the release), with an unsaved test size. The preset is saved into the `.zb` with the mask and read back on open, closing [398]'s gap where a designer save dropped `dynamics.json`.
