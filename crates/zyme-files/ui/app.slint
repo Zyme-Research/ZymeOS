@@ -22,7 +22,9 @@
 // A tag's right-click menu gives it a number key (Set key…, then the number;
 // Clear key), shown beside its name; that number pressed alone tags or
 // untags the large view's picture, the selection, or the picture under the
-// pointer ([396]). `?` opens the Keys sheet.
+// pointer ([396]). `?` opens the Keys sheet. The list makes tags too
+// ([397]): New tag… (the heading's menu, the list's foot), Rename and Delete
+// in a tag's menu, and pictures dropped on a tag are given it.
 // With nothing selected in a folder of your own, the inspector's PULL fetches
 // that many new pictures from the server into it. A folder that's some app's
 // input or output (io.json) carries an `in` or `out` badge after its name, and
@@ -180,8 +182,8 @@ export global Drops {
     in-out property <int> from-pane;
     pure callback carries-files(data-transfer) -> bool;
     // Let go in pane `pane` on target `kind` ("row", "place", "drive",
-    // "crumb", "pane") number `index`, with Ctrl (copy). Places and drives
-    // belong to no pane. True when it's copied: with Ctrl, or onto another
+    // "crumb", "pane", "tag") number `index`, with Ctrl (copy). Places,
+    // drives and tags belong to no pane. True when it's copied: with Ctrl, or onto another
     // drive ([371]), where a drop always copies.
     callback dropped(int, string, int, data-transfer, bool) -> bool;
 
@@ -214,6 +216,13 @@ export global Drops {
 
     public function drop-places(data: data-transfer) -> DragAction {
         root.dropped(0, "places", 0, data, false);
+        return DragAction.copy;
+    }
+
+    // A tag in TAGS ([397]): the pictures dragged there are given it, and
+    // stay where they are, so it's a copy too.
+    public function drop-tag(index: int, data: data-transfer) -> DragAction {
+        root.dropped(0, "tag", index, data, false);
         return DragAction.copy;
     }
 }
@@ -400,8 +409,13 @@ component Selectable inherits Rectangle {
 
     dropper := DropArea {
         enabled: root.accepts;
-        can-drop(event) => { return Drops.accept(root.into-trash, event.data, event.proposed-action); }
-        dropped(event) => { return Drops.drop(root.pane, root.kind, root.index, event.data, event.proposed-action); }
+        // A tag ([397]) moves nothing: it's given to what's dropped.
+        can-drop(event) => {
+            return root.kind == "tag" ? Drops.accept-places(event.data) : Drops.accept(root.into-trash, event.data, event.proposed-action);
+        }
+        dropped(event) => {
+            return root.kind == "tag" ? Drops.drop-tag(root.index, event.data) : Drops.drop(root.pane, root.kind, root.index, event.data, event.proposed-action);
+        }
     }
 
     DragArea {
@@ -2079,7 +2093,12 @@ export component App inherits AppWindow {
     callback clear-tag-key(string);
     callback cancel-keying();
     callback tag-key(string, int, int);
-    // The tag a menu opened on, and its key.
+    // Made, renamed and deleted from TAGS ([397]): New tag… and Rename ask
+    // the name in the prompt strip; Delete asks in the bottom bar first.
+    callback new-tag();
+    callback rename-tag(string);
+    callback delete-tag(string);
+    // The tag a menu opened on ("" for the TAGS heading's), and its key.
     property <string> tag-menu-name;
     property <string> tag-menu-key;
     // The Keys sheet (`?`): Files' keys, then each tag's number.
@@ -2222,7 +2241,8 @@ export component App inherits AppWindow {
             || event.text == "6" || event.text == "7" || event.text == "8" || event.text == "9" || event.text == "0"
     }
 
-    // A tag's menu, in TAGS: its key set or cleared.
+    // A tag's menu, in TAGS: renamed, its key set or cleared, deleted, or a
+    // new tag; the heading's (`name` ""), a new tag.
     function tag-context-at(name: string, key: string, x: length, y: length) {
         if root.picking {
             return;
@@ -2490,7 +2510,10 @@ export component App inherits AppWindow {
                         padding-right: 12px;
                         spacing: 10px;
 
-                        Label { width: 92px; text: root.prompt == "rename" ? "RENAME" : "NEW FOLDER"; }
+                        Label {
+                            width: 92px;
+                            text: root.prompt == "rename" ? "RENAME" : root.prompt == "new tag" ? "NEW TAG" : root.prompt == "rename tag" ? "RENAME TAG" : "NEW FOLDER";
+                        }
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
@@ -2502,7 +2525,7 @@ export component App inherits AppWindow {
                         }
                         VerticalLayout {
                             alignment: center;
-                            ZButton { text: root.prompt == "rename" ? "rename" : "create"; clicked => { root.prompt-accepted(root.prompt-text); } }
+                            ZButton { text: root.prompt == "rename" || root.prompt == "rename tag" ? "rename" : "create"; clicked => { root.prompt-accepted(root.prompt-text); } }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -2657,7 +2680,10 @@ export component App inherits AppWindow {
                                 }
                             }
 
-                            if !root.picking && root.tags.length > 0: VerticalLayout {
+                            // TAGS is there while browsing, with no tags
+                            // yet too, so one can be made ([397]): its
+                            // heading's menu and the list's foot.
+                            if !root.picking: VerticalLayout {
                                 padding-top: 16px;
                                 padding-bottom: 2px;
                                 SectionHead {
@@ -2665,20 +2691,34 @@ export component App inherits AppWindow {
                                     section: "tags";
                                     open: root.tags-open;
                                     toggled => { root.toggle-section("tags"); keys.focus(); }
+                                    context(x, y) => { root.tag-context-at("", "", x, y); }
                                 }
                             }
                             if !root.picking && root.tags-open: VerticalLayout {
                                 spacing: 2px;
-                                for tag in root.tags: PlaceRow {
+                                // Pictures dragged onto one are given it, the
+                                // row boxed in ink as a place is ([397]).
+                                for tag[index] in root.tags: PlaceRow {
                                     name: tag.name;
                                     count: tag.count;
                                     key: tag.key;
                                     selected: tag.current;
+                                    accepts: !root.in-trash;
+                                    kind: "tag";
+                                    index: index;
                                     pressed => {
                                         root.open-tag(tag.name);
                                         keys.focus();
                                     }
                                     context(x, y) => { root.tag-context-at(tag.name, tag.key, x, y); }
+                                }
+                                if !root.in-trash: PlaceRow {
+                                    name: "New tag…";
+                                    dim: true;
+                                    pressed => {
+                                        root.new-tag();
+                                    }
+                                    context(x, y) => { root.tag-context-at("", "", x, y); }
                                 }
                             }
                         }
@@ -3032,20 +3072,28 @@ export component App inherits AppWindow {
         }
     }
 
-    // A tag's menu, in TAGS ([396]): its number key. Its items are
-    // `tag-items`, chosen by id, so more can join them.
+    // A tag's menu, in TAGS ([396], [397]): Rename, its number key, Delete,
+    // then the heading's New tag…, as a place's menu ends with the PLACES
+    // heading's item; the heading's alone, New tag…. Its items are
+    // `tag-items`, chosen by id.
     tag-menu := ZMenu {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
-        items: root.tag-items;
+        items: root.tag-menu-name == "" ? root.tags-head-items : root.tag-items;
         closed => { keys.focus(); }
         chosen(id) => {
-            if id == "set-key" {
+            if id == "rename-tag" {
+                root.rename-tag(root.tag-menu-name);
+            } else if id == "set-key" {
                 root.start-keying(root.tag-menu-name);
             } else if id == "clear-key" {
                 root.clear-tag-key(root.tag-menu-name);
+            } else if id == "delete-tag" {
+                root.delete-tag(root.tag-menu-name);
+            } else if id == "new-tag" {
+                root.new-tag();
             }
         }
     }
@@ -3222,8 +3270,16 @@ export component App inherits AppWindow {
         { id: "restore-places", label: "Restore default places", enabled: !root.places-default },
     ];
     property <[ZMenuItem]> tag-items: [
+        { id: "rename-tag", label: "Rename", enabled: !root.in-trash },
         { id: "set-key", label: "Set key…", shortcut: root.tag-menu-key, enabled: true },
         { id: "clear-key", label: "Clear key", enabled: root.tag-menu-key != "" },
+        { separator: true },
+        { id: "delete-tag", label: "Delete", enabled: !root.in-trash },
+        { separator: true },
+        { id: "new-tag", label: "New tag…", enabled: !root.in-trash },
+    ];
+    property <[ZMenuItem]> tags-head-items: [
+        { id: "new-tag", label: "New tag…", enabled: !root.in-trash },
     ];
     property <[ZMenuItem]> places-head-items: [
         { id: "restore-places", label: "Restore default places", enabled: !root.places-default },

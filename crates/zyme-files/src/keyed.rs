@@ -9,10 +9,41 @@
 //! stamp, so a key given in one window shows in the other. What the keys
 //! mean (a key given again moves, a press is a toggle) is
 //! `zyme_filing::tag_keys`.
+//!
+//! The tags made in TAGS before any picture has them ([397], New tag…) are
+//! the person's in the same way, so they're kept beside the keys, in the
+//! same area's `"made"` field (`{"made": ["sky"]}`), read and written with
+//! them: `zyme_settings::tags` knows only the keys, so the field is set
+//! through `Settings`' own `get` and `set`, and the area keeps it whatever
+//! else changes there. What a made tag is (listed with a count of 0 until
+//! deleted) is `zyme_filing::tags::Made`.
 
+use serde_json::Value;
 use zyme_filing::tag_keys::Keys;
-use zyme_settings::Store;
+use zyme_filing::tags::Made;
 use zyme_settings::store::Stamp;
+use zyme_settings::{Settings, Store};
+
+/// The `"tags"` area's field holding the made tags.
+const MADE: &str = "made";
+
+/// The made tags as `settings` stores them; nothing, or a field that isn't
+/// a list, is none.
+fn made_of(settings: &Settings) -> Made {
+    let Some(Value::Array(stored)) = settings.get(zyme_settings::tags::AREA, MADE) else { return Made::default() };
+    let names: Vec<&str> = stored.iter().filter_map(Value::as_str).collect();
+    Made::from_stored(&names)
+}
+
+/// Stores `made` whole; none takes the field out.
+fn set_made(settings: &mut Settings, made: &Made) {
+    if made.names().is_empty() {
+        settings.remove(zyme_settings::tags::AREA, MADE);
+    } else {
+        let names = made.names().iter().map(|tag| Value::from(tag.as_str())).collect();
+        settings.set(zyme_settings::tags::AREA, MADE, Value::Array(names));
+    }
+}
 
 /// The Keys sheet's rows (`?`), before the number keys each tag has.
 pub(crate) const SHEET: [(&str, &str); 14] = [
@@ -39,12 +70,14 @@ pub(crate) struct TagKeys {
     /// The file when it was last read.
     stamp: Option<Stamp>,
     keys: Keys,
+    /// The tags made in TAGS ([397]).
+    made: Made,
 }
 
 impl TagKeys {
     /// The keys `store` holds, read now.
     pub(crate) fn new(store: Option<Store>) -> Self {
-        let mut keys = TagKeys { store, stamp: None, keys: Keys::default() };
+        let mut keys = TagKeys { store, stamp: None, keys: Keys::default(), made: Made::default() };
         keys.read();
         keys
     }
@@ -54,15 +87,20 @@ impl TagKeys {
         &self.keys
     }
 
+    /// The made tags as last read.
+    pub(crate) fn made(&self) -> &Made {
+        &self.made
+    }
+
     /// The tick: read again if the file changed. True when the keys did.
     pub(crate) fn refresh(&mut self) -> bool {
         let Some(store) = &self.store else { return false };
         if Stamp::of(store.file()) == self.stamp {
             return false;
         }
-        let before = std::mem::take(&mut self.keys);
+        let before = (std::mem::take(&mut self.keys), std::mem::take(&mut self.made));
         self.read();
-        self.keys != before
+        (&self.keys, &self.made) != (&before.0, &before.1)
     }
 
     fn read(&mut self) {
@@ -72,24 +110,29 @@ impl TagKeys {
         // written over blind (`change` refuses it).
         if let Ok(settings) = store.read() {
             self.keys = Keys::from_stored(&zyme_settings::tags::keys(&settings));
+            self.made = made_of(&settings);
         }
     }
 
-    /// Changes the keys as the file has them now, and writes them back.
-    /// `edit`'s answer, or why the file couldn't be written.
-    pub(crate) fn change<T>(&mut self, edit: impl FnOnce(&mut Keys) -> T) -> Result<T, String> {
-        let Some(store) = &self.store else { return Ok(edit(&mut self.keys)) };
+    /// Changes the keys and the made tags as the file has them now, and
+    /// writes them back. `edit`'s answer, or why the file couldn't be
+    /// written.
+    pub(crate) fn change<T>(&mut self, edit: impl FnOnce(&mut Keys, &mut Made) -> T) -> Result<T, String> {
+        let Some(store) = &self.store else { return Ok(edit(&mut self.keys, &mut self.made)) };
         let mut answer = None;
-        let mut keys = Keys::default();
+        let (mut keys, mut made) = (Keys::default(), Made::default());
         store
             .change(|settings| {
                 keys = Keys::from_stored(&zyme_settings::tags::keys(settings));
-                answer = Some(edit(&mut keys));
+                made = made_of(settings);
+                answer = Some(edit(&mut keys, &mut made));
                 zyme_settings::tags::set_keys(settings, &keys.stored());
+                set_made(settings, &made);
             })
             .map_err(|err| format!("can't keep the tag keys in {}: {err}", store.file().display()))?;
         self.stamp = Stamp::of(store.file());
         self.keys = keys;
+        self.made = made;
         answer.ok_or_else(|| "the tag keys weren't changed".to_owned())
     }
 }

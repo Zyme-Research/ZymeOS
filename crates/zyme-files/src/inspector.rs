@@ -307,6 +307,35 @@ impl Inspector {
         Some((toggle, changed))
     }
 
+    /// Pictures dropped on a tag in TAGS ([397]): `tag` given to each, as
+    /// it's spelled there. How many didn't have it already; none when a
+    /// folder's tag file can't be read (said in `pane`'s error).
+    pub fn give_tag(&mut self, pane: &mut Browser, pictures: &[PathBuf], tag: &str) -> usize {
+        let folders = names_by_folder(pictures.iter().map(PathBuf::as_path), pane);
+        let mut lacking = 0;
+        {
+            let mut tagged = self.tagged.borrow_mut();
+            for (dir, names) in &folders {
+                match tagged.fresh(dir) {
+                    Ok(folder) => {
+                        lacking += names
+                            .iter()
+                            .filter(|name| !folder.of(name).iter().any(|known| tags::same(known, tag)))
+                            .count()
+                    }
+                    Err(err) => {
+                        pane.error = err;
+                        return 0;
+                    }
+                }
+            }
+        }
+        if lacking > 0 {
+            self.edit_folders(pane, folders, |tags, name| tags.add(name, tag));
+        }
+        lacking
+    }
+
     /// Adds a typed tag to every selected picture, spelled as it already is
     /// anywhere.
     pub fn add_tag(&mut self, pane: &mut Browser, typed: &str) {

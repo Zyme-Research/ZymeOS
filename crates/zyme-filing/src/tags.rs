@@ -21,6 +21,14 @@
 //!
 //! A tag matches without regard to case and keeps the spelling it was first
 //! given: `Paper` and `paper` are one tag, shown as whichever came first.
+//!
+//! A tag is renamed or deleted across folders at once ([397]):
+//! [`rename_everywhere`] and [`delete_everywhere`] rewrite each folder's
+//! file whole, and a folder that can't be read or written is reported in
+//! [`Rewritten`] and left as it was while the rest are done. Renaming onto
+//! a tag in use merges the two. A tag can be named before any picture has
+//! it ([`Made`]); those are the person's, not a folder's, so they're kept
+//! elsewhere (Files keeps them in `settings.json`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -176,6 +184,166 @@ impl FolderTags {
             tags.retain(|known| !same(known, tag));
         }
     }
+
+    /// Renames `from` to `to` on every picture here that has it ([397]),
+    /// in its place among the picture's tags. A picture that has `to`
+    /// already keeps it once, where it first was: the two tags merge. The
+    /// names of the pictures it changed.
+    pub fn rename_tag(&mut self, from: &str, to: &str) -> Vec<String> {
+        let mut changed = Vec::new();
+        for (name, tags) in &mut self.tags {
+            if !tags.iter().any(|known| same(known, from)) {
+                continue;
+            }
+            let mut renamed: Vec<String> = Vec::with_capacity(tags.len());
+            for tag in tags.drain(..) {
+                let tag = if same(&tag, from) { to.to_owned() } else { tag };
+                if !renamed.iter().any(|kept| same(kept, &tag)) {
+                    renamed.push(tag);
+                }
+            }
+            *tags = renamed;
+            changed.push(name.clone());
+        }
+        changed
+    }
+
+    /// Takes `tag` off every picture here that has it ([397]). The names of
+    /// the pictures it changed.
+    pub fn delete_tag(&mut self, tag: &str) -> Vec<String> {
+        let mut changed = Vec::new();
+        for (name, tags) in &mut self.tags {
+            let before = tags.len();
+            tags.retain(|known| !same(known, tag));
+            if tags.len() != before {
+                changed.push(name.clone());
+            }
+        }
+        changed
+    }
+}
+
+/// What rewriting a tag across folders did ([397]): how many pictures that
+/// still exist it changed, the folders whose tag file it wrote, and those
+/// it couldn't read or write, each with why. A folder that fails is left as
+/// it was and the rest are still done.
+#[derive(Debug, Default)]
+pub struct Rewritten {
+    pub pictures: usize,
+    pub written: Vec<PathBuf>,
+    pub failed: Vec<(PathBuf, Error)>,
+}
+
+/// Renames `from` to `to` in every folder of `dirs` (`~/Zyme`'s tree, for
+/// Files' TAGS): on every picture that has it, merging with `to` where a
+/// picture has both. Each folder's tag file is read as it is now and
+/// written whole, beside its place and renamed in ([`FolderTags::save`]);
+/// one that can't be read is never written over.
+pub fn rename_everywhere(dirs: &[PathBuf], from: &str, to: &str) -> Rewritten {
+    rewrite(dirs, |folder| folder.rename_tag(from, to))
+}
+
+/// Takes `tag` off every picture in every folder of `dirs`, as
+/// [`rename_everywhere`] writes them.
+pub fn delete_everywhere(dirs: &[PathBuf], tag: &str) -> Rewritten {
+    rewrite(dirs, |folder| folder.delete_tag(tag))
+}
+
+fn rewrite(dirs: &[PathBuf], edit: impl Fn(&mut FolderTags) -> Vec<String>) -> Rewritten {
+    let mut done = Rewritten::default();
+    for dir in dirs {
+        let mut folder = match FolderTags::load(dir) {
+            Ok(folder) => folder,
+            Err(err) => {
+                done.failed.push((dir.clone(), err));
+                continue;
+            }
+        };
+        let changed = edit(&mut folder);
+        if changed.is_empty() {
+            continue;
+        }
+        match folder.save(dir) {
+            Ok(()) => {
+                done.pictures += changed.iter().filter(|name| dir.join(name).exists()).count();
+                done.written.push(dir.clone());
+            }
+            Err(err) => done.failed.push((dir.clone(), err)),
+        }
+    }
+    done
+}
+
+/// The tags named in TAGS before any picture has them ([397]): New tag…
+/// makes one, and it's listed with a count of 0 until it's deleted, whether
+/// or not pictures have it since. The person's, not a folder's: Files keeps
+/// them beside the tag keys in `settings.json`. Each tag once, in any case,
+/// in the order made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Made {
+    names: Vec<String>,
+}
+
+impl Made {
+    /// The tags as stored. What isn't a tag, and a tag twice, are passed
+    /// over.
+    pub fn from_stored<S: AsRef<str>>(stored: &[S]) -> Made {
+        let mut made = Made::default();
+        for tag in stored {
+            if let Some(tag) = clean(tag.as_ref()) {
+                made.make(&tag);
+            }
+        }
+        made
+    }
+
+    /// The tags to store, in the order made.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Whether `tag` was made, in any case.
+    pub fn has(&self, tag: &str) -> bool {
+        self.names.iter().any(|made| same(made, tag))
+    }
+
+    /// Makes `tag`. False when it was made already.
+    pub fn make(&mut self, tag: &str) -> bool {
+        if self.has(tag) {
+            return false;
+        }
+        self.names.push(tag.to_owned());
+        true
+    }
+
+    /// A tag renamed: a made one keeps its place under the new name, or goes
+    /// into `to` where that was made too. True when it was made.
+    pub fn rename(&mut self, from: &str, to: &str) -> bool {
+        let Some(at) = self.names.iter().position(|made| same(made, from)) else { return false };
+        if !same(from, to) && self.has(to) {
+            self.names.remove(at);
+        } else {
+            self.names[at] = to.to_owned();
+        }
+        true
+    }
+
+    /// A tag deleted: it's made no longer. True when it was.
+    pub fn forget(&mut self, tag: &str) -> bool {
+        let before = self.names.len();
+        self.names.retain(|made| !same(made, tag));
+        self.names.len() != before
+    }
+}
+
+/// The sidebar's list with the made tags in it: each made tag no picture
+/// has, with a count of 0, in its place by name.
+pub fn with_made(listed: &[Listed], made: &Made) -> Vec<Listed> {
+    let mut all: BTreeMap<String, Listed> = listed.iter().map(|tag| (key(&tag.name), tag.clone())).collect();
+    for tag in made.names() {
+        all.entry(key(tag)).or_insert_with(|| Listed { name: tag.clone(), count: 0 });
+    }
+    all.into_values().collect()
 }
 
 /// Whether two tags are the same tag.
@@ -414,6 +582,151 @@ mod tests {
             [Listed { name: "blue".to_owned(), count: 1 }, Listed { name: first.to_owned(), count: 3 },]
         );
         assert_eq!(spelling.as_deref(), Some(first));
+    }
+
+    /// Three folders tagged: `one` and `two` have `paper` (one picture also
+    /// has `sky`), `three` has only `sky`.
+    fn three_folders(name: &str) -> [PathBuf; 3] {
+        let dirs =
+            [scratch(&format!("{name}-one")), scratch(&format!("{name}-two")), scratch(&format!("{name}-three"))];
+        let files: [(&str, &[&str]); 4] =
+            [("a.png", &["Paper", "blue"]), ("b.png", &["sky", "paper"]), ("c.png", &["PAPER"]), ("d.png", &["sky"])];
+        for (dir, picked) in dirs.iter().zip([&files[0..2], &files[2..3], &files[3..4]]) {
+            let mut tags = FolderTags::default();
+            for (file, given) in picked {
+                fs::write(dir.join(file), "x").expect("picture");
+                for tag in *given {
+                    tags.add(file, tag);
+                }
+            }
+            tags.save(dir).expect("save");
+        }
+        dirs
+    }
+
+    fn clean_up(dirs: &[PathBuf]) {
+        for dir in dirs {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_rename_reaches_every_folder_and_keeps_each_tags_place() {
+        let dirs = three_folders("rename");
+        let done = rename_everywhere(&dirs, "paper", "torn paper");
+        let loaded: Vec<FolderTags> = dirs.iter().map(|dir| FolderTags::load(dir).expect("load")).collect();
+        clean_up(&dirs);
+
+        assert_eq!(done.pictures, 3, "a, b and c, in two folders");
+        assert_eq!(done.written, dirs[..2], "the folder without it isn't written");
+        assert!(done.failed.is_empty());
+        assert_eq!(loaded[0].of("a.png"), ["torn paper", "blue"], "in its place");
+        assert_eq!(loaded[0].of("b.png"), ["sky", "torn paper"]);
+        assert_eq!(loaded[1].of("c.png"), ["torn paper"], "any spelling of it");
+        assert_eq!(loaded[2].of("d.png"), ["sky"]);
+    }
+
+    #[test]
+    fn a_rename_onto_a_tag_in_use_merges_them() {
+        let dirs = three_folders("merge");
+        let done = rename_everywhere(&dirs, "paper", "sky");
+        let loaded: Vec<FolderTags> = dirs.iter().map(|dir| FolderTags::load(dir).expect("load")).collect();
+        let mut index = Index::default();
+        for dir in &dirs {
+            index.reload(dir).expect("index");
+        }
+        let listed = index.listed();
+        clean_up(&dirs);
+
+        assert_eq!(done.pictures, 3);
+        assert_eq!(loaded[0].of("a.png"), ["sky", "blue"]);
+        assert_eq!(loaded[0].of("b.png"), ["sky"], "had both: kept once, where it first was");
+        assert_eq!(loaded[1].of("c.png"), ["sky"]);
+        assert_eq!(
+            listed,
+            [Listed { name: "blue".to_owned(), count: 1 }, Listed { name: "sky".to_owned(), count: 4 }],
+            "one tag now, on every picture either was on"
+        );
+
+        // Only a new spelling: the same tag, respelled everywhere.
+        let mut tags = FolderTags::default();
+        tags.add("e.png", "sky");
+        tags.add("e.png", "blue");
+        assert_eq!(tags.rename_tag("SKY", "Sky"), ["e.png"]);
+        assert_eq!(tags.of("e.png"), ["Sky", "blue"]);
+    }
+
+    #[test]
+    fn a_delete_takes_the_tag_off_every_folder() {
+        let dirs = three_folders("delete");
+        let done = delete_everywhere(&dirs, "Paper");
+        let loaded: Vec<FolderTags> = dirs.iter().map(|dir| FolderTags::load(dir).expect("load")).collect();
+        let two_has_file = dirs[1].join(FILE).exists();
+        clean_up(&dirs);
+
+        assert_eq!(done.pictures, 3);
+        assert_eq!(done.written, dirs[..2]);
+        assert_eq!(loaded[0].of("a.png"), ["blue"]);
+        assert_eq!(loaded[0].of("b.png"), ["sky"]);
+        assert!(loaded[1].of("c.png").is_empty());
+        assert!(!two_has_file, "a folder left with no tags has no tag file");
+        assert_eq!(loaded[2].of("d.png"), ["sky"], "untouched");
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_written_or_read_is_said_and_the_rest_still_done() {
+        let dirs = three_folders("failed");
+        // `one`'s tag file can't be written: where it's written first, beside
+        // its place, a folder stands (which even root can't write over).
+        let beside = dirs[0].join(format!(".{FILE}.{}.tmp", std::process::id()));
+        fs::create_dir_all(&beside).expect("in the way");
+        // `three`'s can't be read: a newer library wrote it.
+        fs::write(dirs[2].join(FILE), r#"{"zyme_library": 99, "tags": {"d.png": ["paper"]}}"#).expect("newer");
+
+        let done = rename_everywhere(&dirs, "paper", "card");
+        let loaded = [FolderTags::load(&dirs[0]).expect("one"), FolderTags::load(&dirs[1]).expect("two")];
+        let three = fs::read_to_string(dirs[2].join(FILE)).expect("three");
+        clean_up(&dirs);
+
+        assert_eq!(done.written, [dirs[1].clone()], "the rest still done");
+        assert_eq!(done.pictures, 1);
+        let failed: Vec<&PathBuf> = done.failed.iter().map(|(dir, _)| dir).collect();
+        assert_eq!(failed, [&dirs[0], &dirs[2]]);
+        assert!(matches!(done.failed[1].1, Error::Version(99)));
+        assert_eq!(loaded[0].of("a.png"), ["Paper", "blue"], "as it was");
+        assert_eq!(loaded[1].of("c.png"), ["card"]);
+        assert!(three.contains("\"paper\""), "never written over");
+    }
+
+    #[test]
+    fn made_tags_are_listed_until_deleted() {
+        let mut made = Made::from_stored(&["sky", "  ", "SKY", "paper"]);
+        assert_eq!(made.names(), ["sky", "paper"], "a tag once, what isn't a tag passed over");
+        assert!(!made.make("Sky"));
+        assert!(made.make("cloud"));
+
+        let listed = [Listed { name: "Paper".to_owned(), count: 2 }, Listed { name: "blue".to_owned(), count: 1 }];
+        assert_eq!(
+            with_made(&listed, &made),
+            [
+                Listed { name: "blue".to_owned(), count: 1 },
+                Listed { name: "cloud".to_owned(), count: 0 },
+                Listed { name: "Paper".to_owned(), count: 2 },
+                Listed { name: "sky".to_owned(), count: 0 },
+            ],
+            "in use, its count; made and unused, 0; in order by name"
+        );
+
+        // Renamed, it keeps its place; renamed onto another made tag, they're
+        // one; deleted, it's gone.
+        assert!(made.rename("CLOUD", "cumulus"));
+        assert_eq!(made.names(), ["sky", "paper", "cumulus"]);
+        assert!(made.rename("cumulus", "sky"));
+        assert_eq!(made.names(), ["sky", "paper"]);
+        assert!(!made.rename("never", "made"));
+        assert!(made.forget("PAPER"));
+        assert!(!made.forget("paper"));
+        assert_eq!(made.names(), ["sky"]);
     }
 
     #[test]

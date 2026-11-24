@@ -305,7 +305,7 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
         c.act(|b| b.start_prompt(prompt));
     });
     let c = ctx.clone();
-    app.on_prompt_accepted(move |text| c.act(|b| b.prompt_accepted(&text)));
+    app.on_prompt_accepted(move |text| c.with(|panes| panes.prompt_accepted(&text)));
     let c = ctx.clone();
     app.on_prompt_cancelled(move || c.act(|b| b.prompt = Prompt::Closed));
     let c = ctx.clone();
@@ -383,6 +383,12 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     app.on_clear_tag_key(move |tag| c.with(|panes| panes.clear_tag_key(&tag)));
     let c = ctx.clone();
     app.on_cancel_keying(move || c.with(|_| {}));
+    let c = ctx.clone();
+    app.on_new_tag(move || c.with(Panes::start_new_tag));
+    let c = ctx.clone();
+    app.on_rename_tag(move |tag| c.with(|panes| panes.start_rename_tag(&tag)));
+    let c = ctx.clone();
+    app.on_delete_tag(move |tag| c.with(|panes| panes.ask_delete_tag(&tag)));
     let c = ctx.clone();
     app.on_tag_key(move |key, pane, index| {
         let hovered = usize::try_from(pane).ok().zip(usize::try_from(index).ok());

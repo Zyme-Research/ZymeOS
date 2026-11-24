@@ -115,6 +115,14 @@
 //! folder, and the inspector's "show in folder" goes to a picture's own.
 //! Not while picking or saving.
 //!
+//! TAGS makes, renames and deletes tags itself ([397]): New tag… names one
+//! before any picture has it (kept beside the tag keys, listed at 0 until
+//! deleted); Rename and Delete rewrite every folder's tag file in
+//! `~/Zyme`'s tree (`zyme_filing::tags::rename_everywhere`, renaming onto a
+//! tag in use merging the two, asked first; Delete asked first, saying how
+//! many pictures have it), a tag's key following it; and pictures dragged
+//! onto a tag are given it.
+//!
 //! The number keys tag ([`keyed`], [396]): a tag's right-click menu in TAGS
 //! gives it a key, 1–9 or 0 (Set key…, then the number; Clear key), shown
 //! beside its name, and that key pressed alone puts the tag on the large
@@ -193,6 +201,7 @@ use zyme_filing::listing::{self, Column, Entry, Stamp};
 use zyme_filing::look;
 use zyme_filing::ops::{self, Paste, TrashItem};
 use zyme_filing::tag_keys::{self, Toggle};
+use zyme_filing::tags::{self, Listed};
 use zyme_thumbs::{self as thumbs, RgbaImage, Thumbnailer};
 
 #[cfg(test)]

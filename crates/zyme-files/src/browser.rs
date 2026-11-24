@@ -13,6 +13,12 @@ pub(crate) enum Ask {
     /// Pull this many into the open folder, a hidden one. Answered by
     /// [`Panes`], which has the pull.
     Pull(u32),
+    /// Take this tag off every picture that has it, so many of them
+    /// ([397]). Answered by [`Panes`], which has the tags.
+    DeleteTag { tag: String, pictures: usize },
+    /// Rename this tag to one in use, merging the two ([397]). Answered by
+    /// [`Panes`].
+    MergeTag { from: String, into: String },
 }
 
 /// What a picker is choosing.
@@ -144,19 +150,26 @@ pub(crate) struct Browser {
     pub(crate) top: i32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Prompt {
     Closed,
     Rename,
     NewFolder,
+    /// A tag named in TAGS before any picture has it ([397]). Answered by
+    /// [`Panes`], as the next two are.
+    NewTag,
+    /// This tag, renamed everywhere ([397]).
+    RenameTag(String),
 }
 
 impl Prompt {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Prompt::Closed => "",
             Prompt::Rename => "rename",
             Prompt::NewFolder => "new folder",
+            Prompt::NewTag => "new tag",
+            Prompt::RenameTag(_) => "rename tag",
         }
     }
 }
@@ -381,6 +394,43 @@ impl Browser {
         self.grid = true;
         self.opened();
         true
+    }
+
+    /// Tag `from` was renamed to `to`, or deleted with `None` ([397]). Its
+    /// view, if this pane shows it, follows to the new name, and so does
+    /// the way back to it; deleted, the pane goes to the folder it was
+    /// opened from (else `~/Zyme`), and the way back to it goes.
+    pub(crate) fn tag_renamed(&mut self, from: &str, to: Option<&str>) {
+        let was = |location: &Location| matches!(location, Location::Tag(tag) if tags::same(tag, from));
+        match to {
+            Some(to) => {
+                for location in self.back.iter_mut().chain(self.forward.iter_mut()) {
+                    if was(location) {
+                        *location = Location::Tag(to.to_owned());
+                    }
+                }
+            }
+            None => {
+                self.back.retain(|location| !was(location));
+                self.forward.retain(|location| !was(location));
+            }
+        }
+        if !self.tag.as_deref().is_some_and(|tag| tags::same(tag, from)) {
+            return;
+        }
+        match to {
+            Some(to) => {
+                self.tag = Some(to.to_owned());
+                self.reload(None);
+            }
+            None => {
+                let dir =
+                    Some(self.dir.clone()).filter(|dir| !dir.as_os_str().is_empty()).or_else(|| self.zyme.clone());
+                if let Some(dir) = dir {
+                    self.open_dir(&dir, false);
+                }
+            }
+        }
     }
 
     /// Every existing picture in `~/Zyme`'s tree tagged `tag`.
@@ -928,8 +978,9 @@ impl Browser {
         if self.in_trash || (prompt == Prompt::NewFolder && self.tag.is_some()) {
             return;
         }
-        let text = match prompt {
-            Prompt::Closed => String::new(),
+        let text = match &prompt {
+            Prompt::Closed | Prompt::NewTag => String::new(),
+            Prompt::RenameTag(tag) => tag.clone(),
             Prompt::Rename => {
                 match self.single_selection().and_then(|path| self.entry(&path).map(|e| e.name.clone())) {
                     Some(name) => name,
@@ -947,7 +998,7 @@ impl Browser {
 
     pub(crate) fn prompt_accepted(&mut self, text: &str) {
         let done = match self.prompt {
-            Prompt::Closed => return,
+            Prompt::Closed | Prompt::NewTag | Prompt::RenameTag(_) => return,
             Prompt::Rename => match self.single_selection() {
                 Some(path) => ops::rename(&path, text),
                 None => Err("select one thing to rename".to_owned()),
@@ -1120,6 +1171,15 @@ impl Browser {
                 ),
                 "pull anyway",
             ),
+            Some(Ask::DeleteTag { tag, pictures }) => {
+                let carried = match pictures {
+                    0 => "No picture has it.".to_owned(),
+                    1 => "1 picture has it.".to_owned(),
+                    n => format!("{n} pictures have it."),
+                };
+                (format!("Delete the tag {tag}? {carried}"), "delete tag")
+            }
+            Some(Ask::MergeTag { from, into }) => (format!("{into} is already a tag. Merge {from} into it?"), "merge"),
         }
     }
 
@@ -1127,7 +1187,7 @@ impl Browser {
     pub(crate) fn confirmed(&mut self) {
         match self.asking.take() {
             // The pull is the window's: `Panes::confirmed` starts it.
-            None | Some(Ask::Pull(_)) => return,
+            None | Some(Ask::Pull(_) | Ask::DeleteTag { .. } | Ask::MergeTag { .. }) => return,
             Some(Ask::DeleteForever(paths)) => {
                 let items = self.selected_trashed(&paths);
                 let n = items.len();
