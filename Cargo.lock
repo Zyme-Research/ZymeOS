@@ -7325,7 +7325,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -7349,7 +7349,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-brush"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "png",
  "serde",
@@ -7377,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.46.0"
+version = "0.47.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7645,7 +7645,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-promise"
-version = "0.34.0"
+version = "0.35.0"
 dependencies = [
  "futures-channel",
  "i-slint-backend-testing",
@@ -7788,7 +7788,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.56.1"
+version = "0.57.0"
 dependencies = [
  "dirs",
  "fastrand",

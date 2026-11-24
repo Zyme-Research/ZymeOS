@@ -1,0 +1,11 @@
+{
+  "dynamics": 1,
+  "spacing": 0.1,
+  "flow": 1.0,
+  "angle": 0.0,
+  "angle_jitter": 0.0,
+  "follow": false,
+  "size_jitter": 0.0,
+  "scatter": 0.0,
+  "flow_jitter": 0.0
+}

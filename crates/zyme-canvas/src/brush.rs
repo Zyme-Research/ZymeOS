@@ -482,8 +482,9 @@ pub struct Settings {
 
 /// A revealing brush's dynamics ([286]), each dab's own: all off to start,
 /// when a stroke is a plain one at its spacing. Photoshop's classic brush
-/// settings; plain numbers a tool keeps, never part of a brush
-/// (`core/brush-format.md` §2).
+/// settings. A tool takes them, with its spacing and flow, from its tip's
+/// preset or the session's tweak of it (`tips`, [398];
+/// `core/brush-format.md` §2).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dynamics {
     /// A mask tip's turn, in degrees anticlockwise, 0–359. Round has no

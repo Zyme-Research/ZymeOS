@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-23 — dynamics belong to the brush
+
+*The author's ruling of 23 November 2026, carried out by [398] (#689). Replaces two [decided] lines of `core/brush-format.md` §2 (13 October 2026): "How brushes are used differs across apps … Nothing in the format describes them" and "No usage hints". Replaces [286]'s each tool's spacing, flow and dynamics kept in the app's settings file.*
+
+- **[decided]** **A brush carries a preset of its dynamics:** its spacing, flow and each dynamic, in the `.zb`'s own `dynamics.json` (`zyme_brush::Preset`, versioned on its own), never a size. A brush without one is valid and reads as the plain defaults. *Spacing, flow, turn, size and scatter were designed with no memory of which brush they belong to, so a brush made to be laid loose and turned came out as a plain stroke in every app until set by hand, every time.* → `core/brush-format.md`
+- **[decided]** **Choosing a brush in Z or Promise (any app on `zyme-canvas`'s tips) sets the tool to its preset; a change in the panel is that brush's for the session only,** still there after another brush and back, forgotten at quit, and put back by Back to preset. **Nothing an app does writes to the `.zb`.** The app keeps only which tip each tool has. Authoring a preset is the brush designer's ([399]). → `core/canvas.md`, `apps/z.md`, `apps/promise.md`
+- What stays: **a brush is still a mask**, an app may ignore the preset, and what a brush *does* (erase, reveal, blur) is still each tool's.
+
+---
+
 ## 2026-11-23 — the taskbar shows one cell for each window; Move does nothing without handles
 
 *Two author rulings of 23 November 2026, from a booted session. [391] (#678) replaces the 13 October 2026 line "One cell per app" and [307]'s single shared cell for a pinned app's further windows. [385] (#672) extends [129] (#212).*

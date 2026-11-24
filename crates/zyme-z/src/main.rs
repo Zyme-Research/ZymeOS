@@ -552,10 +552,19 @@ impl Studio {
     }
 
     /// Every tool that takes a tip has the one `brushes` keeps for it, and
-    /// its spacing ([185]), flow and dynamics ([286]).
+    /// that brush's spacing, flow and dynamics ([286]): its preset, or the
+    /// session's tweak of it ([398]).
     fn apply_tips(&mut self) {
         for tool in brushes::TOOLS {
             self.canvas.set_tip(tool, self.brushes.tip(tool));
+        }
+        self.apply_dynamics();
+    }
+
+    /// Every tool that takes a tip has its brush's spacing, flow and
+    /// dynamics, as the session has them now ([398]).
+    fn apply_dynamics(&mut self) {
+        for tool in brushes::TOOLS {
             self.brushes.apply(tool, self.canvas.settings_of_mut(tool));
         }
     }
@@ -587,12 +596,26 @@ impl Studio {
     }
 
     /// Spacing or one of the brush settings panel's let go: the tool in
-    /// hand's spacing, flow and dynamics are kept in `z.json`.
-    fn keep_brush(&mut self) {
+    /// hand's spacing, flow and dynamics are its brush's for the rest of
+    /// the session ([398]), every tool with that brush taking them. Never
+    /// written: not to the brush, not to `z.json`. True if the brush is
+    /// now tweaked.
+    fn keep_brush(&mut self) -> bool {
         let (tool, settings) = (self.canvas.tool(), self.canvas.settings());
-        if let Err(e) = self.brushes.keep(tool, &settings) {
-            self.status = format!("Couldn't keep the brush's settings: {e}");
+        self.brushes.keep(tool, &settings);
+        self.apply_dynamics();
+        self.brushes.tweaked(tool)
+    }
+
+    /// The brush settings panel's Back to preset ([398]): the tool in
+    /// hand's brush loses the session's tweak, and every tool with it
+    /// has its preset again. True if there was one.
+    fn brush_to_preset(&mut self) -> bool {
+        let reset = self.brushes.reset(self.canvas.tool());
+        if reset {
+            self.apply_dynamics();
         }
+        reset
     }
 
     /// The picker's shape `index` is the one the Shape tool drags out (and
@@ -2236,6 +2259,7 @@ fn show_tips(app: &App, studio: &Studio) {
     app.set_tip_name(brushes.name(tool).into());
     app.set_mask_tip(studio.canvas.tip().is_some());
     show_brush(app, &studio.canvas.settings());
+    app.global::<ZBrush>().set_tweaked(brushes.tweaked(tool));
 }
 
 /// The Brushes menu's callbacks ([185]).
@@ -2274,8 +2298,23 @@ fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
         });
     }
     {
-        let studio = Rc::clone(studio);
-        app.on_brush_released(move || studio.borrow_mut().keep_brush());
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_brush_released(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let tweaked = studio.borrow_mut().keep_brush();
+            app.global::<ZBrush>().set_tweaked(tweaked);
+        });
+    }
+    {
+        // Back to preset ([398]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.global::<ZBrush>().on_to_preset(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            if s.brush_to_preset() {
+                show(&app, &mut s);
+            }
+        });
     }
 }
 

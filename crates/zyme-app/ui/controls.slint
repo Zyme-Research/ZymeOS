@@ -1878,8 +1878,13 @@ export component ZBrushesMenu inherits TouchArea {
 // jitters in %, the angle in degrees. One global, so the options bar's
 // Spacing, the panel below and the app's Rust (`zyme_canvas::brush_glue!`,
 // which fills it from the tool's settings and reads it back) can't hold
-// different numbers. An app exports it beside `CanvasState`.
+// different numbers. An app exports it beside `CanvasState`. The numbers
+// are the brush in hand's ([398]): its preset, or the session's tweak of it
+// (`tweaked`), which the panel's Back to preset (`to-preset`, the app's
+// `Brushes::reset`) puts back.
 export global ZBrush {
+    in-out property <bool> tweaked;
+    callback to-preset();
     in-out property <float> spacing: 10;
     in-out property <float> flow: 100;
     in-out property <float> angle;
@@ -1908,10 +1913,12 @@ component BrushSlider inherits ZSlider {
 // window, its panel at `menu-x` under the options bar (`menu-y`), beside
 // the Brushes menu: Flow, then the dynamics as plain sliders (Size
 // jitter, Scatter, Flow jitter; Angle, Angle jitter and Follow stroke,
-// which grey with Round, a tip with no angle), and Reset, which puts
-// Flow back to full and every dynamic off. It works `ZBrush`; a value
-// moved is `changed`, a slider let go or a button pressed `released`
-// (the app keeps the settings then). A press outside it is `closed`.
+// which grey with Round, a tip with no angle), and Back to preset
+// ([398]), which puts back the spacing, flow and dynamics the brush's own
+// file holds, greyed while there's no tweak this session to undo. It
+// works `ZBrush`; a value moved is `changed`, a slider let go or a button
+// pressed `released` (the app keeps the session's tweak then; nothing is
+// written to the brush). A press outside it is `closed`.
 export component ZBrushSettings inherits TouchArea {
     // The tip in hand is a mask: it has an angle to turn.
     in property <bool> mask-tip;
@@ -2018,19 +2025,14 @@ export component ZBrushSettings inherits TouchArea {
             HorizontalLayout {
                 alignment: start;
                 ZButton {
-                    text: "Reset";
+                    text: "Back to preset";
+                    enabled: ZBrush.tweaked;
                     clicked => {
-                        ZBrush.flow = 100;
-                        ZBrush.size-jitter = 0;
-                        ZBrush.scatter = 0;
-                        ZBrush.flow-jitter = 0;
-                        ZBrush.angle = 0;
-                        ZBrush.angle-jitter = 0;
-                        ZBrush.follow = false;
-                        root.changed();
-                        root.released();
+                        if ZBrush.tweaked {
+                            ZBrush.to-preset();
+                        }
                     }
-                    changed hovered => { root.hover(self.hovered, "Full flow and every dynamic off: a plain stroke", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    changed hovered => { root.hover(self.hovered, ZBrush.tweaked ? "This brush's own spacing, flow and dynamics, as its file holds them" : "This brush is at its preset", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                 }
             }
         }

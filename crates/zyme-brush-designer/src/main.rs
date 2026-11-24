@@ -604,8 +604,9 @@ mod tests {
         zyme_brush::bundles(&Path::new(env!("CARGO_MANIFEST_DIR")).join("brushes"))
     }
 
-    /// Every shipped bundle loads, its manifest matches its mask, and its
-    /// recipe reads back at the same size, so it can be reopened here.
+    /// Every shipped bundle loads, its manifest matches its mask, its
+    /// recipe reads back at the same size, so it can be reopened here, and
+    /// its preset is the plain defaults.
     #[test]
     fn shipped_brushes_load() {
         let bundles = shipped();
@@ -619,6 +620,10 @@ mod tests {
             let recipe: Recipe =
                 serde_json::from_str(&fs::read_to_string(bundle.join(RECIPE)).expect("recipe")).expect("parses");
             assert_eq!((recipe.width, recipe.height), (manifest.width, manifest.height));
+            // Each has a dynamics preset at the plain defaults ([398]),
+            // so nothing changes until a brush is given its own.
+            let preset = zyme_brush::load_preset(&bundle).unwrap_or_else(|e| panic!("{}: {e}", bundle.display()));
+            assert_eq!(preset, Some(zyme_brush::Preset::default()), "{}", manifest.name);
         }
     }
 
