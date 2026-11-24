@@ -237,7 +237,6 @@ macro_rules! canvas_glue {
             let state = app.global::<CanvasState>();
             let kind = $crate::Tool::kind(canvas.tool());
             state.set_brush(kind.sized());
-            state.set_largest(kind.largest());
             state.set_selector(kind.makes_selection());
             state.set_size(canvas.settings().size);
             show_clip(app, canvas);

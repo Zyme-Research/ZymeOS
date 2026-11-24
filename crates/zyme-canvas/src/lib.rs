@@ -121,9 +121,7 @@ pub mod transform;
 pub mod view;
 pub(crate) mod warp;
 
-pub use brush::{
-    Dynamics, MAX_SCATTER, MAX_SIZE, MAX_SPACING, MIN_FLOW, MIN_SIZE, MIN_SPACING, SMUDGE_MAX_SIZE, SPACING, Settings,
-};
+pub use brush::{Dynamics, MAX_SCATTER, MAX_SIZE, MAX_SPACING, MIN_FLOW, MIN_SIZE, MIN_SPACING, SPACING, Settings};
 pub use canvas::{Canvas, Moved, Pressed};
 pub use history::Cap;
 pub use keys::SelectKey;

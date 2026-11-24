@@ -4,7 +4,7 @@ A brush that picks the picture up and drags it along, like a finger through wet 
 
 ## Options
 
-- **Size**: the brush, 6 to 500 screen pixels (Smudge stops lower than the other brushes, which go to 1000: past 500 it can't keep up on a large canvas).
+- **Size**: the brush, 6 to 500 screen pixels.
 - **Softness**: how gently the edge of the brush fades.
 - **Strength**: how far each dab carries what it picked up.
 

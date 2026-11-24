@@ -235,8 +235,8 @@ export component ZSlider inherits Rectangle {
     in property <float> origin: root.minimum;
     // The track's travel to the value: 1 is linear; above it the value
     // runs as the travel to that power, so the small end gets more of the
-    // track ([400]: a brush's Size, 6–1000, at 2 puts 6–100 in its first
-    // third and 6–300 in about half).
+    // track ([400]: a brush's Size, 6–500, at 2 puts 6–100 in its first
+    // 44% and 6–300 in its first 77%; linear, 6–100 would be a fifth).
     in property <float> curve: 1;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.

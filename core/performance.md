@@ -70,7 +70,7 @@ And the tools (#302):
 
 **The log's columns:** `time_ms` (since launch), `action` (what was under way: `blur`, `erase`, `smudge`, `move`, `resize`, `turn`, `warp`, `pan`, `brush size`, or `press …` / `release …`), `events` (pointer moves since the last row), then milliseconds: `stamp` (the pointer's moves, which stamp a brush or move a layer, and a press's or release's own work), `preview` (a warp's, resize's, turn's or Quick's preview), `flatten`, `paint` (the view sampled from the flattened canvas and its halvings, brought up to date first), `hand` (the image set on the window), `work` (their sum) and `interval` (since the previous row). One row per drawn frame (a pan's too, since [178]: it samples the view again) and per press and release. During a drag shown as an overlay ([179]), `preview` is the moving layers drawn at the view's pixels (and, at the press, the pictures of what's below and above), `flatten` their composite at the view's size and `paint` laying it on white; the release's row has the one full-resolution flatten. A redraw outside them (a key's, an undo's) lands in the next row. Slint's Qt backend converts the image only when it paints, so that cost shows in `interval`, not `hand`. The timings live in `zyme_canvas::perf`.
 
-**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move, and Blur and Erase again with a mask tip ([185]: a 512² mask of noise, the designer's size, at the same brush sizes; "Blur tip", "Erase tip"), every one at its default spacing, 10% of the size since [286] (`ZYME_BENCH_SPACING=1` runs them all at another, in %: how the 1% end is measured); "Erase big" ([286]), Erase at 300 px on screen (the Size slider's top until [400]) and full softness; the "1000" rows ([400]), Blur, Noise, Erase and Smudge at the largest size, 1000 px on screen, and Blur and Erase again with the mask tip there ("Blur tip 1000", "Erase tip 1000"; `ZYME_BENCH_SIZE` runs them at another size, in screen px: how a lower cap is measured); Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
+**The benchmark's gestures** (`crates/zyme-z/src/perf.rs`): a stroke of each brush that works pixels (Blur, Noise, Erase, Smudge) across the middle 70% of the canvas and back, about 10 screen px a move, and Blur and Erase again with a mask tip ([185]: a 512² mask of noise, the designer's size, at the same brush sizes; "Blur tip", "Erase tip"), every one at its default spacing, 10% of the size since [286] (`ZYME_BENCH_SPACING=1` runs them all at another, in %: how the 1% end is measured); "Erase big" ([286]), Erase at 300 px on screen (the Size slider's top until [400]) and full softness; the "top" rows ([400]), Blur, Noise, Erase and Smudge at the largest size (`MAX_SIZE`, 500 px on screen), and Blur and Erase again with the mask tip there ("Blur tip top", "Erase tip top"; `ZYME_BENCH_SIZE` runs them at another size, in screen px, up to 1000: how the cap was measured); Move dragging the layer by a fifth; Resize dragging its bottom right corner a quarter in; a pan of 400 px (Space held). Each gesture is a press, 120 moves and a release, through the same `CanvasState` callbacks the view calls, on a fresh document: one opaque layer of noise, 2048² and 4096², each plain and with an HSL adjustment on the layer (which a brush's press bakes in, [172]). The window is 1600 × 1000, the canvas fitted. A 1 ms timer sends one move a tick, as `frame_times_at_4096` does, so a move's gap is its whole cost: stamping and, for the move a paced frame falls on, Z's frame, the handoff and the backend's paint. Columns: the press and the release (ms, the handlers' own time), the gap's p50 / p95 / max, Z's own work per timing row (p50 / p95; a move that stamps nothing draws no frame, so a brush's gap p50 can sit below it), and whether p95 is within 16.7 ms.
 
 ### Dev box, offscreen
 
@@ -222,28 +222,37 @@ Read: nothing gains beyond the spread. LTO's one steady edge is Smudge's Z p50, 
 
 ### The largest size ([400], #691)
 
-`zyme-z 0.57.1` (this build), release, Qt offscreen, **not the reference machine**: the same dev box as above, AMD Ryzen 9 3900X, 12 cores, 24 threads, 24 November 2026, other agents' builds running beside it (a load of 2–6, one run at 14). Each cell is the median of three runs at 1000 px; Smudge at 500 px is two runs (`ZYME_BENCH_SIZE=500`). 4096², the canvas fitted at 20%, so 1000 screen px is a dab 5000 canvas px across: wider than the canvas, every dab works all 16.7 M of its pixels, and a dab falls every tenth move (500 px apart at 10%, the bench's moves 50 canvas px). Milliseconds.
+**500 px, by the author's ruling of 24 November 2026, not by rule 1.** He asked for 1000 (a texture tip that large works as a stamp), saw it measured and ruled it too heavy, then chose 500, knowing the cost, over 300, the largest size at which every brush held 60 fps here. One top for every brush, Smudge included. **At the top sizes on the largest canvas, rules 1 and 6 are knowingly exceeded, not met:** on a fitted 4096² canvas on the dev box, only Erase holds 60 fps at 500 (p95 15.1–15.3 ms); the others run at about 19–32 ms a move (Noise 19–20, Erase tip 21, Smudge 25, Blur 26–27, Blur tip 31–32, the nearest to 30 fps), and the presses are 23–103 ms. 1000 was measured (the last column) and is why the top isn't higher: Smudge 69 ms a move, presses up to 277 ms.
 
-| Gesture | Document | Press | p95 | Max | Z p95 | Release | 60 fps | 30 fps |
-|---|---|---|---|---|---|---|---|---|
-| Blur 1000 | 4096² plain | 149.5 | 30.1 | 45.8 | 64.5 | 48.5 | no | yes |
-| Noise 1000 | 4096² plain | 73.9 | 28.4 | 36.8 | 53.1 | 48.7 | no | yes |
-| Erase 1000 | 4096² plain | 50.8 | 24.6 | 26.9 | 46.7 | 47.1 | no | yes |
-| Smudge 1000 | 4096² plain | 265.8 | 68.8 | 96.7 | 92.6 | 74.3 | no | no |
-| Smudge 500 | 4096² plain | 99.0 / 101.8 | 24.5 / 24.6 | 33.4 / 32.1 | 31.9 / 31.7 | 45.1 / 43.9 | no | yes |
-| Blur tip 1000 | 4096² plain | 227.6 | 42.2 | 58.4 | 79.2 | 48.9 | no | no |
-| Erase tip 1000 | 4096² plain | 146.7 | 35.2 | 39.6 | 59.4 | 45.7 | no | no |
-| Blur 1000 | 4096² HSL | 134.2 | 30.3 | 47.3 | 64.3 | 26.8 | no | yes |
-| Noise 1000 | 4096² HSL | 62.1 | 28.6 | 35.2 | 54.1 | 27.0 | no | yes |
-| Erase 1000 | 4096² HSL | 58.8 | 26.9 | 36.8 | 59.8 | 26.3 | no | yes |
-| Smudge 1000 | 4096² HSL | 277.1 | 69.6 | 93.8 | 90.1 | 46.0 | no | no |
-| Smudge 500 | 4096² HSL | 105.1 / 105.2 | 26.6 / 24.6 | 38.1 / 38.1 | 44.4 / 34.7 | 37.3 / 33.9 | no | yes |
-| Blur tip 1000 | 4096² HSL | 224.1 | 39.5 | 57.6 | 76.8 | 27.0 | no | no |
-| Erase tip 1000 | 4096² HSL | 145.9 | 33.5 | 39.4 | 58.2 | 26.1 | no | no |
+**Smaller canvases are comfortable.** At 2048² fitted (39%; three runs at 500) every brush holds 60 fps at 500: p95 6.8–12.2 ms (Blur tip the most), presses 8–30 ms; at 1000 there, every brush but Smudge (21 ms) held it. At 100% zoom a dab is a fifth of the canvas pixels it is at a 4096² fit, so the worst case is a large canvas zoomed out.
 
-**The line used: 30 fps, a move's p95 within 33 ms at 4096² fitted.** No brush holds rule 1's 60 fps at 1000 px there; the cap is set where a brush stops holding half of it, so a brush is still drawn with rather than waited on. By that line **Smudge alone keeps a lower top, 500 px** (`SMUDGE_MAX_SIZE`): at 1000 its moves' p95 is 69 ms (14 fps) and its press 266–277 ms; at 600 p95 34.4 and 34.6 (two runs), at 500 24.5–26.6, at 450 24.5–24.9. Blur, Noise and Erase go to 1000 (p95 25–30 ms). **The mask tips miss the line by a few ms and are not capped:** Blur tip 1000's p95 is 40–42 ms, Erase tip's 34–35, because a tip that size is the reason for the ruling (a texture as a stamp) and a cap would be per brush, taking the round brush down with it; it is said here rather than hidden, and the author's to overrule. *Every 1000 px press breaks rule 6* (nothing heavy at the press): 50–150 ms round, 135–240 ms with a tip (the first dab over the whole canvas, Blur's every tile blurred, and a tip's 5000² table scaled), against 12–17 ms at 300.
+`zyme-z --bench` with `ZYME_BENCH_SIZE` (the "top" rows, which run at `MAX_SIZE`, at that size), release, Qt offscreen, **not the reference machine**: the dev box, AMD Ryzen 9 3900X, 12 cores, 24 threads, 24 November 2026, nothing else building (a load average of 1.0 before the runs and 2–6 during them, the bench's own threads). 4096² fitted at 20%; each cell the median of three runs; the 1000 column is three runs of `zyme-z 0.57.1` the same day, under other agents' builds (a load of 2–6, one run at 14). Bold: within rule 1's 16.7 ms on both documents.
 
-**Only zoomed out on a large canvas.** The cost is a dab's canvas pixels, so it follows the zoom: at 2048² fitted (39%, a dab 2560 px across; one run) every 1000 px brush but Smudge holds 60 fps, p95 9.3–14.8 ms, presses 17.5–60.5 ms, Smudge's p95 21 (its press 89–95); at 100% a 1000 px dab is 1000 canvas px, smaller than Erase big's 1500 at the fit. Past about 820 screen px on a fitted 4096² canvas the dab covers the whole canvas and costs no more. *On the Surface, 4 cores and each perhaps 2–3× slower, the 1000 px rows at 4096² should be expected under 30 fps; its run decides whether the round brushes' top stays at 1000.*
+**p95 per move**, plain / HSL, ms:
+
+| Brush | 200 | 250 | 300 | 350 | 400 | 500 | 600 | 750 | 1000 |
+|---|---|---|---|---|---|---|---|---|---|
+| Blur | **10.3 / 10.1** | **11.2 / 11.2** | **13.5 / 13.5** | **15.2 / 15.0** | 17.8 / 17.4 | 26.1 / 26.9 | 37.0 / 36.7 | 29.0 / 28.9 | 30.1 / 30.3 |
+| Noise | **8.1 / 8.1** | **9.6 / 9.2** | **11.2 / 11.0** | **12.3 / 12.0** | **14.5 / 14.4** | 19.6 / 18.7 | 33.2 / 32.5 | 26.5 / 26.4 | 28.4 / 28.6 |
+| Erase | **6.9 / 6.9** | **7.3 / 7.4** | **9.9 / 10.1** | **10.4 / 10.8** | **11.5 / 12.3** | **15.1 / 15.3** | 28.3 / 30.3 | 21.5 / 21.5 | 24.6 / 26.9 |
+| Smudge | **11.2 / 11.5** | **9.9 / 10.5** | **13.4 / 13.6** | 17.2 / 17.4 | 21.7 / 21.6 | 24.6 / 24.7 | 33.3 / 33.8 | 48.2 / 47.4 | 68.8 / 69.6 |
+| Blur tip | **11.8 / 11.3** | **12.3 / 12.5** | **15.9 / 15.8** | 17.3 / 17.5 | 21.0 / 21.1 | 30.8 / 32.0 | 45.7 / 44.9 | 40.3 / 40.4 | 42.2 / 39.5 |
+| Erase tip | **8.2 / 8.2** | **9.5 / 9.6** | **12.3 / 12.2** | **13.3 / 13.1** | **15.4 / 15.6** | 20.9 / 20.9 | 37.9 / 35.7 | 32.2 / 30.3 | 35.2 / 33.5 |
+
+**press**, plain / HSL, ms:
+
+| Brush | 200 | 250 | 300 | 350 | 400 | 500 | 600 | 750 | 1000 |
+|---|---|---|---|---|---|---|---|---|---|
+| Blur | 18.3 / 15.8 | 22.1 / 22.5 | 30.9 / 26.6 | 31.8 / 36.4 | 42.2 / 38.7 | 59.1 / 54.3 | 79.2 / 73.0 | 110.5 / 104.0 | 149.5 / 134.2 |
+| Noise | 11.3 / 13.3 | 14.5 / 14.0 | 17.6 / 16.4 | 18.5 / 18.8 | 23.6 / 26.7 | 36.3 / 28.9 | 37.8 / 40.3 | 54.9 / 50.6 | 73.9 / 62.1 |
+| Erase | 10.4 / 10.0 | 10.7 / 12.8 | 15.1 / 14.0 | 15.6 / 18.0 | 18.2 / 23.3 | 22.8 / 25.3 | 29.5 / 30.8 | 38.8 / 41.8 | 50.8 / 58.8 |
+| Smudge | 20.2 / 22.6 | 31.4 / 31.7 | 37.6 / 47.6 | 54.2 / 55.5 | 73.6 / 75.4 | 95.4 / 102.8 | 124.6 / 136.3 | 170.4 / 184.5 | 265.8 / 277.1 |
+| Blur tip | 22.2 / 21.8 | 28.6 / 30.9 | 36.2 / 36.8 | 45.3 / 45.9 | 55.5 / 61.0 | 79.4 / 82.1 | 106.8 / 114.8 | 155.0 / 153.7 | 227.6 / 224.1 |
+| Erase tip | 18.1 / 17.3 | 21.0 / 20.3 | 24.0 / 28.6 | 27.3 / 31.9 | 34.6 / 39.0 | 47.8 / 51.8 | 66.8 / 67.3 | 89.8 / 88.3 | 146.7 / 145.9 |
+
+Read: a move's cost follows the dab's canvas pixels, so the size squared, until about 820 px on screen, where the dab (5 canvas pixels to a screen pixel at 20%) is wider than the 4096² canvas and every dab works all of it. A dab falls every few moves (10% spacing; the bench's moves are 50 canvas px), so past about 600 the p95 counts fewer of the moves that lay one and falls below the dab's own cost (Blur's max is 135 ms at 750); the max column in the bench's tables is the dab. At 350 Blur tip (17.3–17.5 ms) and Smudge (17.2–17.4) miss rule 1, at 400 Blur too (17.4–17.8), so 300 is where every brush held it.
+
+**The press at 300 predates this issue** and was unmeasured until now: Erase's is 14–15 ms, as Erase big's 12–17 at 300 before [400], and Noise's 16–18, but Blur's 27–31, Erase tip's 24–29, Blur tip's 36–37 and Smudge's 38–48 ms are past rule 6. The slider went to 300 before [400] too; the bench had only run those brushes at their opening sizes (45–115 px, presses 4–17 ms). *On the Surface, 4 cores and each perhaps 2–3× slower, every brush but perhaps Erase should be expected under 60 fps at 500 on a fitted 4096² canvas, and Blur tip under 30.*
 
 ### Surface Laptop 3
 
@@ -284,7 +293,7 @@ The table later issues update: a gesture's line changes when an issue moves it.
 | Brush strokes with a mask tip (Blur, Erase) | not measured | 5–9 ms at 10% (was 4–8 at 25%), 5–11 at 1%; press 8–17 ms | Blur tip's press, 13–17 ms: its first tiles blurred and the tip scaled | [286] #500 |
 | The largest soft brush (Erase, 300 px on screen) | not measured | 10 ms at 10%, 15.3–15.9 at 1%; press 12–15 ms | 1% spacing: 0.8 ms of room on the dev box, so the Surface is expected to miss it | [286] #500 |
 | Smudge | not measured | 10–12 ms (was 27); press 6–10 ms | — (its dabs, four times as many, on threads) | [180] #305 |
-| The largest size (1000 px; Smudge 500) | not measured | 25–30 ms round (Smudge 25–27 at 500), 34–42 with a mask tip; press 50–277 ms | the dab over the whole fitted canvas: under 60 fps, and the press past rule 6; 30 fps held, but not with a mask tip | [400] #691 |
+| The largest size (500 px, every brush; the author's ruling) | not measured | 15–32 ms at 4096² fitted, only Erase within 16.7 (Blur tip 31–32); press 23–103 ms; at 2048² 7–12 ms | rules 1 and 6 knowingly exceeded at the top on the largest canvas: 300 is where every brush held 60 fps | [400] #691 |
 | Move | not measured | 4–5 ms (was 28–31) | — (the press, 17–19 ms, and the release, 28 ms, carry the full-resolution work) | [179] #304 |
 | Resize | not measured | 7–8 ms (was 33–34) | — (its release resamples at full size: 85–150 ms) | [179] #304 |
 | Pan | not measured | 5–6 ms (was 7–8) | — | [178] #303 |

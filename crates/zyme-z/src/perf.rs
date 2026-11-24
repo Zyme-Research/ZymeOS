@@ -145,10 +145,9 @@ enum Gesture {
     /// Erase as large and as soft as it goes ([286]): `LARGE` screen
     /// pixels across at full softness, its dabs the default spacing apart.
     Large,
-    /// A brush at the largest size the slider goes to ([400]): `huge()`
-    /// screen pixels across, at its tool's own settings otherwise; with
-    /// `tip`'s mask when the flag is set (Blur and Erase), scaled up past
-    /// its own 512 pixels.
+    /// A brush at the largest size it goes to ([400], `MAX_SIZE`), or
+    /// `ZYME_BENCH_SIZE`'s, at its tool's own settings otherwise; with
+    /// `tip`'s mask when the flag is set (Blur and Erase).
     Huge(Kind, bool),
     Move,
     Resize,
@@ -185,12 +184,12 @@ impl Gesture {
             Gesture::Tip(Kind::Blur) => "Blur tip",
             Gesture::Tip(_) => "Erase tip",
             Gesture::Large => "Erase big",
-            Gesture::Huge(Kind::Blur, false) => "Blur 1000",
-            Gesture::Huge(Kind::Noise, _) => "Noise 1000",
-            Gesture::Huge(Kind::Smudge, _) => "Smudge 1000",
-            Gesture::Huge(Kind::Blur, true) => "Blur tip 1000",
-            Gesture::Huge(_, false) => "Erase 1000",
-            Gesture::Huge(_, true) => "Erase tip 1000",
+            Gesture::Huge(Kind::Blur, false) => "Blur top",
+            Gesture::Huge(Kind::Noise, _) => "Noise top",
+            Gesture::Huge(Kind::Smudge, _) => "Smudge top",
+            Gesture::Huge(Kind::Blur, true) => "Blur tip top",
+            Gesture::Huge(_, false) => "Erase top",
+            Gesture::Huge(_, true) => "Erase tip top",
             Gesture::Move => "Move",
             Gesture::Resize => "Resize",
             Gesture::Pan => "Pan",
@@ -263,18 +262,19 @@ fn spacing() -> Option<f32> {
 /// [400], kept so its row reads against the earlier runs.
 const LARGE: f32 = 300.0;
 
-/// `ZYME_BENCH_SIZE`: the "1000" rows' size for a run, in screen pixels,
-/// in place of the largest: how a lower cap is measured ([400]). The
-/// table says so.
+/// `ZYME_BENCH_SIZE`: the "top" rows' size for a run, in screen pixels,
+/// in place of the largest: how the cap was measured ([400]), up to
+/// 1000, past the cap, so the rows behind it can be run again. The table
+/// says so.
 const SIZE: &str = "ZYME_BENCH_SIZE";
 
-/// The "1000" rows' size: the largest a brush goes on screen, the Size
-/// slider's top ([400]), unless a run asked for another.
+/// The "top" rows' size: the largest a brush goes on screen (the Size
+/// slider's top, `MAX_SIZE`), unless a run asked for another.
 fn huge() -> f32 {
     std::env::var(SIZE)
         .ok()
         .and_then(|size| size.parse::<f32>().ok())
-        .map_or(zyme_canvas::MAX_SIZE, |size| size.clamp(zyme_canvas::MIN_SIZE, zyme_canvas::MAX_SIZE))
+        .map_or(zyme_canvas::MAX_SIZE, |size| size.clamp(zyme_canvas::MIN_SIZE, 1000.0))
 }
 
 /// The mask tip's rows' tip ([185]): a 512² mask of noise, as the brush
@@ -548,7 +548,7 @@ fn table(done: &[Measured], screen: Screen, window: (f32, f32), took: Duration) 
         let _ = writeln!(out, "{SPACING}: every revealing brush's dabs {:.0}% of its size apart.", spacing * 100.0);
     }
     if std::env::var_os(SIZE).is_some() {
-        let _ = writeln!(out, "{SIZE}: the \"1000\" rows are {:.0} px on screen.", huge());
+        let _ = writeln!(out, "{SIZE}: the \"top\" rows are {:.0} px on screen.", huge());
     }
     let _ = writeln!(
         out,

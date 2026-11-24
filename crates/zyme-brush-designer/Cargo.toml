@@ -1,6 +1,6 @@
 [package]
 name = "zyme-brush-designer"
-version = "0.10.1"
+version = "0.10.2"
 description = "Zyme OS brush designer: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true

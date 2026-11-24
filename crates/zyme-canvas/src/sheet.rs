@@ -229,9 +229,9 @@ mod tests {
     /// up past its own 64 pixels, is clipped to the sheet and covers it.
     #[test]
     fn a_tip_larger_than_the_sheet_covers_it() {
-        let mut sheet = Sheet::new(300, 200);
-        assert!(sheet.press(&square(), &Preset::default(), brush::MAX_SIZE, 3, 150.0, 100.0));
-        sheet.to(160.0, 100.0);
+        let mut sheet = Sheet::new(240, 160);
+        assert!(sheet.press(&square(), &Preset::default(), brush::MAX_SIZE, 3, 120.0, 80.0));
+        sheet.to(125.0, 80.0);
         assert!(sheet.cover().iter().all(|&c| c > 0.99), "the whole sheet under one dab");
         sheet.release();
         assert!(sheet.cover().iter().all(|&c| c == 0.0));

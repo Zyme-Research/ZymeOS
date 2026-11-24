@@ -536,7 +536,7 @@ fn a_mask_tip_shapes_the_dab() {
 }
 
 /// Shift + drag with a brush resizes it, 1 px to 1 size unit within
-/// 6–1000: no stroke, nothing marked, nothing spent, the panel following.
+/// 6–500: no stroke, nothing marked, nothing spent, the panel following.
 #[test]
 fn shift_drag_resizes_and_spends_nothing() {
     for tool in Kind::ALL.into_iter().filter(|tool| tool.is_brush()) {
@@ -554,9 +554,7 @@ fn shift_drag_resizes_and_spends_nothing() {
         studio.pointer_moved(x - 1000.0, y);
         assert_eq!(studio.settings().size, brush::MIN_SIZE, "{}", name(tool));
         studio.pointer_moved(x + 1000.0, y);
-        assert_eq!(studio.settings().size, tool.largest(), "{}", name(tool));
-        let top = if tool == Kind::Smudge { brush::SMUDGE_MAX_SIZE } else { brush::MAX_SIZE };
-        assert_eq!(tool.largest(), top, "{}: Smudge alone stops lower ([400])", name(tool));
+        assert_eq!(studio.settings().size, brush::MAX_SIZE, "{}", name(tool));
         studio.pointer_moved(x - 12.4, y);
         studio.pointer_up();
         studio.frame();

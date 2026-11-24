@@ -78,12 +78,6 @@ impl Kind {
         self.is_brush() || self == Kind::Quick
     }
 
-    /// The largest it goes, in screen pixels: `MAX_SIZE`, but Smudge,
-    /// which keeps a lower top ([400], `SMUDGE_MAX_SIZE`).
-    pub fn largest(self) -> f32 {
-        if self == Kind::Smudge { crate::brush::SMUDGE_MAX_SIZE } else { crate::brush::MAX_SIZE }
-    }
-
     /// A stroke of it can reach past the layer's edge, anywhere on the
     /// canvas, so the layer grows to cover the canvas for it. Noise and Erase
     /// don't: grain on transparent pixels and erasing nothing change nothing.
