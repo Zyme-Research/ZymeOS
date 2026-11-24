@@ -131,6 +131,16 @@ The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verifie
 
 **Files:** `crates/zyme-shell/{Cargo.toml, src/keys_sheet.rs (new), src/main.rs, src/wallpaper.rs, src/ui_tests.rs, ui/keys-sheet.slint (new), ui/panels.slint, ui/desktop.slint, ui/state.slint, ui/theme.slint, docs/shell/{index,start-menu,top-bar}.md}`, `crates/zyme-settings/{Cargo.toml, src/keys.rs, src/tests.rs, docs/settings/index.md}`, `crates/zyme-session/{Cargo.toml, wayfire.ini}`, `core/shell.md`, `apps/settings.md`, `components.md`, `core/distro.md`, `Cargo.lock`
 
+## [268] #468 — cargo-deny advisories: url bumped, chrono's notice recorded (23 November 2026)
+
+**What:** The daily advisories run passes again. `url` goes 2.5.8 → 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()`), and `deny.toml` ignores RUSTSEC-2026-0543 (chrono unmaintained) with its reason.
+**Where:** fix/268-advisories
+**Choices:**
+- chrono is ignored, not replaced: the notice has no fixed release, Slint depends on chrono anyway, and Zyme's four uses only read local time. Moving them to jiff is a follow-up that lifts the ignore.
+- The ignore names the one advisory ID, so a chrono vulnerability would still fail the run.
+- `async-executor` 1.14.0 → 1.14.1 too: 1.14.0 is yanked, which cargo-deny only warns about.
+- Lockfile-only bumps (`cargo update -p`); no `Cargo.toml` or crate version moves.
+**Files:** `deny.toml`, `Cargo.lock`
 ## [392] #679 — Print: a print centre app (choose a printer, a sheet, place and size a picture, print) (23 November 2026)
 
 **What:** A new core app, `zyme-print` (0.1.0, glyph Pr, in `zyme-desktop` 0.17.0): the printers CUPS lists, a sheet drawn to proportion, one picture dragged, scaled and set by Fit, Fill, Actual size or Centre, then rendered as the sheet shown into a one-page PDF for `lp`, the job followed with Cancel. CUPS only through `lpstat`, `lpoptions`, `lp` and `cancel`. **No printer was available: nothing has been printed by Print yet** (`apps/print.md` §5 lists what's owed).
