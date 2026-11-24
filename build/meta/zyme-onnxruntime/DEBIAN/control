@@ -1,0 +1,16 @@
+Package: zyme-onnxruntime
+Version: 1.31.1
+Architecture: amd64
+Section: libs
+Priority: optional
+Maintainer: stewrat
+Depends: libc6 (>= 2.28), libstdc++6, libgcc-s1
+Description: ONNX Runtime's CPU library, shared by Zyme's apps
+ Microsoft's ONNX Runtime 1.31.1 (MIT), the CPU build, as Microsoft's own
+ release ships it: libonnxruntime.so.1.31.1 in the system's library path,
+ under its soname libonnxruntime.so.1, so an app opens it with no
+ ORT_DYLIB_PATH. The suite's one copy of the runtime for its heavier models
+ (Zyme Lite first): apps depend on this package and never download the
+ runtime themselves. The licence and third-party notices are in
+ /usr/share/doc/zyme-onnxruntime. No headers and no libonnxruntime.so
+ symlink: it is for running, not for building against.

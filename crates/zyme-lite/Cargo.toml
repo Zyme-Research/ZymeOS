@@ -49,5 +49,16 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [features]
 ort = ["dep:ort"]
 
-# Not packaged: an experiment measured against blendbench ([403],
-# `apps/lite.md`), not in zyme-desktop. No window, no .desktop file.
+# Packaged with the `ort` feature ([409]): both engines in one binary,
+# `--engine` choosing, and ONNX Runtime's library from zyme-onnxruntime
+# (build/meta/zyme-onnxruntime), the suite's one shared copy, found by its
+# soname on the system's library path. Headless still: no window, no
+# .desktop file ([404] adds them). The models are not in the package:
+# `--fetch` brings candle's, `--onnx` names the folder of the ONNX export.
+[package.metadata.deb]
+depends = "$auto, zyme-onnxruntime"
+section = "graphics"
+features = ["ort"]
+assets = [
+    ["target/release/zyme-lite", "usr/bin/", "755"],
+]

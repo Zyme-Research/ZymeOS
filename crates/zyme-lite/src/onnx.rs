@@ -11,8 +11,9 @@
 //!
 //! *The library is opened at run time* (`load-dynamic`): from
 //! `ORT_DYLIB_PATH`, as `ort` itself reads it, else from the system's
-//! library path. Nothing is downloaded at build time, and the library can
-//! be the onnxruntime wheel's, a distro's, or a GPU build.
+//! library path, where Zyme OS's `zyme-onnxruntime` package puts it
+//! (`libonnxruntime.so.1`, [409]). Nothing is downloaded at build time, and
+//! the library can be that package's, the onnxruntime wheel's, or a GPU build.
 //!
 //! Tensors cross between candle and ONNX Runtime as plain `Vec<f32>`s at
 //! the three calls: a copy of a few megabytes, nothing next to the models.
@@ -136,25 +137,30 @@ fn environment() -> Result<Environment, Error> {
         }
     }
     Err(Error::Engine(format!(
-        "can't load ONNX Runtime ({}). Set ORT_DYLIB_PATH to its library, version 1.17 or later: \
-         `pip install onnxruntime` puts one under site-packages/onnxruntime/capi/ (libonnxruntime.so.1.*)",
+        "can't load ONNX Runtime ({}). On Zyme OS, `sudo apt install zyme-onnxruntime`; elsewhere set \
+         ORT_DYLIB_PATH to its library, version 1.17 or later: `pip install onnxruntime` puts one under \
+         site-packages/onnxruntime/capi/ (libonnxruntime.so.1.*)",
         failures.join("; ")
     )))
 }
 
 /// Where the library is looked for: `ORT_DYLIB_PATH` alone when set (as
-/// `ort` reads it), else the system's library path, by the name `ort`
-/// uses and, on Linux, by the soname a distro's runtime package installs
-/// without its `-dev` symlink.
+/// `ort` reads it), else the system's library path. On Linux, first by
+/// Microsoft's soname, `libonnxruntime.so.1`, the one `zyme-onnxruntime`
+/// installs (a runtime package ships no `-dev` symlink), then by the
+/// name `ort` uses. *Soname first:* a `libonnxruntime.so` from another
+/// package (Debian's `libonnxruntime-dev` points it at its own 1.21) must
+/// not win over the runtime Zyme ships and tested.
 fn library_candidates() -> Vec<PathBuf> {
     if let Some(path) = std::env::var_os("ORT_DYLIB_PATH").filter(|path| !path.is_empty()) {
         return vec![PathBuf::from(path)];
     }
     let name = format!("{}onnxruntime{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    let mut candidates = vec![PathBuf::from(&name)];
+    let mut candidates = Vec::new();
     if cfg!(target_os = "linux") {
         candidates.push(PathBuf::from(format!("{name}.1")));
     }
+    candidates.push(PathBuf::from(name));
     candidates
 }
 
@@ -233,6 +239,11 @@ mod tests {
         assert!(!candidates.is_empty());
         if std::env::var_os("ORT_DYLIB_PATH").is_none_or(|path| path.is_empty()) {
             assert!(candidates[0].to_string_lossy().contains("onnxruntime"));
+            if cfg!(target_os = "linux") {
+                // zyme-onnxruntime's soname before any bare libonnxruntime.so.
+                assert_eq!(candidates[0], PathBuf::from("libonnxruntime.so.1"));
+                assert_eq!(candidates[1], PathBuf::from("libonnxruntime.so"));
+            }
         }
     }
 

@@ -10,7 +10,7 @@ updated: 2026-11-24
 
 # Lite
 
-*A headless port measured against blendbench since [403] (#698), with a second engine on ONNX Runtime beside candle since [405] (#709; exported from the real weights and measured on the desktop, 24 November 2026). The app with a window is [404].*
+*A headless port measured against blendbench since [403] (#698), with a second engine on ONNX Runtime beside candle since [405] (#709; exported from the real weights and measured on the desktop, 24 November 2026), packaged in `zyme-desktop` on the shared `zyme-onnxruntime` since [409] (#715). The app with a window is [404].*
 
 ## 1. Purpose
 
@@ -18,7 +18,7 @@ updated: 2026-11-24
 
 ## 2. Decided
 
-- **Not part of the core** (`CONTEXT.md` §2, principle 10): an ML runtime and 4.4 GB of weights. No window, no `.desktop` file, not packaged, not in `zyme-desktop`.
+- **In the suite, headless for now** ([409], replacing "not part of the core, not packaged", which predated the one-suite ruling of 23 November 2026 and the runtime ruling below). `zyme-lite` is a `.deb` built with the `ort` feature, so both engines are in it and `--engine` chooses (the default is still candle); it depends on `zyme-onnxruntime`, and `zyme-desktop` depends on both, so a booted ISO has `zyme-lite` on the path. Still no window and no `.desktop` file ([404] adds them). **The models are not in the ISO:** `zyme-lite --fetch` brings candle's files (4.4 GB, or the three `ort` still reads), and the ONNX export, which has no host yet (the author's call), is taken from a folder with `--onnx` (§7, "Trying it in a booted ISO").
 - **blendbench is the referee,** kept in `blendbench/` (the harness, the chains, the write-up; no models, pictures or outputs). The port runs in it as **chain K**, through the same harness, timing and RAM count as chains A–J.
 - **[decided] Old CPU-only machines are the baseline, not the ceiling.** *The author's ruling, 24 November 2026.* The CPU-only benchmark is the floor Lite has to clear; Lite should also be usable on, and make use of, better hardware when someone has it (a GPU, more cores), not be held to the old-machine case.
 - **[decided] Pure Rust is not a rule for Lite.** *The author's ruling, 24 November 2026.* Other languages and native libraries (ONNX Runtime among them) are fine as long as the experience feels uniform with the rest of Zyme. The focus now is the Linux build; features can be trimmed per platform later if a Mac or Windows build needs it.
@@ -39,7 +39,7 @@ updated: 2026-11-24
 - **[leaning] One prompt, encoded once at load, the text encoder then dropped** (about 490 MB less held): **"mixed media collage artwork"**. blendbench's "a detailed, coherent photograph" pulled art towards photo-realism, and its write-up names this one; at strength 0.5 the prompt steers the style more than what's there. `--bench --prompt` takes blendbench's for the comparison.
 - **[leaning] The weights live in `<data>/zyme/lite/models`** (`~/.local/share/zyme/lite/models`), not the cache folder Matte uses: 4.4 GB a cache cleaner may empty would have to come down again. A file checked once is noted (size, time, pin) in `verified.json` and not hashed again on load.
 - **[leaning] Two engines, one pipeline** ([405]). Only the three model calls differ (the VAE's encoding, the UNet, TAESD's decoding); the prompt is still encoded on candle at load, and the scheduler, the random numbers and the pictures are shared code, so the engines differ by their kernels alone. `--engine candle|ort` picks one; `ort` is a cargo feature, off by default, so CI and the candle build are untouched.
-  - **`ort` 2.0.0-rc.15 with `load-dynamic`:** ONNX Runtime's library is opened at load from `ORT_DYLIB_PATH` or the system's library path, not downloaded at build time. Any ONNX Runtime from 1.17 loads (API 17); 1.31.1 is the one pinned and tested. The library can come from the export's venv, a distro package, or later a GPU build: `onnx.rs`'s `execution_providers()` is the one place a GPU provider would go.
+  - **`ort` 2.0.0-rc.15 with `load-dynamic`:** ONNX Runtime's library is opened at load from `ORT_DYLIB_PATH` when set, else from the system's library path, by Microsoft's soname `libonnxruntime.so.1` first (what `zyme-onnxruntime` installs, so no variable is needed on Zyme OS), then `libonnxruntime.so`; soname first so a `libonnxruntime.so` from another package (Debian's `libonnxruntime-dev`, pointing at its 1.21) can't win. Nothing is downloaded at build time. Any ONNX Runtime from 1.17 loads (API 17); 1.31.1 is the one pinned, packaged and tested. Off Zyme OS the library can come from the export's venv; later a GPU build: `onnx.rs`'s `execution_providers()` is the one place a GPU provider would go.
   - **The ONNX files** (`<models>/onnx/`: `vae_encoder.onnx`, `unet.onnx` + `unet.onnx.data`, `taesd_decoder.onnx`, fp32) are exported once by `blendbench/tools/export_onnx.py` from chain B's own pipeline (diffusers' `fuse_lora`), with torch's dynamo exporter at opset 20. `manifest.json` records versions and hashes. The UNet needs pictures in multiples of 64.
   - **The real export** (from chain B's weights, on the Ryzen desktop of §6, 24 November 2026; Python 3.11.15, torch 2.15.0+cpu, diffusers 0.39.0, transformers 5.5.4, onnx 1.23.2, onnxscript 0.7.2, onnx-ir 1.1.0, onnxruntime 1.31.1, numpy 2.4.6): 57 s and 8.9 GB peak a run. Two runs gave byte-identical files, the same bytes as an earlier export already in `<models>/onnx/` from the same versions, so a re-export can be checked against these:
 
@@ -100,7 +100,7 @@ L and K differ from each other as K from B (0.01–0.02 of 255, 65–67 dB): L i
 
 **Verdict: [leaning] build [404] on `ort`; keep candle as the switch's other side, not the default.** On this desktop, chain L clears every line of the gate: 0.97× stack B's time a picture (the gate allowed 1.2×), 0.97–0.99× its peak RAM (1.2× allowed), half its load time, and stack B's picture to float rounding. Candle stays correct and the lightest, but 2.9× slower, and closing that means writing an inference engine's kernels inside Zyme. *A desktop reading, not the verdict:* one machine with AVX2 and no AVX-512, a browser open, synthetic pictures; the author's own bare-metal run of B, K and L decides, and the gate was set on the Surface, where MLAS and PyTorch may part differently.
 
-**What `ort` costs, as built ([405]):** ONNX Runtime 1.31.1's CPU library is 29.4 MB (`libonnxruntime.so.1.31.1` from its wheel), opened at run time, nothing fetched at build time; Debian trixie doesn't package it, so a `.deb` would carry that file. The exported files are 3.58 GB (the UNet's weights 3.44 GB, the VAE encoder 137 MB, TAESD's decoder 4.9 MB; hashes in §3), on top of the 0.5 GB the engine still reads (the text encoder and the tokenizer's files); the 3.4 GB UNet safetensors, the LoRA and the full VAE aren't needed for `ort` once exported. `cargo deny` passes (`ort` and `ort-sys` are MIT or Apache-2.0, plus `libloading`). Nothing assumes AVX-512: the release profile stays generic x86-64 and ONNX Runtime's MLAS picks its kernels at run time. The export needs about 9 GB of RAM once (8.9 GB peak, 57 s here). Where the files would be hosted for the app is still the author's call; nothing has been uploaded.
+**What `ort` costs, as built ([405], packaged by [409]):** ONNX Runtime 1.31.1's CPU library is 29.4 MB (`libonnxruntime.so.1.31.1`), opened at run time, nothing fetched at build time. Zyme ships it as `zyme-onnxruntime` (`core/distro.md`), the very file measured here (the same SHA-256 as the export venv's). Debian trixie does package ONNX Runtime, but 1.21 (`libonnxruntime1.21`, soname `libonnxruntime.so.1.21`, built against Debian's own oneDNN, XNNPACK and protobuf): not the runtime measured, and the ruling is one Zyme package. The exported files are 3.58 GB (the UNet's weights 3.44 GB, the VAE encoder 137 MB, TAESD's decoder 4.9 MB; hashes in §3), on top of the 0.5 GB the engine still reads (the text encoder and the tokenizer's files); the 3.4 GB UNet safetensors, the LoRA and the full VAE aren't needed for `ort` once exported. `cargo deny` passes (`ort` and `ort-sys` are MIT or Apache-2.0, plus `libloading`). Nothing assumes AVX-512: the release profile stays generic x86-64 and ONNX Runtime's MLAS picks its kernels at run time. The export needs about 9 GB of RAM once (8.9 GB peak, 57 s here). Where the files would be hosted for the app is still the author's call; nothing has been uploaded.
 
 **Lite's prompt** ("mixed media collage artwork"): run `lite_403_art`, the same seed, B and K given it, on a synthetic figure with a synthetic collage and on a picture from `~/Zyme` with a synthetic landscape: again the same pictures (65 and 69 dB PSNR between B and K), B 9.1 s and K 28.3 s a picture, peaks 5.13 and 4.9 GB. The figure and collage came out as a cut-paper collage, flat colour and stripes kept, the face redrawn as a paper cut-out. One pair is too few to settle the prompt; [404] should look at it on real Zyme art.
 
@@ -126,6 +126,17 @@ cd blendbench && ./run_bench.sh --chains B,K,L          # stack B, candle (K) an
 
 `--bench`'s timings now carry `engine` and `peak_rss_bytes` (the process's high-water mark, `VmHWM`, on Linux). With `--engine ort`, `--fetch` and `--run` fetch only the three files it still reads (the text encoder and the tokenizer's two).
 
+**Trying it in a booted ISO** ([409]): `zyme-lite` is installed with `zyme-desktop`, ONNX Runtime with it, so no `ORT_DYLIB_PATH`. Candle needs only `zyme-lite --fetch`, then `zyme-lite --run <a> <b>`. For `ort`, the three files it still reads come by `zyme-lite --fetch --engine ort` (about 0.5 GB) and the ONNX export (3.58 GB, §3) from a folder. In the VM (`vm/README.md`) the repo is shared as the 9p tag `zyme`, so the export can be copied into the repo's gitignored `target/` on the host and read from there:
+
+```text
+# host: cp -r ~/.local/share/zyme/lite/models/onnx target/lite-onnx
+sudo mount -t 9p -o trans=virtio zyme /mnt
+zyme-lite --fetch --engine ort
+zyme-lite --engine ort --run a.png b.png --onnx /mnt/target/lite-onnx
+```
+
+On bare metal, a USB stick does the same: `--onnx` names wherever the four files are. A full blend wants about 5 GB of RAM.
+
 `--run` fetches the weights on first use (progress on stderr), writes `<a>+<b>-<stamp>.png` into `--out` or Lite's `io.json` output (`lite`, `~/Lite`), records it as made from `a` (with `b` named) in the folder's `.zyme-library.json`, and prints its path, as `zyme-matte --run`. Threads are candle's: `RAYON_NUM_THREADS`, else one per physical core. Tested without the network or weights: the random numbers against PyTorch's, the LCM timesteps, ᾱ and step against diffusers', the tokenizer on a small vocabulary, the safetensors reader and the LoRA fusion, the quick convolution against candle's, the pixel mix and fit, the draw of two, the ledger and hash check, the argument parsing and the write with its lineage.
 
 ## 8. Connects to
@@ -134,3 +145,4 @@ cd blendbench && ./run_bench.sh --chains B,K,L          # stack B, candle (K) an
 - **io:** its output folder (`io.json`, `lite`), `Draw`, the stamp, `record_derived`.
 - **matte:** the pattern followed: headless `--run`, weights fetched on first use against a pinned SHA-256.
 - **file-format:** a `.zyme` input is flattened.
+- **zyme-onnxruntime:** the ONNX Runtime library `--engine ort` opens, the package Lite's `.deb` depends on (`core/distro.md`).
