@@ -1,0 +1,26 @@
+{
+  "source": "xinntao/Real-ESRGAN v0.2.5.0",
+  "licence": "BSD-3-Clause",
+  "files": {
+    "realesr-general-x4v3.onnx": {
+      "sha256": "0ca0571fab4a5b9227d8c2e1f628963a52b7eb7471104a9e33d826258068e0a8",
+      "bytes": 4865927,
+      "from": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+      "from_sha256": "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292"
+    },
+    "realesr-general-wdn-x4v3.onnx": {
+      "sha256": "1978a5fbda4384dd5514f69ebabc0a1db40e9f6c5f67bcd74e9f238845bc5b61",
+      "bytes": 4865927,
+      "from": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth",
+      "from_sha256": "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca"
+    }
+  },
+  "versions": {
+    "python": "3.12.13",
+    "torch": "2.15.0+cpu",
+    "onnx": "1.19.1",
+    "onnxruntime": "1.31.1",
+    "numpy": "2.5.5",
+    "opset": 17
+  }
+}
