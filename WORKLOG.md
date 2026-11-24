@@ -12,6 +12,33 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [399] #690 — Brush designer: a Dynamics tab with a test sheet, saved into the brush (23 November 2026)
+
+**What:** A Dynamics tab beside the mask's: Z's spacing, flow and dynamics sliders beside a black test sheet a stroke lays the brush on in white through `zyme_canvas::sheet` (cleared at the release), with an unsaved test size. The preset is saved into the `.zb` with the mask and read back on open, closing [398]'s gap where a designer save dropped `dynamics.json`.
+**Where:** feature/399-dynamics-tab
+**Choices:**
+- The tab control is a `ZSegmented` (Mask, Dynamics) at the head of the right column. Mask is the mask and STACK as before. Dynamics swaps the mask for the sheet and STACK for a DYNAMICS panel with the same 380 px, the same scrolling and the same window minimum, so the window stays the same size when the tab changes. `ZBrushSettings` can't be used as it is (it's a popup over the window with Back to preset and no Spacing), so the panel is the designer's own, with its labels, ranges and slider widths. `zyme-app` is untouched.
+- The sheet is `zyme_canvas::sheet::Sheet` (0.48.0), a plain coverage buffer with no document. It uses the canvas's own `Trail`, a `Scaled` mask tip, `tips::feel`'s clamping and a revealing brush's source-over coverage. Only the rows a move's dabs reach are worked, split into bands on threads, and the picture is repainted only there. The sheet uses the window's own pixels, so it's drawn 1:1. The tip is the open mask, made at the first press after it renders.
+- No pen pressure on the sheet: nothing in the stack reads a tablet, and a preset carries no pressure. The test size is a 6–300 px slider (60 to start), the sheet's only.
+- Moving a slider sets only its own value, and "changed" compares presets as the sliders read them (whole percents, whole degrees). A loaded off-grid value (spacing 0.333) is saved as written and isn't UNSAVED just because it's shown rounded. `--render` keeps an existing bundle's preset.
+- "Closing unsaved asks as it does for the stack": the designer didn't ask for the stack either, so the window's close now opens `@zyme`'s `ZCloseSheet` (UNSAVED BRUSH) whenever UNSAVED shows (stack, preset or name). A failed save leaves the window open.
+
+**Files:** `crates/zyme-canvas/{Cargo.toml (0.48.0), src/lib.rs, src/sheet.rs (new), src/tips.rs}`, `crates/zyme-brush-designer/{Cargo.toml (0.10.0), src/main.rs, src/dynamics.rs (new), ui/app.slint, docs/brush-designer/index.md}`, `core/brush-format.md`, `core/canvas.md`, `components.md`, `Cargo.lock`
+
+
+## [396] #687 — Files: number keys tag pictures, each tag's key set in the TAGS list (23 November 2026)
+
+**What:** A tag's right-click menu in TAGS gives it a number key (Set key…, then 1–9 or 0; Clear key), shown beside its name, and that number pressed alone toggles the tag on the large view's picture, the selection or the picture under the pointer. Keys live in `settings.json`; `?` opens a Keys sheet. Tested headless only; not seen on screen.
+**Where:** feature/396-tag-keys
+**Choices:**
+- The keys are kept in `settings.json`'s `"tags"` area (`{"keys": {"3": "portrait"}}`, new `zyme_settings::tags`, 0.37.0), not `files.json`: each change is read afresh and written back (`Store::change`), so two Files windows keep each other's keys, and the tick follows the file by its stamp. What the keys mean is `zyme_filing::tag_keys` (0.9.0): `Keys::give` (moves a key and returns the tag that lost it), `forget`, `rename`, `key_of`, and `toggle`. `forget` and `rename` are there for [397] and nothing calls them yet.
+- In TAGS the key sits after the name and before the count. Under Original it's the number in mono in a hairline box; under Tight bevel it's on a raised `ZKey` (labelled `key 3` for tests). The tag menu is one `tag-items` list chosen by id, so [397]'s New tag…, Rename and Delete can join it.
+- Status lines: "portrait added to 3 pictures", "portrait taken off a.png" (the name when one picture), "No tag on 4", "3 now tags landscape, not portrait", "3 no longer tags portrait". While Set key… waits, the status line says "press 1–9 or 0 for portrait's key · Esc cancels", in both looks. Esc or any other action calls it off.
+- A press is ignored in a picker, the trash and any folder outside your own (there it says nothing, not even "No tag on"), and while a field has the keys (the window's FocusScope only acts when it holds focus itself). The pointer's item comes from each pane (`hovered`, set by the rows' and cells' hover). The selection wins over the pointer, and the large view wins over both.
+- Files had no Keys sheet, so `?` now opens `@zyme`'s `ZKeysSheet`: Files' keys, then a row for each number a tag holds. It reserves room at the window's minimum while it's up, as Write's does. No `zyme-app` change.
+
+**Files:** `crates/zyme-files/{Cargo.toml, src/keyed.rs (new), src/main.rs, src/panes.rs, src/inspector.rs, src/wire.rs, src/run.rs, src/tests.rs, ui/app.slint, docs/files/index.md, docs/files/file-manager.md}` (0.35.0), `crates/zyme-filing/{Cargo.toml, src/lib.rs, src/tag_keys.rs (new)}` (0.9.0), `crates/zyme-settings/{Cargo.toml, src/lib.rs, src/tags.rs (new)}` (0.37.0), `apps/files.md`, `components.md`, `Cargo.lock`
+
 ## [402] #697 — Docs: one suite of tools, the core and extras split retired (23 November 2026)
 
 **What:** The project documents now describe one suite, `zyme-desktop`, built to suit most machines, with Hello's check saying what runs where; the lightweight core and optional extras are gone, by the author's ruling.
