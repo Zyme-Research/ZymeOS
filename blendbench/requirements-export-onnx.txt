@@ -1,0 +1,24 @@
+# tools/export_onnx.py: chain B's exact versions (so the LoRA is fused as stack B fuses
+# it), plus the ONNX exporter and ONNX Runtime to check the exported graphs with.
+# A venv of its own, so chain B's stays as it was measured. Install with:
+#   uv venv --python 3.11 .venv-export
+#   uv pip install --python .venv-export/bin/python -r requirements-export-onnx.txt \
+#     --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+torch==2.15.0+cpu
+diffusers==0.39.0
+transformers==5.5.4
+huggingface_hub==1.21.0
+accelerate==1.16.0
+safetensors==0.8.0
+peft==0.22.0
+pillow==13.0.0
+psutil==7.2.2
+# torch.onnx.export(dynamo=True) builds the graph with onnxscript and onnx-ir.
+onnx==1.23.2
+onnxscript==0.7.2
+onnx-ir==1.1.0
+# The version zyme-lite's `ort` crate (2.0.0-rc.15) targets. Its
+# onnxruntime/capi/libonnxruntime.so.1.31.1 is also the library chain L hands the
+# binary through ORT_DYLIB_PATH.
+onnxruntime==1.31.1
+numpy==2.4.6
