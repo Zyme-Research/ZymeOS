@@ -22,6 +22,7 @@ updated: 2026-11-24
 - **blendbench is the referee,** kept in `blendbench/` (the harness, the chains, the write-up; no models, pictures or outputs). The port runs in it as **chain K**, through the same harness, timing and RAM count as chains A–J.
 - **[decided] Old CPU-only machines are the baseline, not the ceiling.** *The author's ruling, 24 November 2026.* The CPU-only benchmark is the floor Lite has to clear; Lite should also be usable on, and make use of, better hardware when someone has it (a GPU, more cores), not be held to the old-machine case.
 - **[decided] Pure Rust is not a rule for Lite.** *The author's ruling, 24 November 2026.* Other languages and native libraries (ONNX Runtime among them) are fine as long as the experience feels uniform with the rest of Zyme. The focus now is the Linux build; features can be trimmed per platform later if a Mac or Windows build needs it.
+- **[decided] candle stays, and `ort` comes in beside it, not in its place.** *The author's ruling, 24 November 2026.* Both engines are kept and chosen by a switch, so the author can run both on bare metal and compare them. This overrides [405]'s "behind a switch, or removed".
 - **The timings in §6 are provisional.** The author doesn't fully trust them: they were taken on a busy desktop, not the benchmark laptop. A quiet re-run should back any verdict that rests on speed.
 
 ## 3. Leaning
