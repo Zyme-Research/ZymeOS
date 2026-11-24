@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-24 — ONNX Runtime is the suite's shared runtime for its heavier models
+
+*The author's ruling of 24 November 2026, after [405]'s desktop measurement (#709, #714: Zyme Lite on ONNX Runtime at 0.97× PyTorch's time a picture, candle at 2.9×) and [407]'s (#712: the Upscaler's model 2.1–3.2× faster on ONNX Runtime than on `tract`). Carried out first by [409] (#715).*
+
+- **[decided]** **ONNX Runtime is the suite's shared runtime for its heavier models, shipped as one package (`zyme-onnxruntime`) in the ISO that every app needing it depends on.** An app never downloads the runtime at first open. *One copy for every app, no network needed for an app whose model is small, updates through apt, and no executable code fetched at run time.* → `apps/lite.md` §2, [409]
+- **[decided]** **A small model ships in its app's package; a large one is fetched by the app at first open, at pinned hashes, into its own folder.** Zyme Lite's are fetched; the Upscaler's ships. **[open]** where the line falls, and where Zyme Lite's ONNX export is hosted.
+- What stays: Matte runs on `tract` and is not moved by this ruling; each app's engine is still chosen by measurement (the Upscaler's default is the author's to rule after [407]); candle stays beside `ort` in Zyme Lite (`apps/lite.md` §2).
+
+---
+
 ## 2026-11-23 — one suite, no core and extras
 
 *The author's ruling of 23 November 2026, from the discussion on #696, carried out by [402] (#697). Replaces the [decided] item "Two tiers: a lightweight core and optional extras" (13 October 2026, `CONTEXT.md` §4.2) and principle 10's "the core runs on cheap hardware"; the open questions on how extras are offered at first install and which tier Deck belongs to go with it. #314 (the Extras shelf) is the author's to close.*
