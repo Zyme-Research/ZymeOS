@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [407] #712 — Upscaler: the library and headless --run (compact Real-ESRGAN, 2× and 4×, denoise, tiling), tract and ort measured (24 November 2026)
+
+**What:** New crate `zyme-upscaler` 0.1.0, a library and a headless `--run` built on Matte's pattern. It runs `realesr-general-x4v3` on tract at 4×, or at 2× (the 4× halved with Lanczos3). The denoise strength mixes the two weight sets at run time, and the picture is tiled so the result equals the untiled one. tract and ONNX Runtime were measured: ort is 2.1–3.2× quicker. **The default stays on tract, and the author rules.**
+**Where:** burn/2026-11-24-upscaler via PR #716 (feature/407-upscaler-library)
+**Choices:**
+- **The model ships in the `.deb`.** Both ONNX files (4.9 MB each), committed under `crates/zyme-upscaler/models/`, go to `/usr/share/zyme/upscaler/`, with the BSD-3 licence in `/usr/share/doc/zyme-upscaler/`. Each is checked against a pinned SHA-256. This differs from Matte, which downloads its model on first use: there is no upstream ONNX of this model to fetch, so the spec's "in the `.deb`" wins. The ONNX holds the conv/PReLU body only. The pixel shuffle and the nearest-neighbour residual are done in Rust. The whole pipeline matches PyTorch to within 1 in 255.
+- **Denoise is mixed at run time, at any strength from 0 to 1.** The two weight sets are combined as `s·x4v3 + (1−s)·wdn` in the ONNX protobuf, which is Real-ESRGAN's `dni`. A mix takes about 10 ms, so storing a few fixed steps would buy nothing. The default is 0.5.
+- **The tiling is exact.** Each window reaches 36 px of context past its tile: 34 for the model's receptive field and 2 for the 2× Lanczos. Each 2× tile is halved separately. Windows slide inward at the picture's edges, so every window in a picture is the same size. The default tile is set by memory: 512 from 8 GB, 256 from 4 GB, 128 below that. On tract, a picture that would make a square power-of-two window is split into halves, because tract is about 4× slower on 512² and 1024² (measured).
+- **Output follows Matte's conventions.** Files are named `<source>-<stamp>-x2.png` or `-x4.png` and go into `io.json` `upscaler` (`~/Upscaler`). The `derived` record's `how` is `zyme-upscaler realesr-general-x4v3 x2 denoise 0.5`. Alpha is resampled with Lanczos3, and `.zyme` files are flattened. A result over 8192 px warns and continues. Two flags were added beyond the spec: `--threads` and `--engine`.
+- **ort is an optional `ort` feature** (`ort` 2.0.0-rc.15 with `load-dynamic`, as in Zyme Lite). It adds ort, ort-sys and libloading 0.9 to `Cargo.lock`, and `cargo deny` passes. The package is built by zbuild but is not yet in `zyme-desktop` and has no `.desktop` file: with no window there is nothing to launch. Both come with [408].
+
+**Files:** `crates/zyme-upscaler/` (new: `src/{lib,model,net,tile,ort,run,main,tests}.rs`, `examples/bench.rs`, `tools/convert.py`, `models/`, `tests/*.png`), `apps/upscaler.md` (new), `components.md`, `Cargo.lock`
+
 ## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
 
 **What:** The largest brush size goes from 300 to 500 for every brush, Smudge included, by the author's ruling. 1000 was measured and rejected as too heavy. At 500 on a fitted 4096² canvas only Erase holds 60 fps; the author chose 500 knowing that. The Size slider's travel is now squared, the size keys' step grows with the size, and the bench has rows at the top size.
