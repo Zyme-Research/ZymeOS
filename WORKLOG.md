@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [410] #718 — Zyme Lite: the ONNX engine's files bundled for a GitHub release, the UNet split in two, with notes and licences (25 November 2026)
+What: `blendbench/tools/bundle_onnx.py` checks every file against its pin and lays out the `ort` engine's release assets, with `unet.onnx.data` cut into two parts under 2 GiB, a manifest, `NOTES.md` and the three licence texts. Run on the real export: 13 assets, 4.07 GB, the parts join back to the measured hash. Nothing uploaded.
+Where: burn/zyme-lite via PR #720
+Choices:
+- Parts named `unet.onnx.data.001`/`.002` (as `split -d` names them, so `cat unet.onnx.data.0*` joins them), cut at as few parts as fit, all but the last the same length rounded up to a MiB: 1,719,664,640 + 1,718,419,840 bytes.
+- Default folder `~/.local/share/zyme/lite/onnx-release`, beside the models; built as `<out>.partial` and renamed in only once checked again from disk; a path in the repo refused except under `target/`. Python's standard library only, like the other tools, no venv.
+- SD 1.5's pins read from `models.rs` itself (one home for them); the four ONNX hashes written in the script from `apps/lite.md` §3; the export's own `manifest.json` sources checked against `models.rs` too.
+- Licence texts committed in `blendbench/tools/onnx_release/` (three small text files, pinned by commit and SHA-256), since no source repo holds one at its pinned revision: SD 1.5's from the Space its model card links to, the LCM LoRA's `openrail++` as published with SDXL base 1.0, TAESD's MIT from its GitHub repo. `NOTES.md` is a template there, filled with the run's hashes.
+- Tests on small files by hand (`python3 tools/test_bundle_onnx.py`), no CI job; `export_onnx.py`'s "not to be hosted anywhere" line rewritten to match the ruling.
+Files: blendbench/tools/{bundle_onnx.py,test_bundle_onnx.py,export_onnx.py}, blendbench/tools/onnx_release/{NOTES.md,licence-sd15.txt,licence-lcm-lora.md,licence-taesd.txt}, apps/lite.md, decisions-log.md
+
 ## [409] #715 — A shared ONNX Runtime package, and the headless zyme-lite packaged on it (24 November 2026)
 
 **What.** `zyme-onnxruntime` ships ONNX Runtime 1.31.1's CPU library once, for every app that needs it, and `zyme-lite` is packaged on it with both engines (`--engine`), headless; `zyme-desktop` 0.18.0 depends on both, so a booted ISO has `zyme-lite` on the path with no `ORT_DYLIB_PATH`.
