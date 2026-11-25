@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, mac, windows
 connects: [distro, files, app-template, drag-and-drop, thumbnails, design-system, docs]
-updated: 2026-11-23
+updated: 2026-11-25
 ---
 
 # Shell
@@ -91,7 +91,7 @@ updated: 2026-11-23
 - **Moving files.** Dragging onto a folder lights it and moves into it (Ctrl held before dragging copies); onto the Trash, to the trash. A folder into itself is refused; across disks it copies then deletes.
 - **Opening.** Double-click opens folders in Files and files in their default app (`zyme_filing::opener`: pictures in Look, text in Write, a `.zyme`, which is an icon and never a folder, in Z, a Viz board in Viz).
 - **Show documentation** on a right-click of the top bar, a workspace cell, the taskbar and the logo, opening `shell/top-bar`, `shell/workspaces`, `shell/taskbar` and `shell/start-menu`; and last in an icon's menu for one of Zyme's kinds of file, opening its `files/` entry (§2).
-- **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. The file clipboard is Files' (`zyme_filing::clipboard`).
+- **Menus and keys.** The shared `ZMenu`. On wallpaper: New folder (made at the cell nearest the right-click, renamed inline) and Paste. On icons: Open, Rename, Copy, Cut, Move to trash. Enter, Ctrl+C/X/V, F2 and Delete do the same while the desktop has the keyboard. Ctrl+A selects every icon, the launcher and the Trash included, and the arrows move the selection to the nearest icon that way, one in line before one off it; with Shift they grow it over the cells from the anchor, as a band does ([413]). The file clipboard is Files' (`zyme_filing::clipboard`).
 - **Drops from other programs** (`--panels`, #34): the wallpaper takes `text/uri-list` drags through the Wayland data device; the folder or Trash under the pointer lights, else the landing cell is boxed. It moves when the source allows, else copies.
 - **Drags out** (`--panels`, #44, 0.7.0): an icon drag past its threshold becomes a real Wayland drag of the files (never the launcher or Trash); back over the wallpaper it carries on as a desktop drag; refused or called off, the icons snap back.
 

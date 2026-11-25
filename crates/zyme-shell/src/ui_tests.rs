@@ -322,6 +322,58 @@ fn ctrl_c_x_v_reach_the_shared_clipboard() {
 }
 
 #[test]
+fn ctrl_a_and_the_arrows_reach_rust_with_or_without_a_selection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let rows = VecModel::from(vec![icon("Files", 0, 0, false), icon("a", 0, 1, false)]);
+    let state = ui.global::<ShellState>();
+    state.set_desktop(ModelRc::new(rows));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_select_all(move || log.borrow_mut().push("all".to_owned()));
+    let log = Rc::clone(&asked);
+    state.on_desktop_step(move |cols, rows, extend| log.borrow_mut().push(format!("step {cols} {rows} {extend}")));
+    let held = |modifier: Key, key: &str| {
+        send(&ui, WindowEvent::KeyPressed { text: modifier.into() });
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: modifier.into() });
+    };
+    let tap = |key: Key| {
+        send(&ui, WindowEvent::KeyPressed { text: key.into() });
+        send(&ui, WindowEvent::KeyReleased { text: key.into() });
+    };
+
+    // A click on bare wallpaper gives the desktop the keyboard. With nothing
+    // selected, Ctrl+A and the arrows still go to Rust; a plain "a" doesn't.
+    let bare = cell_centre(5, 3);
+    press(&ui, bare.0, bare.1);
+    release(&ui, bare.0, bare.1);
+    held(Key::Control, "a");
+    send(&ui, WindowEvent::KeyPressed { text: "a".into() });
+    send(&ui, WindowEvent::KeyReleased { text: "a".into() });
+    tap(Key::RightArrow);
+    tap(Key::LeftArrow);
+    tap(Key::DownArrow);
+    tap(Key::UpArrow);
+    assert_eq!(*asked.borrow(), ["all", "step 1 0 false", "step -1 0 false", "step 0 1 false", "step 0 -1 false"]);
+
+    // With a selection, Shift grows it; Ctrl and an arrow is left alone.
+    state.set_desktop_selected(1);
+    held(Key::Shift, &SharedString::from(Key::DownArrow));
+    held(Key::Control, &SharedString::from(Key::RightArrow));
+    assert_eq!(asked.borrow().len(), 6);
+    assert_eq!(asked.borrow().last().map(String::as_str), Some("step 0 1 true"));
+
+    // While a name is being edited, the keys are the editor's.
+    state.set_desktop_renaming(true);
+    held(Key::Control, "a");
+    tap(Key::LeftArrow);
+    assert_eq!(asked.borrow().len(), 6);
+}
+
+#[test]
 fn the_trash_menu_empties_only_once_asked() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");

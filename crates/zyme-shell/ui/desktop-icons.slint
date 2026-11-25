@@ -12,7 +12,9 @@
 // file alone (a piece, a board, a brush, a folder with a role, a cutout
 // library) adds "Show documentation", last, under a line ([266]).
 // Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
-// has the keyboard. The clipboard is the one every Zyme process shares, so
+// has the keyboard; Ctrl+A selects every icon, and the arrows move the
+// selection to the nearest icon that way (Shift grows it, as a band would).
+// The clipboard is the one every Zyme process shares, so
 // a cut in a zyme-files window pastes here.
 //
 // Icons sit on a grid of cells Rust places them in (src/arrange.rs). An icon
@@ -518,8 +520,8 @@ export component DesktopIcons inherits Rectangle {
 
     // The selection's keys, while the desktop has the keyboard and no name
     // is being edited (the editor takes its own Enter, Delete and Ctrl keys).
-    // Ctrl+V needs no selection. Anything else goes on up, to the window's
-    // own shortcuts.
+    // Ctrl+V, Ctrl+A and the arrows need no selection. Anything else goes
+    // on up, to the window's own shortcuts.
     keys := FocusScope {
         width: 0;
         height: 0;
@@ -530,6 +532,28 @@ export component DesktopIcons inherits Rectangle {
             if event.modifiers.control && event.text == "v" {
                 ShellState.desktop-paste(-1, -1);
                 return accept;
+            }
+            if event.modifiers.control && event.text == "a" {
+                ShellState.desktop-select-all();
+                return accept;
+            }
+            if !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta {
+                if event.text == Key.LeftArrow {
+                    ShellState.desktop-step(-1, 0, event.modifiers.shift);
+                    return accept;
+                }
+                if event.text == Key.RightArrow {
+                    ShellState.desktop-step(1, 0, event.modifiers.shift);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    ShellState.desktop-step(0, -1, event.modifiers.shift);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    ShellState.desktop-step(0, 1, event.modifiers.shift);
+                    return accept;
+                }
             }
             if ShellState.desktop-selected == 0 {
                 return reject;

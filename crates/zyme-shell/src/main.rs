@@ -644,6 +644,16 @@ impl Shell {
         self.sync_desktop();
     }
 
+    fn select_all_icons(&self) {
+        self.desktop.borrow_mut().select_all();
+        self.sync_desktop();
+    }
+
+    fn step_icons(&self, by: (i32, i32), extend: bool) {
+        self.desktop.borrow_mut().step(by, extend);
+        self.sync_desktop();
+    }
+
     fn begin_band(&self, keep: bool) {
         self.desktop.borrow_mut().begin_band(keep);
         self.sync_desktop();
@@ -1096,6 +1106,12 @@ impl Shell {
             });
             let shell = Rc::downgrade(self);
             state.on_desktop_clear(move || with(&shell, Shell::clear_icons));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_select_all(move || with(&shell, Shell::select_all_icons));
+            let shell = Rc::downgrade(self);
+            state.on_desktop_step(move |cols, rows, extend| {
+                with(&shell, |shell| shell.step_icons((cols, rows), extend));
+            });
             let shell = Rc::downgrade(self);
             state.on_desktop_open(move |index| with(&shell, |shell| shell.open_icon(index_of(index))));
             let shell = Rc::downgrade(self);

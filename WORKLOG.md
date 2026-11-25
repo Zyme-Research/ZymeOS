@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [413] #724 — Desktop: Select all and the arrow keys (25 November 2026)
+
+**What:** The desktop takes the keys Files already does: Ctrl+A selects every icon, and the arrows move the selection to the nearest icon that way, Shift growing it. A UX gap scout batch ([UX Scout], `core/ux-scout-charter.md`), approved by the author in chat.
+**Where:** fix/413-desktop-keys
+**Choices:**
+- Ctrl+A takes the launcher and the Trash too, as Windows' and KDE's desktops take their pinned icons; Rename, Copy, Cut and Move to trash still spare them.
+- An arrow goes to the nearest icon that way by cell, one in line counting nearer than one off it (a row off weighs as two along), so free placement still steps predictably (`Arrangement::toward`). With nothing that way the selection stays; with nothing selected the first icon, top left, is.
+- Shift and an arrow selects the cells from the anchor to where the arrow went, a rectangle as the band makes, not a run in name order as Shift-click does: the desktop is laid out by cell, not by name.
+- Ctrl, Alt or Super with an arrow is left to the window, so Wayfire's and the apps' binds keep them.
+- The Keys sheet is unchanged: it lists the session's binds only (the author's ruling in [393]), and none of the desktop's other keys are on it. The keys go in `core/shell.md`'s Menus and keys line; no docs entry, standard behaviour per the charter.
+
+**Files:** crates/zyme-shell/src/{desktop,arrange,main,ui_tests}.rs, crates/zyme-shell/ui/{desktop-icons,state}.slint, crates/zyme-shell/Cargo.toml, core/shell.md, components.md
+
 ## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
 
 **What:** The largest brush size goes from 300 to 500 for every brush, Smudge included, by the author's ruling. 1000 was measured and rejected as too heavy. At 500 on a fitted 4096² canvas only Erase holds 60 fps; the author chose 500 knowing that. The Size slider's travel is now squared, the size keys' step grows with the size, and the bench has rows at the top size.
