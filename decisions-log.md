@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-25 — Zyme Lite's ONNX engine files are hosted as GitHub release assets
+
+*The author's direction of 25 November 2026, written into #718 and carried out by [410]. Settles the **[open]** "where Zyme Lite's ONNX export is hosted" of the ruling of 24 November below, and replaces the plan to host it on Hugging Face.*
+
+- **[decided]** **The files Zyme Lite's ONNX Runtime engine reads are hosted as the assets of a GitHub release of this repo, beside the ISO, and `zyme-lite` fetches them at a pinned tag and pinned SHA-256s.** They are attached once, to the next ISO release (the first whose `zyme-lite` fetches them); later releases keep pointing at that release's tag until the export changes, and the files are not attached again to every ISO. *One place for the ISO and its models, one service fewer; the export is SD 1.5 with the LCM LoRA fused plus TAESD's decoder, converted, not a new model, and is hosted only because nobody else publishes the combination.* → `apps/lite.md` §2, §3; [410]
+- **[decided]** **A mirror on the author's server, and Hugging Face, are both left for later.**
+- What stays: **[open]** the licence (`apps/lite.md` §4). While the repo is private the release reaches only the author; the day it goes public SD 1.5's weights are redistributed, so the licence is read before then. GitHub refuses an asset of 2 GiB or more, so the UNet's 3.44 GB of weights go up in two parts.
+
+---
+
 ## 2026-11-24 — ONNX Runtime is the suite's shared runtime for its heavier models
 
 *The author's ruling of 24 November 2026, after [405]'s desktop measurement (#709, #714: Zyme Lite on ONNX Runtime at 0.97× PyTorch's time a picture, candle at 2.9×) and [407]'s (#712: the Upscaler's model 2.1–3.2× faster on ONNX Runtime than on `tract`). Carried out first by [409] (#715).*

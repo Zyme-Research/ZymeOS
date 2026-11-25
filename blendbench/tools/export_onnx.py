@@ -28,9 +28,10 @@ blendbench/models: `.venv/bin/python tools/download_chain_b.py`):
 
 About 3.6 GB of output and a few minutes; it needs about 8 GB of RAM (the full-size
 self-test, the same UNet with random weights: 7.7 GB peak, 90 s on 4 busy cores).
-The exported files are derived from SD 1.5 (CreativeML OpenRAIL-M) and are NOT to be
-uploaded or hosted anywhere: the author decides hosting. Their SHA-256s are in
-manifest.json, so a re-export can be checked against them.
+The exported files are derived from SD 1.5 (CreativeML OpenRAIL-M). They are hosted only
+as the assets of a GitHub release of this repo, laid out by tools/bundle_onnx.py and
+attached on the author's word (decisions-log.md, 25 November 2026); nothing here uploads
+them. Their SHA-256s are in manifest.json, so a re-export can be checked against them.
 
 Checks, and the script stops if one fails: the wrappers below give exactly what
 diffusers' own calls give; then each exported graph is run in ONNX Runtime against
