@@ -35,7 +35,7 @@ const SLUG: &str = "lite";
 const USAGE: &str = "\
 usage: zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
        zyme-lite --run <folder> [...]    two pictures drawn at random from it
-       zyme-lite --fetch [--models <folder>]
+       zyme-lite --fetch [--models <folder>] [--engine candle|ort]
        zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json>
                  [--prompt <text>] [--steps <n>] [--strength <x>] [--repeat <n>]
        zyme-lite --diff <a.png> <b.png>
@@ -47,14 +47,17 @@ output folder (io.json, \"lite\"; ~/Lite), printing its path.
 
   --seed <n>        PyTorch's seed: blendbench's stack B makes the same picture
   --models <folder> where the weights are (default ~/.local/share/zyme/lite/models)
-  --fetch           download the weights now (4.4 GB, once; resumes if cut off)
+  --fetch           download the weights now, once (resumes if cut off): candle's
+                    4.4 GB from Hugging Face, or ort's 4.1 GB from Zyme's GitHub
+                    release (while it is private, set ZYME_LITE_GITHUB_TOKEN)
   --bench           blendbench's chain K: load, warm up, time --repeat runs
                     (default 1) on a picture already mixed, or on two fitted
                     and mixed 50/50 first; write --timings
   --engine <name>   what runs the models: candle (default), or ort (ONNX
                     Runtime: a build with --features ort, its library from
                     ORT_DYLIB_PATH or the system's)
-  --onnx <folder>   the ort engine's ONNX files (default <models>/onnx)
+  --onnx <folder>   the ort engine's ONNX files (default <models>/onnx), fetched
+                    into or checked there against the same pins
   --diff            mean absolute difference (0-255) and PSNR of two pictures";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +180,7 @@ fn main() -> ExitCode {
     };
     let load = Load { dir: &dir, engine: cli.engine, onnx: cli.onnx.as_deref() };
     finish(match cli.command {
-        Command::Fetch => fetch(&dir, cli.engine),
+        Command::Fetch => fetch(&dir, cli.engine, cli.onnx.as_deref()),
         Command::Run { from, out, seed } => run(&load, &from, out, seed),
         Command::Bench { inputs, out, timings, prompt, settings, repeat } => {
             bench(&load, &inputs, &out, &timings, &prompt, &settings, repeat)
@@ -197,30 +200,51 @@ fn finish(done: Result<(), Error>) -> ExitCode {
     }
 }
 
-/// Fetches whatever weights `dir` lacks for `engine`, saying how far on
-/// stderr every 256 MB; with nothing missing, only checks them. The ort
-/// engine needs only the text encoder and the tokenizer from here.
-fn fetch(dir: &Path, engine: Backend) -> Result<(), Error> {
-    let files = models::needed(engine);
-    if models::missing_of(dir, &files).is_empty() {
-        return models::fetch_files(dir, &files, |_| {});
+/// Fetches whatever `engine` lacks, saying how much first and how far on
+/// stderr every 256 MB; with nothing missing, only checks what's there.
+/// Candle's seven files come from Hugging Face into `dir`; the ort
+/// engine's seven from Zyme's GitHub release, three into `dir` and the ONNX
+/// files into `onnx` (by default `<dir>/onnx`).
+fn fetch(dir: &Path, engine: Backend, onnx: Option<&Path>) -> Result<(), Error> {
+    let announce = |missing: u64, what: &str, into: String| {
+        if missing > 0 {
+            eprintln!("zyme-lite: fetching {what} ({:.1} GB) into {into}. This happens once.", missing as f64 / 1e9);
+        }
+    };
+    match engine {
+        Backend::Candle => {
+            let files = models::needed(engine);
+            let missing = models::missing_of(dir, &files).iter().map(|file| file.bytes).sum();
+            announce(missing, "the weights", dir.display().to_string());
+            models::fetch_files(dir, &files, report(missing))
+        }
+        Backend::Ort => {
+            let onnx = onnx.map_or_else(|| models::onnx_dir(dir), Path::to_owned);
+            let missing = models::missing_ort(dir, &onnx).iter().map(|(_, file)| file.bytes).sum();
+            let into = format!("{} and {}", dir.display(), onnx.display());
+            announce(missing, "the ONNX Runtime engine's files", into);
+            models::fetch_ort(dir, &onnx, report(missing))
+        }
     }
-    let gigabytes = files.iter().map(|file| file.bytes).sum::<u64>() as f64 / 1e9;
-    eprintln!("zyme-lite: fetching the weights ({gigabytes:.1} GB) into {}. This happens once.", dir.display());
+}
+
+/// A fetch's progress on stderr, a line a file every 256 MB, when anything
+/// comes down at all (`missing` bytes).
+fn report(missing: u64) -> impl FnMut(&models::Progress) {
     let mut said: Option<(&str, u64)> = None;
-    models::fetch_files(dir, &files, |progress| {
-        let now = (progress.file.name, progress.file_done >> 28);
-        if said != Some(now) {
+    move |progress| {
+        let now = (progress.name, progress.file_done >> 28);
+        if missing > 0 && said != Some(now) {
             said = Some(now);
             eprintln!(
                 "zyme-lite: {} {:.0} of {:.0} MB ({:.0}% of all)",
-                progress.file.name,
+                progress.name,
                 progress.file_done as f64 / 1e6,
-                progress.file.bytes as f64 / 1e6,
+                progress.bytes as f64 / 1e6,
                 progress.done as f64 * 100.0 / progress.total as f64
             );
         }
-    })
+    }
 }
 
 /// The output folder: `--out`, or Lite's in `io.json`, joined the first
@@ -268,7 +292,7 @@ fn run(load: &Load<'_>, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64
         // Said before any weights come down for it.
         return load.engine(PROMPT).map(drop);
     }
-    fetch(load.dir, load.engine)?;
+    fetch(load.dir, load.engine, load.onnx)?;
     let seed = seed.unwrap_or_else(|| fastrand::u64(..1 << 31));
     eprintln!("zyme-lite: {} + {}, seed {seed}, on {}", a.display(), b.display(), load.engine);
     let engine = load.engine(PROMPT)?;

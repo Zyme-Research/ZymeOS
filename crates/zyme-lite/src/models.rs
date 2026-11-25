@@ -16,20 +16,26 @@
 //! and modification time are kept in `verified.json`, and a file that still
 //! has both isn't hashed again on load. A file changed since is hashed.
 //!
-//! *Two engines:* candle reads all seven files; ONNX Runtime ([`Backend::Ort`])
-//! reads only the text encoder and the tokenizer's two from here ([`needed`]),
-//! and its three models from the ONNX files ([`ONNX_FILES`], in [`onnx_dir`]),
-//! exported once from these weights.
+//! *Two engines, two sources:* candle reads all seven files, fetched from
+//! their own Hugging Face repositories ([`FILES`], [`fetch`]). ONNX Runtime
+//! ([`Backend::Ort`]) reads the text encoder and the tokenizer's two from
+//! here ([`needed`]) and its three models from the ONNX files ([`ONNX_FILES`],
+//! in [`onnx_dir`]), exported once from these weights; all seven of its
+//! files come from one GitHub release of this repository ([`RELEASE`],
+//! [`ORT_FILES`], [`fetch_ort`]), the UNet's weights in two parts joined
+//! back into one file as they arrive.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use crate::release::TOKEN_VAR;
+use crate::release::{Opened, Source};
 use crate::{Backend, Error};
 
 const SD15: &str = "stable-diffusion-v1-5/stable-diffusion-v1-5";
@@ -148,8 +154,10 @@ pub fn models_dir() -> Option<PathBuf> {
 /// How far a fetch has got, for a progress bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
-    /// The file coming down now.
-    pub file: &'static ModelFile,
+    /// The file coming down now (a split file by its own name, not a
+    /// part's), and its size.
+    pub name: &'static str,
+    pub bytes: u64,
     /// Its bytes so far.
     pub file_done: u64,
     /// All the files' bytes so far, those already there included, and in all.
@@ -188,13 +196,19 @@ pub fn fetch_files(dir: &Path, files: &[&'static ModelFile], mut progress: impl 
     let mut done = 0;
     for &file in files {
         let path = dir.join(file.name);
-        if ledger.vouches(&path, file.name, file.sha256) || hash_matches(&path, file)? {
-            ledger.record(&path, file.name, file.sha256);
-            done += file.bytes;
-            progress(&Progress { file, file_done: file.bytes, done, total });
+        let (name, bytes) = (file.name, file.bytes);
+        if ledger.vouches(&path, name, file.sha256) || hash_matches(&path, bytes, file.sha256)? {
+            ledger.record(&path, name, file.sha256);
+            done += bytes;
+            progress(&Progress { name, bytes, file_done: bytes, done, total });
             continue;
         }
-        download(file, dir, |file_done| progress(&Progress { file, file_done, done: done + file_done, total }))?;
+        let url = file.url();
+        let whole = [Piece { asset: name, offset: 0, bytes, sha256: file.sha256 }];
+        let mut open = |_: &Piece<'_>, from: u64| hugging_face(&url, from).map_err(|reason| (url.clone(), reason));
+        download(dir, &Pinned { name, bytes, sha256: file.sha256 }, &whole, &mut open, &mut |file_done| {
+            progress(&Progress { name, bytes, file_done, done: done + file_done, total });
+        })?;
         ledger.record(&path, file.name, file.sha256);
         ledger.write(dir);
         done += file.bytes;
@@ -242,27 +256,118 @@ fn check_pinned(dir: &Path, pinned: &[(&str, &str)]) -> Result<(), Error> {
     Ok(())
 }
 
-/// One file the ONNX Runtime engine reads: its name in the ONNX folder and
-/// its SHA-256, once there is one to pin.
+/// The GitHub release the ONNX Runtime engine's files are the assets of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OnnxFile {
-    pub name: &'static str,
-    /// Lowercase hex; `None` until the export has been run and its files
-    /// published at fixed hashes.
-    pub sha256: Option<&'static str>,
+pub struct Release {
+    pub owner: &'static str,
+    pub repo: &'static str,
+    pub tag: &'static str,
 }
 
-/// The ONNX files, exported once from [`FILES`] (the UNet with the LCM LoRA
-/// fused, the VAE's encoder, TAESD's decoder; the UNet's weights in a file
-/// beside it, being over the 2 GB a single ONNX file holds). *Not pinned
-/// yet:* the export hasn't been run where its output could be kept, so
-/// these are `None`, and the files are used as found until the hashes from
-/// its `manifest.json` are filled in here.
-pub const ONNX_FILES: [OnnxFile; 4] = [
-    OnnxFile { name: "vae_encoder.onnx", sha256: None },
-    OnnxFile { name: "unet.onnx", sha256: None },
-    OnnxFile { name: "unet.onnx.data", sha256: None },
-    OnnxFile { name: "taesd_decoder.onnx", sha256: None },
+/// [410]'s bundle, attached to the ISO release that first fetches it. A
+/// later release keeps this tag until the export changes. *If the release
+/// is published under another tag, this line is the one edit.*
+pub const RELEASE: Release = Release { owner: "stewratt", repo: "ZymeOS", tag: "zyme-os-20261125-zyme-lite-fetch" };
+
+/// One asset a split file is cut into: plain bytes, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub name: &'static str,
+    pub bytes: u64,
+    /// The part's own SHA-256, so a bad part is caught as it ends, not
+    /// gigabytes later.
+    pub sha256: &'static str,
+}
+
+/// One file the ONNX Runtime engine reads, as its release holds it: one
+/// asset of the same name, or `parts` joined in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseFile {
+    /// Its name where it's kept, and the asset's when it isn't split.
+    pub name: &'static str,
+    /// The whole file's size and SHA-256, lowercase hex: what is checked.
+    pub bytes: u64,
+    pub sha256: &'static str,
+    /// The assets it's cut into; empty when it's one.
+    pub parts: &'static [Part],
+}
+
+impl ReleaseFile {
+    /// One of [`FILES`], as the release holds it: unchanged, one asset.
+    const fn as_is(file: &ModelFile) -> ReleaseFile {
+        ReleaseFile { name: file.name, bytes: file.bytes, sha256: file.sha256, parts: &[] }
+    }
+
+    /// The assets it comes as, each at its offset in the file.
+    fn pieces(&self) -> Vec<Piece<'static>> {
+        if self.parts.is_empty() {
+            return vec![Piece { asset: self.name, offset: 0, bytes: self.bytes, sha256: self.sha256 }];
+        }
+        let mut offset = 0;
+        self.parts
+            .iter()
+            .map(|part| {
+                let piece = Piece { asset: part.name, offset, bytes: part.bytes, sha256: part.sha256 };
+                offset += part.bytes;
+                piece
+            })
+            .collect()
+    }
+
+    fn pinned(&self) -> Pinned<'static> {
+        Pinned { name: self.name, bytes: self.bytes, sha256: self.sha256 }
+    }
+}
+
+/// The three of [`FILES`] the ONNX Runtime engine reads from the models
+/// folder ([`needed`]), as its release holds them: the pins are
+/// [`FILES`]'s own.
+pub const ORT_MODELS: [ReleaseFile; 3] =
+    [ReleaseFile::as_is(&FILES[1]), ReleaseFile::as_is(&FILES[3]), ReleaseFile::as_is(&FILES[4])];
+
+/// The ONNX files, exported once from [`FILES`] by
+/// `blendbench/tools/export_onnx.py` (the UNet with the LCM LoRA fused, the
+/// VAE's encoder, TAESD's decoder; the UNet's weights in a file beside it,
+/// being over the 2 GB a single ONNX file holds), pinned at the real
+/// export's hashes (`apps/lite.md` §3). The UNet's weights are over the
+/// 2 GiB a release asset may be, so the release holds them as two parts
+/// ([410], `blendbench/tools/bundle_onnx.py`).
+pub const ONNX_FILES: [ReleaseFile; 4] = [
+    ReleaseFile {
+        name: "vae_encoder.onnx",
+        bytes: 136_717_194,
+        sha256: "bbaae74edd9612d24912065eaf709e5c815da22e45cd73c5358f2bd348cc1e09",
+        parts: &[],
+    },
+    ReleaseFile {
+        name: "unet.onnx",
+        bytes: 468_702,
+        sha256: "771cfd27385e3d1ca3548987309b4c52248049bc0eafe9288744a2dd1f73edd9",
+        parts: &[],
+    },
+    ReleaseFile {
+        name: "unet.onnx.data",
+        bytes: 3_438_084_480,
+        sha256: "4b327192cc0c39b134447737dfe8c4a9de59a595a3708fe76076f46b2ee58784",
+        parts: &[
+            Part {
+                name: "unet.onnx.data.001",
+                bytes: 1_719_664_640,
+                sha256: "684a0e2878ecd8c15a902db6c78c30ab65dc94135ea44ced909590490331bcc3",
+            },
+            Part {
+                name: "unet.onnx.data.002",
+                bytes: 1_718_419_840,
+                sha256: "85fa0271b8cdc06917fd770ccebca10c3d3087863e18d939aa5658e1e3931e05",
+            },
+        ],
+    },
+    ReleaseFile {
+        name: "taesd_decoder.onnx",
+        bytes: 4_926_323,
+        sha256: "e1765c556f141dae06c9a438c2c9af1fb6bc44ed4420327783ffc3fef87120d6",
+        parts: &[],
+    },
 ];
 
 /// The ONNX files' folder when none is given: `<models>/onnx`.
@@ -270,99 +375,243 @@ pub fn onnx_dir(models: &Path) -> PathBuf {
     models.join("onnx")
 }
 
-/// Checks the ONNX files in `dir`: each must be there, and each that is
-/// pinned must match its pin (hashed once, then vouched for by the folder's
-/// own `verified.json`, as the weights are). Returns the names of those not
-/// pinned, which are used as found: nothing is hashed for them, since
-/// hashing 3.4 GB on every load only to print it would tell no one anything.
-pub fn verify_onnx(dir: &Path) -> Result<Vec<&'static str>, Error> {
+/// Everything the ONNX Runtime engine reads, each with the folder it goes
+/// in: [`ORT_MODELS`] in `models`, [`ONNX_FILES`] in `onnx`.
+pub fn ort_files<'a>(models: &'a Path, onnx: &'a Path) -> Vec<(&'a Path, &'static ReleaseFile)> {
+    let models = ORT_MODELS.iter().map(|file| (models, file));
+    models.chain(ONNX_FILES.iter().map(|file| (onnx, file))).collect()
+}
+
+/// Those of [`ort_files`] not there whole yet (by size alone; a fetch
+/// checks them).
+pub fn missing_ort<'a>(models: &'a Path, onnx: &'a Path) -> Vec<(&'a Path, &'static ReleaseFile)> {
+    let whole = |dir: &Path, file: &ReleaseFile| fs::metadata(dir.join(file.name)).is_ok_and(|m| m.len() == file.bytes);
+    ort_files(models, onnx).into_iter().filter(|&(dir, file)| !whole(dir, file)).collect()
+}
+
+/// [`fetch`] for the ONNX Runtime engine: makes `models` and `onnx` hold
+/// its seven files ([`ort_files`]) whole and matching their pins, from
+/// [`RELEASE`]. A split file's parts come down in order into one file,
+/// hashed as they arrive, renamed in only if whole and matching; a fetch cut
+/// off, in a part or between two, resumes where it stopped. With a GitHub
+/// token in `ZYME_LITE_GITHUB_TOKEN` the release is read the way a private
+/// repository needs (`release.rs`); without, the public way.
+pub fn fetch_ort(models: &Path, onnx: &Path, progress: impl FnMut(&Progress)) -> Result<(), Error> {
+    fetch_release(&ort_files(models, onnx), &mut [Source::github(RELEASE)], progress)
+}
+
+/// Fetches `files` into their folders from `sources`, each asset from the
+/// first source that has it.
+pub(crate) fn fetch_release(
+    files: &[(&Path, &'static ReleaseFile)],
+    sources: &mut [Source],
+    mut progress: impl FnMut(&Progress),
+) -> Result<(), Error> {
+    let total = files.iter().map(|(_, file)| file.bytes).sum();
+    let mut done = 0;
+    for &(dir, file) in files {
+        fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        let mut ledger = Ledger::read(dir);
+        let path = dir.join(file.name);
+        let (name, bytes) = (file.name, file.bytes);
+        if !(ledger.vouches(&path, name, file.sha256) || hash_matches(&path, bytes, file.sha256)?) {
+            let mut open = |piece: &Piece<'_>, from: u64| {
+                let mut last = (String::new(), "no source to fetch it from".to_owned());
+                for source in sources.iter_mut() {
+                    match source.open(piece.asset, from) {
+                        Ok(opened) => return Ok(opened),
+                        Err(failed) => last = (failed.url, failed.reason),
+                    }
+                }
+                Err(last)
+            };
+            download(dir, &file.pinned(), &file.pieces(), &mut open, &mut |file_done| {
+                progress(&Progress { name, bytes, file_done, done: done + file_done, total });
+            })?;
+        }
+        ledger.record(&path, name, file.sha256);
+        ledger.write(dir);
+        done += bytes;
+        progress(&Progress { name, bytes, file_done: bytes, done, total });
+    }
+    Ok(())
+}
+
+/// Checks the ONNX files in `dir` (the fetched ones, or a folder given with
+/// `--onnx`): each must be there and match its pin, hashed once, then
+/// vouched for by the folder's own `verified.json`, as the weights are.
+pub fn verify_onnx(dir: &Path) -> Result<(), Error> {
     for file in &ONNX_FILES {
         if !dir.join(file.name).is_file() {
             return Err(Error::Engine(format!(
-                "{} isn't in {}: the ONNX Runtime engine needs its ONNX files, exported once from the weights \
-                 (give their folder with --onnx)",
+                "{} isn't in {}: fetch the ONNX Runtime engine's files first (zyme-lite --fetch --engine ort), \
+                 or give the folder they are in with --onnx",
                 file.name,
                 dir.display()
             )));
         }
     }
-    let pinned: Vec<(&str, &str)> =
-        ONNX_FILES.iter().filter_map(|file| file.sha256.map(|sha256| (file.name, sha256))).collect();
-    if !pinned.is_empty() {
-        check_pinned(dir, &pinned)?;
-    }
-    Ok(ONNX_FILES.iter().filter(|file| file.sha256.is_none()).map(|file| file.name).collect())
+    let pinned: Vec<(&str, &str)> = ONNX_FILES.iter().map(|file| (file.name, file.sha256)).collect();
+    check_pinned(dir, &pinned)
 }
 
-/// Whether the file at `path` is there and hashes to `file`'s SHA-256.
-fn hash_matches(path: &Path, file: &ModelFile) -> Result<bool, Error> {
+/// Whether the file at `path` is there, `bytes` long, and hashes to `sha256`.
+fn hash_matches(path: &Path, bytes: u64, sha256: &str) -> Result<bool, Error> {
     match fs::metadata(path) {
-        Ok(meta) if meta.len() == file.bytes => Ok(sha256_of(path).map_err(|e| Error::io(path, e))? == file.sha256),
+        Ok(meta) if meta.len() == bytes => Ok(sha256_of(path).map_err(|e| Error::io(path, e))? == sha256),
         _ => Ok(false),
     }
 }
 
-/// Downloads `file` into `dir`, resuming a part-file left there, hashing
-/// as it goes; renamed in only if whole and matching.
-fn download(file: &ModelFile, dir: &Path, mut progress: impl FnMut(u64)) -> Result<(), Error> {
-    let url = file.url();
-    let failed = |reason: String| Error::Download { file: file.name.to_owned(), url: url.clone(), reason };
+/// A file as pinned: its name, size and SHA-256.
+struct Pinned<'a> {
+    name: &'a str,
+    bytes: u64,
+    sha256: &'a str,
+}
+
+/// One asset (or address) a file comes down as, at its offset in the file;
+/// a file not split is one piece, the whole.
+#[derive(Debug, Clone, Copy)]
+struct Piece<'a> {
+    asset: &'a str,
+    offset: u64,
+    bytes: u64,
+    sha256: &'a str,
+}
+
+/// Asks for a piece's bytes from an offset into it: the bytes, or the
+/// address asked and why not.
+type Open<'a> = dyn FnMut(&Piece<'_>, u64) -> Result<Opened, (String, String)> + 'a;
+
+/// A GET of a Hugging Face file from byte `from` on.
+fn hugging_face(url: &str, from: u64) -> Result<Opened, String> {
+    let request = ureq::get(url);
+    let request = if from > 0 { request.header("Range", format!("bytes={from}-")) } else { request };
+    let response = request.call().map_err(|e| e.to_string())?;
+    let partial = response.status().as_u16() == 206;
+    Ok(Opened { url: url.to_owned(), partial, body: Box::new(response.into_body().into_reader()) })
+}
+
+/// Downloads `file` into `dir` as `pieces`, in order, into one part-file
+/// (`.<name>.part`), resuming it where it ends, hashing as it goes; renamed
+/// in only if whole and matching. A piece already on disk is hashed again
+/// (no network), a piece cut off is asked for from where it stopped, and a
+/// piece that doesn't match its own pin is cut off the part-file, so the
+/// next fetch asks for that piece again and keeps those before it.
+fn download(
+    dir: &Path,
+    file: &Pinned<'_>,
+    pieces: &[Piece<'_>],
+    open: &mut Open<'_>,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), Error> {
     let part = dir.join(format!(".{}.part", file.name));
-    let mut have = fs::metadata(&part).map_or(0, |meta| meta.len());
+    let on_part = |e: io::Error| Error::io(&part, e);
+    let mut out = OpenOptions::new().create(true).append(true).open(&part).map_err(on_part)?;
+    let mut have = out.metadata().map_err(on_part)?.len();
     if have > file.bytes {
+        out.set_len(0).map_err(on_part)?;
         have = 0;
     }
-    let request = ureq::get(&url);
-    let request = if have > 0 { request.header("Range", format!("bytes={have}-")) } else { request };
-    let response = request.call().map_err(|e| failed(e.to_string()))?;
-    // 206: the rest, after the part. Anything else: the whole file again.
-    let resumed = have > 0 && response.status().as_u16() == 206;
-    let mut hasher = Sha256::new();
-    let mut out = if resumed {
-        hash_into(&part, &mut hasher).map_err(|e| Error::io(&part, e))?;
-        OpenOptions::new().append(true).open(&part).map_err(|e| Error::io(&part, e))?
-    } else {
-        have = 0;
-        File::create(&part).map_err(|e| Error::io(&part, e))?
-    };
-    let mut body = response.into_body().into_reader();
+    let mut whole = Sha256::new();
     let mut buffer = vec![0; 1 << 20];
-    let mut reported = have;
-    progress(have);
-    loop {
-        let read = body.read(&mut buffer).map_err(|e| failed(e.to_string()))?;
-        if read == 0 {
-            break;
+    for piece in pieces {
+        let failed = |url: String, reason: String| Error::Download { file: piece.asset.to_owned(), url, reason };
+        let end = piece.offset + piece.bytes;
+        let before = whole.clone();
+        // A split file's part has its own hash too; a whole file's is the end's.
+        let split = piece.bytes != file.bytes;
+        let mut own = Sha256::new();
+        let mut present = have.min(end).saturating_sub(piece.offset);
+        hash_span(&part, piece.offset, present, &mut whole, &mut own).map_err(on_part)?;
+        let restart = |out: &mut File, whole: &mut Sha256, own: &mut Sha256| {
+            out.set_len(piece.offset).map_err(on_part)?;
+            (*whole, *own) = (before.clone(), Sha256::new());
+            Ok::<_, Error>(())
+        };
+        if present == piece.bytes {
+            if !split || hex(&own.clone().finalize()) == piece.sha256 {
+                continue;
+            }
+            restart(&mut out, &mut whole, &mut own)?;
+            (have, present) = (piece.offset, 0);
         }
-        have += read as u64;
-        // Anything longer than the file can't be it: stop rather than
-        // fill the disk.
-        if have > file.bytes {
-            drop(out);
-            let _ = fs::remove_file(&part);
-            return Err(failed(format!("it is larger than the {} bytes expected", file.bytes)));
+        let opened = open(piece, present).map_err(|(url, reason)| failed(url, reason))?;
+        // 206: the rest of the piece. Anything else: the whole piece again.
+        if present > 0 && !opened.partial {
+            restart(&mut out, &mut whole, &mut own)?;
+            have = piece.offset;
         }
-        hasher.update(&buffer[..read]);
-        out.write_all(&buffer[..read]).map_err(|e| Error::io(&part, e))?;
-        if have - reported >= 1 << 20 {
-            reported = have;
-            progress(have);
+        let (url, mut body) = (opened.url, opened.body);
+        let mut reported = have;
+        progress(have);
+        loop {
+            let read = body.read(&mut buffer).map_err(|e| failed(url.clone(), e.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            // Anything longer than the piece can't be it: stop rather than
+            // fill the disk.
+            if have + read as u64 > end {
+                restart(&mut out, &mut whole, &mut own)?;
+                let reason = format!("it is larger than the {} bytes expected", piece.bytes);
+                return Err(failed(url.clone(), reason));
+            }
+            have += read as u64;
+            whole.update(&buffer[..read]);
+            own.update(&buffer[..read]);
+            out.write_all(&buffer[..read]).map_err(on_part)?;
+            if have - reported >= 1 << 20 {
+                reported = have;
+                progress(have);
+            }
+        }
+        out.sync_all().map_err(on_part)?;
+        progress(have);
+        if have != end {
+            // Kept, so the next fetch resumes it.
+            let reason =
+                format!("it stopped at {} of {} bytes; fetch again to resume", have - piece.offset, piece.bytes);
+            return Err(failed(url.clone(), reason));
+        }
+        if split {
+            let found = hex(&own.finalize());
+            if found != piece.sha256 {
+                out.set_len(piece.offset).map_err(on_part)?;
+                let file = format!("{} (part of {})", piece.asset, file.name);
+                return Err(Error::Checksum { file, expected: piece.sha256.to_owned(), found });
+            }
         }
     }
-    out.sync_all().map_err(|e| Error::io(&part, e))?;
     drop(out);
-    progress(have);
-    if have != file.bytes {
-        // Kept, so the next fetch resumes it.
-        return Err(failed(format!("it stopped at {have} of {} bytes; fetch again to resume", file.bytes)));
-    }
-    let found = hex(&hasher.finalize());
-    if found != file.sha256 {
+    let found = hex(&whole.finalize());
+    if have != file.bytes || found != file.sha256 {
         let _ = fs::remove_file(&part);
         return Err(Error::Checksum { file: file.name.to_owned(), expected: file.sha256.to_owned(), found });
     }
     let path = dir.join(file.name);
     fs::rename(&part, &path).map_err(|e| Error::io(&path, e))
+}
+
+/// Feeds `len` bytes of the file at `path`, from `offset`, to both hashers.
+fn hash_span(path: &Path, offset: u64, len: u64, whole: &mut Sha256, own: &mut Sha256) -> io::Result<()> {
+    if len == 0 {
+        return Ok(());
+    }
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    let mut reader = BufReader::with_capacity(1 << 20, file.take(len));
+    loop {
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        whole.update(chunk);
+        own.update(chunk);
+        let read = chunk.len();
+        reader.consume(read);
+    }
 }
 
 /// `verified.json`: each file checked, with the size and modification time
@@ -506,23 +755,231 @@ mod tests {
     }
 
     #[test]
-    fn onnx_files_must_be_there_and_unpinned_ones_are_named() {
+    fn the_onnx_files_must_be_there_and_match_their_pins() {
         let dir = scratch("onnx");
         assert!(matches!(verify_onnx(&dir), Err(Error::Engine(_))));
         for file in &ONNX_FILES {
             fs::write(dir.join(file.name), b"graph").expect("file");
         }
-        let unpinned = verify_onnx(&dir).expect("there");
-        assert_eq!(unpinned.len(), ONNX_FILES.iter().filter(|file| file.sha256.is_none()).count());
-        for file in &ONNX_FILES {
-            if let Some(sha256) = file.sha256 {
-                assert_eq!(sha256.len(), 64, "{}", file.name);
+        // A folder given with --onnx is held to the same pins.
+        assert!(matches!(verify_onnx(&dir), Err(Error::Checksum { .. })));
+        assert!(Ledger::read(&dir).files.is_empty());
+        assert_eq!(onnx_dir(Path::new("/m")), Path::new("/m/onnx"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn is_pin(sha256: &str) -> bool {
+        sha256.len() == 64 && sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    }
+
+    #[test]
+    fn the_release_pins_are_whole() {
+        assert_eq!(RELEASE.tag, "zyme-os-20261125-zyme-lite-fetch");
+        let (models, onnx) = (Path::new("/m"), Path::new("/m/onnx"));
+        let files = ort_files(models, onnx);
+        assert_eq!(files.len(), 7);
+        // The three from the models folder are FILES' own, as needed() lists them.
+        let from_models: Vec<&str> = files.iter().filter(|(dir, _)| *dir == models).map(|(_, f)| f.name).collect();
+        let needed_names: Vec<&str> = needed(Backend::Ort).iter().map(|file| file.name).collect();
+        assert_eq!(from_models, needed_names);
+        for (file, pinned) in ORT_MODELS.iter().zip(needed(Backend::Ort)) {
+            assert_eq!((file.bytes, file.sha256, file.parts.len()), (pinned.bytes, pinned.sha256, 0));
+        }
+        let mut assets = std::collections::HashSet::new();
+        for (_, file) in &files {
+            assert!(is_pin(file.sha256), "{}", file.name);
+            for piece in file.pieces() {
+                assert!(is_pin(piece.sha256) && piece.bytes < 2 << 30, "{}", piece.asset);
+                assert!(assets.insert(piece.asset), "{} twice", piece.asset);
+            }
+            if !file.parts.is_empty() {
+                assert_eq!(file.parts.iter().map(|part| part.bytes).sum::<u64>(), file.bytes, "{}", file.name);
             }
         }
-        // A pinned file that doesn't match is refused.
-        let bad = [("unet.onnx", FILES[0].sha256)];
-        assert!(matches!(check_pinned(&dir, &bad), Err(Error::Checksum { .. })));
-        assert_eq!(onnx_dir(Path::new("/m")), Path::new("/m/onnx"));
+        // The measured export's and [410]'s bundle's, as manifest.json has them.
+        let data = &ONNX_FILES[2];
+        assert_eq!(data.name, "unet.onnx.data");
+        assert_eq!(data.pieces()[1].offset, 1_719_664_640);
+        assert_eq!(files.iter().map(|(_, file)| file.bytes).sum::<u64>(), 4_074_047_154);
+    }
+
+    // The fetch from a release, against a server on 127.0.0.1.
+
+    use crate::release::GitHub;
+    use crate::test_server::{Reply, Seen, Server};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn leak(text: String) -> &'static str {
+        Box::leak(text.into_boxed_str())
+    }
+
+    fn sha(bytes: &[u8]) -> &'static str {
+        leak(hex(&Sha256::digest(bytes)))
+    }
+
+    /// `bytes` as a release file called `name`, cut at `cuts` into parts.
+    fn release_file(name: &'static str, bytes: &[u8], cuts: &[usize]) -> &'static ReleaseFile {
+        let mut edges = vec![0];
+        edges.extend_from_slice(cuts);
+        edges.push(bytes.len());
+        let parts: Vec<Part> = if cuts.is_empty() {
+            Vec::new()
+        } else {
+            edges
+                .windows(2)
+                .enumerate()
+                .map(|(i, edge)| Part {
+                    name: leak(format!("{name}.{:03}", i + 1)),
+                    bytes: (edge[1] - edge[0]) as u64,
+                    sha256: sha(&bytes[edge[0]..edge[1]]),
+                })
+                .collect()
+        };
+        let parts = Box::leak(parts.into_boxed_slice());
+        Box::leak(Box::new(ReleaseFile { name, bytes: bytes.len() as u64, sha256: sha(bytes), parts }))
+    }
+
+    /// A release on a local server: each asset's bytes by name, served at
+    /// GitHub's public address; `answer` may answer first instead.
+    fn serve(
+        assets: Vec<(&'static str, Vec<u8>)>,
+        answer: impl Fn(&Seen, &[u8]) -> Option<Reply> + Send + Sync + 'static,
+    ) -> Server {
+        let assets: HashMap<&str, Vec<u8>> = assets.into_iter().collect();
+        Server::start(move |request| {
+            let name = request.path.strip_prefix("/o/r/releases/download/t/").unwrap_or_default();
+            match assets.get(name) {
+                Some(bytes) => answer(request, bytes).unwrap_or_else(|| Reply::bytes(bytes.to_vec(), request)),
+                None => Reply::status(404),
+            }
+        })
+    }
+
+    fn sources(server: &Server) -> [Source; 1] {
+        let release = Release { owner: "o", repo: "r", tag: "t" };
+        [Source::GitHub(GitHub::new(&server.url(), "http://127.0.0.1:9", release, None))]
+    }
+
+    fn content(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    /// Each part's bytes, by its asset name.
+    fn assets_of(file: &ReleaseFile, bytes: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+        let pieces = file.pieces();
+        pieces.iter().map(|p| (p.asset, bytes[p.offset as usize..(p.offset + p.bytes) as usize].to_vec())).collect()
+    }
+
+    #[test]
+    fn a_split_file_is_joined_into_one_and_checked_whole() {
+        let dir = scratch("join");
+        let bytes = content(3 << 20);
+        let file = release_file("big.data", &bytes, &[1 << 20, 2 << 20]);
+        let small = release_file("small.onnx", b"a graph", &[]);
+        let mut assets = assets_of(file, &bytes);
+        assets.push(("small.onnx", b"a graph".to_vec()));
+        let server = serve(assets, |_, _| None);
+        let mut lines = Vec::new();
+        fetch_release(&[(&dir, file), (&dir, small)], &mut sources(&server), |progress| {
+            lines.push(progress.name);
+        })
+        .expect("fetched");
+        assert_eq!(fs::read(dir.join("big.data")).expect("joined"), bytes);
+        assert_eq!(fs::read(dir.join("small.onnx")).expect("there"), b"a graph");
+        assert!(!dir.join(".big.data.part").exists());
+        // Progress names the file, never a part.
+        assert!(lines.iter().all(|name| *name == "big.data" || *name == "small.onnx"));
+        let asked: Vec<String> = server.requests().into_iter().map(|seen| seen.path).collect();
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert!(asked[0].ends_with("big.data.001") && asked[2].ends_with("big.data.003"), "in order");
+        // Fetched again: checked, nothing asked for.
+        fetch_release(&[(&dir, file), (&dir, small)], &mut sources(&server), |_| {}).expect("checked");
+        assert_eq!(server.requests().len(), 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fetch_cut_off_resumes_across_the_parts() {
+        let dir = scratch("resume");
+        let bytes = content(5000);
+        let file = release_file("w.data", &bytes, &[2000]);
+        // The second part is cut off at 700 bytes the first time it's asked for.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let server = serve(assets_of(file, &bytes), move |request, bytes| {
+            let first = request.path.ends_with(".002") && counted.fetch_add(1, Ordering::SeqCst) == 0;
+            first.then(|| Reply::bytes(bytes.to_vec(), request).cut_at(700))
+        });
+        let cut = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {});
+        assert!(matches!(cut, Err(Error::Download { .. })), "{cut:?}");
+        assert!(!dir.join("w.data").exists());
+        assert_eq!(fs::metadata(dir.join(".w.data.part")).expect("kept").len(), 2700);
+        fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}).expect("resumed");
+        assert_eq!(fs::read(dir.join("w.data")).expect("whole"), bytes);
+        let seen = server.requests();
+        assert_eq!(seen.len(), 3, "the first part once: {seen:?}");
+        assert!(seen[2].path.ends_with(".002") && seen[2].range.as_deref() == Some("bytes=700-"), "{seen:?}");
+
+        // A part-file that ends where a part does: the next part from its start.
+        fs::remove_file(dir.join("w.data")).expect("removed");
+        fs::write(dir.join(".w.data.part"), &bytes[..2000]).expect("part-file");
+        fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}).expect("resumed");
+        assert_eq!(fs::read(dir.join("w.data")).expect("whole"), bytes);
+        let seen = server.requests();
+        assert_eq!(seen.len(), 4);
+        assert!(seen[3].path.ends_with(".002") && seen[3].range.is_none(), "{seen:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupted_part_or_asset_is_refused() {
+        let dir = scratch("corrupt");
+        let bytes = content(4000);
+        let file = release_file("w.data", &bytes, &[1500]);
+        let single = release_file("one.onnx", &bytes[..900], &[]);
+        let mut assets = assets_of(file, &bytes);
+        assets.push(("one.onnx", bytes[..900].to_vec()));
+        // The second part, and the single asset, served with one byte wrong.
+        let server = serve(assets, |request, bytes| {
+            let bad = request.path.ends_with(".002") || request.path.ends_with("one.onnx");
+            bad.then(|| {
+                let mut wrong = bytes.to_vec();
+                wrong[10] ^= 1;
+                Reply::bytes(wrong, request)
+            })
+        });
+        let Err(Error::Checksum { file: named, .. }) = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {})
+        else {
+            panic!("not refused")
+        };
+        assert!(named.contains("w.data.002") && named.contains("part of w.data"), "{named}");
+        assert!(!dir.join("w.data").exists());
+        // The good part before it is kept, the bad one cut off.
+        assert_eq!(fs::metadata(dir.join(".w.data.part")).expect("kept").len(), 1500);
+        let refused = fetch_release(&[(&dir, single)], &mut sources(&server), |_| {});
+        assert!(matches!(refused, Err(Error::Checksum { .. })), "{refused:?}");
+        assert!(!dir.join("one.onnx").exists() && !dir.join(".one.onnx.part").exists());
+        // A part-file corrupted on disk is caught before anything is asked.
+        let mut wrong = bytes[..1500].to_vec();
+        wrong[0] ^= 1;
+        fs::write(dir.join(".w.data.part"), &wrong).expect("part-file");
+        let before = server.requests().len();
+        assert!(fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}).is_err());
+        let seen = server.requests();
+        assert!(seen[before].path.ends_with(".001") && seen[before].range.is_none(), "asked again: {seen:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_private_release_without_a_login_is_refused_plainly() {
+        let dir = scratch("private");
+        // GitHub answers 404 to a private repository's assets without a login.
+        let server = Server::start(|_| Reply::status(404));
+        let file = release_file("one.onnx", b"graph", &[]);
+        let Err(e) = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}) else { panic!("not refused") };
+        let said = e.to_string();
+        assert!(said.contains(TOKEN_VAR) && said.contains("private") && said.contains("one.onnx"), "{said}");
         let _ = fs::remove_dir_all(&dir);
     }
 

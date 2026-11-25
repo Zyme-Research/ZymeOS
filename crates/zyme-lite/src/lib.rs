@@ -16,8 +16,10 @@
 //! The library is what the app ([404]) calls, off its UI thread:
 //!
 //! - [`models`]: the weights, listed with their sizes and SHA-256s, fetched
-//!   from Hugging Face at pinned revisions into [`models::models_dir`],
-//!   resumably, with a progress callback ([`models::fetch`]).
+//!   resumably into [`models::models_dir`] with a progress callback:
+//!   candle's from Hugging Face at pinned revisions ([`models::fetch`]),
+//!   the ONNX Runtime engine's from one GitHub release of this repository
+//!   at a pinned tag ([`models::fetch_ort`]).
 //! - [`Engine::load`] (candle) or [`Engine::load_with`] (either engine) then
 //!   [`Engine::blend`] (or [`Engine::render`] for a picture already mixed).
 //! - [`draw_pair`]: two pictures drawn at random from a folder.
@@ -30,9 +32,12 @@ pub mod models;
 #[cfg(feature = "ort")]
 mod onnx;
 mod picture;
+mod release;
 pub mod rng;
 mod scheduler;
 mod taesd;
+#[cfg(test)]
+mod test_server;
 mod tokenizer;
 mod vae;
 mod weights;

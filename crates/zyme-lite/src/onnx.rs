@@ -19,7 +19,7 @@
 //! the three calls: a copy of a few megabytes, nothing next to the models.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 
 use candle_core::{Device, Tensor};
 use ort::environment::Environment;
@@ -42,19 +42,15 @@ pub(crate) struct Sessions {
 
 impl Sessions {
     /// Opens ONNX Runtime (once per process) and the three ONNX files in
-    /// `dir`, checked against their pins where they have them.
+    /// `dir`, checked against their pins first ([`models::verify_onnx`]).
     pub(crate) fn load(dir: &Path) -> Result<Sessions, Error> {
-        let unpinned = models::verify_onnx(dir)?;
-        if !unpinned.is_empty() {
-            static SAID: Once = Once::new();
-            SAID.call_once(|| {
-                eprintln!(
-                    "zyme-lite: the ONNX files aren't pinned yet ({}): used as found in {}",
-                    unpinned.join(", "),
-                    dir.display()
-                );
-            });
-        }
+        models::verify_onnx(dir)?;
+        Sessions::open(dir)
+    }
+
+    /// [`Sessions::load`] unchecked: for the export's self-test graphs,
+    /// which have random weights and so no pins.
+    fn open(dir: &Path) -> Result<Sessions, Error> {
         let environment = environment()?;
         let open = |name: &str| session(&environment, &dir.join(name)).map(Mutex::new);
         Ok(Sessions {
@@ -294,7 +290,7 @@ mod tests {
         let index: Value =
             serde_json::from_slice(&std::fs::read(dir.join("reference").join("index.json")).expect("index.json"))
                 .expect("index.json");
-        let sessions = Sessions::load(&dir.join("onnx"))?;
+        let sessions = Sessions::open(&dir.join("onnx"))?;
 
         let vae = &index["vae_encoder"];
         let (mean, std) = sessions.encode(&tensor(&dir, &vae["inputs"]["pixels"]))?;

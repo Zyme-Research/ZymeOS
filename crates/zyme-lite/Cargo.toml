@@ -1,6 +1,6 @@
 [package]
 name = "zyme-lite"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on candle or (with the `ort` feature) ONNX Runtime; a library and a headless --run"
 edition.workspace = true
 license.workspace = true
@@ -24,7 +24,8 @@ zyme-format.workspace = true
 # Its output folder (io.json, `lite`), the draw of two from a folder, the
 # stamp, and the `derived` record of what a blend was made from.
 zyme-io.workspace = true
-# The weights are fetched from Hugging Face at pinned revisions (rustls, no
+# The weights are fetched from Hugging Face at pinned revisions (candle) or
+# from this repo's GitHub release at a pinned tag (ort) (rustls, no
 # system TLS, as Matte), checked against pinned SHA-256s.
 ureq.workspace = true
 sha2 = "0.10"
@@ -54,7 +55,7 @@ ort = ["dep:ort"]
 # (build/meta/zyme-onnxruntime), the suite's one shared copy, found by its
 # soname on the system's library path. Headless still: no window, no
 # .desktop file ([404] adds them). The models are not in the package:
-# `--fetch` brings candle's, `--onnx` names the folder of the ONNX export.
+# `--fetch` brings them (`--engine ort`: from the GitHub release).
 [package.metadata.deb]
 depends = "$auto, zyme-onnxruntime"
 section = "graphics"
