@@ -12,6 +12,17 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [411] #719 — Zyme Lite: --fetch brings the ONNX engine's files from the GitHub release at pinned hashes (25 November 2026)
+What: `zyme-lite` 0.3.0 fetches the `ort` engine's seven files from one pinned release tag at pinned sizes and SHA-256s, `unet.onnx.data`'s two parts joined into one file as they arrive, resumable across them. `ONNX_FILES` is pinned, so "used as found" is gone and `--onnx` folders are held to the same pins; a token in `ZYME_LITE_GITHUB_TOKEN` reads the release while the repo is private.
+Where: burn/zyme-lite via PR #723
+Choices:
+- The token's own variable, `ZYME_LITE_GITHUB_TOKEN`, not `GH_TOKEN`/`GITHUB_TOKEN`, so a token set for something else is never sent unasked. With it: the release by tag through the REST API, the asset by id with `Accept: application/octet-stream`. Without it: the public `releases/download` address, and a 404 is refused plainly, naming the variable.
+- The token's request follows no redirect (`max_redirects(0)`). Its redirect is followed by a fresh request without the token, so the storage host never sees it, whatever ureq's own rules are. Tested with two servers on 127.0.0.1.
+- One download core for both engines: pieces in order into one `.part` file. Each part is checked against its own pin as it ends; a bad part is cut off and the parts before it kept. The whole file is checked against the export's pin before it is renamed in. Candle's Hugging Face fetch now goes through the same core.
+- `ReleaseFile`/`Part` beside `ModelFile`, which is untouched so `bundle_onnx.py`'s reader still parses `FILES`. `ORT_MODELS` takes `FILES`' own pins. `release::Source` is the seam for a mirror (a second variant, tried in order); none is added. `Progress` now carries `name` and `bytes` instead of `file`.
+- `--onnx` with `--fetch`/`--run` fetches into that folder, or only checks it there. The size line counts what is still missing. The tag is one constant (`zyme-os-20261125-zyme-lite-fetch`). The version is bumped to 0.3.0.
+Files: crates/zyme-lite/src/{models,release,test_server,main,onnx,lib}.rs, crates/zyme-lite/Cargo.toml, Cargo.lock, apps/lite.md, components.md
+
 ## [410] #718 — Zyme Lite: the ONNX engine's files bundled for a GitHub release, the UNet split in two, with notes and licences (25 November 2026)
 What: `blendbench/tools/bundle_onnx.py` checks every file against its pin and lays out the `ort` engine's release assets, with `unet.onnx.data` cut into two parts under 2 GiB, a manifest, `NOTES.md` and the three licence texts. Run on the real export: 13 assets, 4.07 GB, the parts join back to the measured hash. Nothing uploaded.
 Where: burn/zyme-lite via PR #720
