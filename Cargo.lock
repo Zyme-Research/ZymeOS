@@ -8300,7 +8300,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-lite"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -8308,15 +8308,22 @@ dependencies = [
  "dirs",
  "fancy-regex 0.19.2",
  "fastrand",
+ "futures-channel",
+ "futures-core",
+ "i-slint-backend-testing",
  "image",
  "num_cpus",
  "ort",
  "serde",
  "serde_json",
  "sha2",
+ "slint",
+ "slint-build",
  "ureq",
+ "zyme-app",
  "zyme-format",
  "zyme-io",
+ "zyme-settings",
 ]
 
 [[package]]
@@ -8426,7 +8433,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "zyme-filing",
  "zyme-io",
@@ -8435,7 +8442,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "chrono",
  "dirs",

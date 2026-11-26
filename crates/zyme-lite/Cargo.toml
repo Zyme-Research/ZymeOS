@@ -1,7 +1,7 @@
 [package]
 name = "zyme-lite"
-version = "0.4.0"
-description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on candle or (with the `ort` feature) ONNX Runtime; a library and a headless --run"
+version = "0.5.0"
+description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on candle or (with the `ort` feature) ONNX Runtime; a library, a window that blends until stopped, and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -38,6 +38,17 @@ fastrand.workspace = true
 # The safetensors headers, the vocabulary, and --bench's timings.
 serde.workspace = true
 serde_json.workspace = true
+# The window (`zyme-lite` with no arguments, [404]), on Slint's Qt backend
+# through zyme-app like every app. The library and the headless commands
+# don't touch them: they never initialise Slint.
+slint.workspace = true
+zyme-app.workspace = true
+# The worker's word comes back to the UI thread.
+futures-channel.workspace = true
+futures-core.workspace = true
+# The window's Threads and the engine it fell back to, kept in the
+# session's settings.json (`zyme_settings::lite`): the library alone, no UI.
+zyme-settings.workspace = true
 
 # ONNX Runtime as a second engine beside candle ([405]): the same pipeline,
 # with the VAE encode, the UNet and TAESD's decode run from ONNX files.
@@ -53,16 +64,31 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 [features]
 ort = ["dep:ort"]
 
+[dev-dependencies]
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
+
+[build-dependencies]
+slint-build.workspace = true
+
 # Packaged with the `ort` feature ([409]): both engines in one binary,
 # `--engine` choosing, and ONNX Runtime's library from zyme-onnxruntime
 # (build/meta/zyme-onnxruntime), the suite's one shared copy, found by its
-# soname on the system's library path. Headless still: no window, no
-# .desktop file ([404] adds them). The models are not in the package:
-# `--fetch` brings them (`--engine ort`: from the GitHub release).
+# soname on the system's library path. Since the window ([404]) it's an app
+# like the others: Qt loads its Wayland plugin (qt6-wayland), and the winit
+# fallback EGL, Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto
+# can't see them, as Matte's. The .desktop file is how the shell's start
+# menu finds it. The models are not in the package: the window's download,
+# or `--fetch`, brings them.
 [package.metadata.deb]
-depends = "$auto, zyme-onnxruntime"
+depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 features = ["ort"]
 assets = [
     ["target/release/zyme-lite", "usr/bin/", "755"],
+    ["zyme-lite.desktop", "usr/share/applications/", "644"],
+    ["docs/lite/*", "usr/share/zyme/docs/lite/", "644"],
 ]

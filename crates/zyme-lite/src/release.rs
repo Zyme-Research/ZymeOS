@@ -75,6 +75,35 @@ pub(crate) struct Opened {
 pub(crate) struct Failed {
     pub(crate) url: String,
     pub(crate) reason: String,
+    pub(crate) why: Why,
+}
+
+/// What kind of failure it was, for the app to say ([404]): a refusal is
+/// met with the other engine's offer, an unreachable host with "no network".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// The host answered and said no (401, 403, 404, no such asset).
+    Refused,
+    /// No answer at all: no network, a name not found, a connection refused.
+    Unreachable,
+    /// Anything else (another status, an answer that wasn't a release).
+    Other,
+}
+
+impl Failed {
+    pub(crate) fn new(url: &str, reason: String, why: Why) -> Failed {
+        Failed { url: url.to_owned(), reason, why }
+    }
+}
+
+/// How a failed request is said, and what kind it was: a status GitHub
+/// gave is a refusal or another answer; anything else never reached it.
+pub(crate) fn classify(e: &ureq::Error) -> Why {
+    match e {
+        ureq::Error::StatusCode(401 | 403 | 404) => Why::Refused,
+        ureq::Error::StatusCode(_) => Why::Other,
+        _ => Why::Unreachable,
+    }
 }
 
 /// One place a release's assets are asked for.
@@ -159,7 +188,7 @@ impl GitHub {
                 .headers()
                 .get("location")
                 .and_then(|location| location.to_str().ok())
-                .ok_or_else(|| Failed { url: url.clone(), reason: "GitHub redirected to no address".into() })?
+                .ok_or_else(|| Failed::new(&url, "GitHub redirected to no address".into(), Why::Other))?
                 .to_owned();
             // Asked for afresh, without the token: the storage host's
             // address is signed and needs no login.
@@ -172,21 +201,25 @@ impl GitHub {
     /// The bytes if the answer is them, else why not, said plainly.
     fn answer(&self, url: &str, response: ureq::http::Response<ureq::Body>, token: bool) -> Result<Opened, Failed> {
         let status = response.status().as_u16();
-        let reason = match status {
+        let (reason, why) = match status {
             200 | 206 => {
                 let body = Box::new(response.into_body().into_reader());
                 return Ok(Opened { url: url.to_owned(), partial: status == 206, body });
             }
-            401 | 403 if token => self.refused(status),
-            404 if !token => format!(
-                "GitHub answered 404: the release {} isn't published, or {} is private and needs a login: set {TOKEN_VAR} \
-                 to a GitHub token that can read it",
-                self.release.tag,
-                self.repo()
+            401 | 403 if token => (self.refused(status), Why::Refused),
+            404 if !token => (
+                format!(
+                    "GitHub answered 404: the release {} isn't published, or {} is private and needs a login: set \
+                     {TOKEN_VAR} to a GitHub token that can read it",
+                    self.release.tag,
+                    self.repo()
+                ),
+                Why::Refused,
             ),
-            _ => format!("GitHub answered {status}"),
+            401 | 403 | 404 => (format!("GitHub answered {status}"), Why::Refused),
+            _ => (format!("GitHub answered {status}"), Why::Other),
         };
-        Err(Failed { url: url.to_owned(), reason })
+        Err(Failed::new(url, reason, why))
     }
 
     fn refused(&self, status: u16) -> String {
@@ -199,17 +232,17 @@ impl GitHub {
         if self.ids.is_none() {
             self.ids = Some(self.lookup()?);
         }
-        self.ids.as_ref().and_then(|ids| ids.get(name).copied()).ok_or_else(|| Failed {
-            url: self.public_url(name),
-            reason: format!("the release {} has no asset {name}", self.release.tag),
+        self.ids.as_ref().and_then(|ids| ids.get(name).copied()).ok_or_else(|| {
+            let reason = format!("the release {} has no asset {name}", self.release.tag);
+            Failed::new(&self.public_url(name), reason, Why::Refused)
         })
     }
 
     /// The release's assets by name, through the API, with the token.
     fn lookup(&self) -> Result<HashMap<String, u64>, Failed> {
         let url = format!("{}/repos/{}/releases/tags/{}", self.api, self.repo(), self.release.tag);
-        let failed = |reason: String| Failed { url: url.clone(), reason };
-        let token = self.token.as_ref().ok_or_else(|| failed(format!("{TOKEN_VAR} isn't set")))?;
+        let failed = |reason: String, why: Why| Failed::new(&url, reason, why);
+        let token = self.token.as_ref().ok_or_else(|| failed(format!("{TOKEN_VAR} isn't set"), Why::Refused))?;
         let response = self
             .stay
             .get(&url)
@@ -217,23 +250,24 @@ impl GitHub {
             .header("X-GitHub-Api-Version", API_VERSION)
             .header("Authorization", token.bearer())
             .call()
-            .map_err(|e| failed(e.to_string()))?;
+            .map_err(|e| failed(e.to_string(), classify(&e)))?;
         let status = response.status().as_u16();
         match status {
             200 => {}
-            401 | 403 => return Err(failed(self.refused(status))),
+            401 | 403 => return Err(failed(self.refused(status), Why::Refused)),
             404 => {
-                return Err(failed(format!(
+                let reason = format!(
                     "GitHub has no release {} in {} that the token in {TOKEN_VAR} can read",
                     self.release.tag,
                     self.repo()
-                )));
+                );
+                return Err(failed(reason, Why::Refused));
             }
-            _ => return Err(failed(format!("GitHub answered {status}"))),
+            _ => return Err(failed(format!("GitHub answered {status}"), Why::Other)),
         }
-        let text = response.into_body().read_to_string().map_err(|e| failed(e.to_string()))?;
+        let text = response.into_body().read_to_string().map_err(|e| failed(e.to_string(), Why::Unreachable))?;
         let release: ReleaseJson =
-            serde_json::from_str(&text).map_err(|e| failed(format!("its answer wasn't a release: {e}")))?;
+            serde_json::from_str(&text).map_err(|e| failed(format!("its answer wasn't a release: {e}"), Why::Other))?;
         Ok(release.assets.into_iter().map(|asset| (asset.name, asset.id)).collect())
     }
 }
@@ -256,7 +290,7 @@ fn get(
             .header("X-GitHub-Api-Version", API_VERSION)
             .header("Authorization", token.bearer());
     }
-    request.call().map_err(|e| Failed { url: url.to_owned(), reason: e.to_string() })
+    request.call().map_err(|e| Failed::new(url, e.to_string(), classify(&e)))
 }
 
 #[cfg(test)]

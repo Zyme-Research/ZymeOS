@@ -29,13 +29,14 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use crate::release::TOKEN_VAR;
-use crate::release::{Opened, Source};
+use crate::release::{Failed, Opened, Source, Why};
 use crate::{Backend, Error};
 
 const SD15: &str = "stable-diffusion-v1-5/stable-diffusion-v1-5";
@@ -188,8 +189,22 @@ pub fn fetch(dir: &Path, progress: impl FnMut(&Progress)) -> Result<(), Error> {
     fetch_files(dir, &FILES.iter().collect::<Vec<_>>(), progress)
 }
 
+/// A stop flag never raised: the command line's fetches run to the end.
+static NEVER: AtomicBool = AtomicBool::new(false);
+
 /// [`fetch`] for `files` alone (as [`needed`] lists them for an engine).
-pub fn fetch_files(dir: &Path, files: &[&'static ModelFile], mut progress: impl FnMut(&Progress)) -> Result<(), Error> {
+pub fn fetch_files(dir: &Path, files: &[&'static ModelFile], progress: impl FnMut(&Progress)) -> Result<(), Error> {
+    fetch_files_until(dir, files, &NEVER, progress)
+}
+
+/// [`fetch_files`], stopped with [`Error::Stopped`] soon after `stop` is
+/// raised (within a megabyte), what came down kept for the next fetch.
+fn fetch_files_until(
+    dir: &Path,
+    files: &[&'static ModelFile],
+    stop: &AtomicBool,
+    mut progress: impl FnMut(&Progress),
+) -> Result<(), Error> {
     fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     let mut ledger = Ledger::read(dir);
     let total = files.iter().map(|file| file.bytes).sum();
@@ -205,8 +220,8 @@ pub fn fetch_files(dir: &Path, files: &[&'static ModelFile], mut progress: impl 
         }
         let url = file.url();
         let whole = [Piece { asset: name, offset: 0, bytes, sha256: file.sha256 }];
-        let mut open = |_: &Piece<'_>, from: u64| hugging_face(&url, from).map_err(|reason| (url.clone(), reason));
-        download(dir, &Pinned { name, bytes, sha256: file.sha256 }, &whole, &mut open, &mut |file_done| {
+        let mut open = |_: &Piece<'_>, from: u64| hugging_face(&url, from);
+        download(dir, &Pinned { name, bytes, sha256: file.sha256 }, &whole, &mut open, stop, &mut |file_done| {
             progress(&Progress { name, bytes, file_done, done: done + file_done, total });
         })?;
         ledger.record(&path, file.name, file.sha256);
@@ -405,6 +420,16 @@ pub fn fetch_ort(models: &Path, onnx: &Path, progress: impl FnMut(&Progress)) ->
 pub(crate) fn fetch_release(
     files: &[(&Path, &'static ReleaseFile)],
     sources: &mut [Source],
+    progress: impl FnMut(&Progress),
+) -> Result<(), Error> {
+    fetch_release_until(files, sources, &NEVER, progress)
+}
+
+/// [`fetch_release`], stopped soon after `stop` is raised.
+fn fetch_release_until(
+    files: &[(&Path, &'static ReleaseFile)],
+    sources: &mut [Source],
+    stop: &AtomicBool,
     mut progress: impl FnMut(&Progress),
 ) -> Result<(), Error> {
     let total = files.iter().map(|(_, file)| file.bytes).sum();
@@ -416,16 +441,16 @@ pub(crate) fn fetch_release(
         let (name, bytes) = (file.name, file.bytes);
         if !(ledger.vouches(&path, name, file.sha256) || hash_matches(&path, bytes, file.sha256)?) {
             let mut open = |piece: &Piece<'_>, from: u64| {
-                let mut last = (String::new(), "no source to fetch it from".to_owned());
+                let mut last = Failed::new("", "no source to fetch it from".to_owned(), Why::Other);
                 for source in sources.iter_mut() {
                     match source.open(piece.asset, from) {
                         Ok(opened) => return Ok(opened),
-                        Err(failed) => last = (failed.url, failed.reason),
+                        Err(failed) => last = failed,
                     }
                 }
                 Err(last)
             };
-            download(dir, &file.pinned(), &file.pieces(), &mut open, &mut |file_done| {
+            download(dir, &file.pinned(), &file.pieces(), &mut open, stop, &mut |file_done| {
                 progress(&Progress { name, bytes, file_done, done: done + file_done, total });
             })?;
         }
@@ -455,6 +480,130 @@ pub fn verify_onnx(dir: &Path) -> Result<(), Error> {
     check_pinned(dir, &pinned)
 }
 
+/// What an engine's files on disk come to, before anything is fetched: the
+/// app's first-open check ([404]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnDisk {
+    /// Files not there, or not their full size yet (a fetch cut off).
+    pub missing: Vec<&'static str>,
+    /// Files there at their full size that aren't the ones pinned: never
+    /// run, fetched again.
+    pub mismatched: Vec<&'static str>,
+    /// What a fetch would bring down, in bytes.
+    pub to_fetch: u64,
+    /// Everything the engine reads, in bytes.
+    pub total: u64,
+}
+
+impl OnDisk {
+    /// Every file there and matching its pin: no prompt, no fetch.
+    pub fn ready(&self) -> bool {
+        self.missing.is_empty() && self.mismatched.is_empty()
+    }
+}
+
+/// Checks what `backend` reads with the library's own verification (as
+/// [`verify_files`] and [`verify_onnx`] check): each file there whole and
+/// matching its pin, hashed once and then vouched for by `verified.json`.
+/// Downloads nothing. The first time, hashing 4 GB takes some seconds, so
+/// it belongs off a window's thread. `onnx` is the ONNX files' folder
+/// (`None`: [`onnx_dir`]).
+pub fn check(backend: Backend, models: &Path, onnx: Option<&Path>) -> Result<OnDisk, Error> {
+    let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
+    let files: Vec<(&Path, &'static str, u64, &'static str)> = match backend {
+        Backend::Candle => FILES.iter().map(|file| (models, file.name, file.bytes, file.sha256)).collect(),
+        Backend::Ort => {
+            ort_files(models, &onnx).into_iter().map(|(dir, file)| (dir, file.name, file.bytes, file.sha256)).collect()
+        }
+    };
+    check_files(&files)
+}
+
+/// [`check`] over `(folder, name, bytes, sha256)`s.
+fn check_files(files: &[(&Path, &'static str, u64, &'static str)]) -> Result<OnDisk, Error> {
+    let mut found = OnDisk::default();
+    let mut ledgers: HashMap<&Path, (Ledger, bool)> = HashMap::new();
+    for &(dir, name, bytes, sha256) in files {
+        found.total += bytes;
+        let path = dir.join(name);
+        if !fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == bytes) {
+            found.missing.push(name);
+            found.to_fetch += bytes;
+            continue;
+        }
+        let (ledger, changed) = ledgers.entry(dir).or_insert_with(|| (Ledger::read(dir), false));
+        if ledger.vouches(&path, name, sha256) {
+            continue;
+        }
+        if sha256_of(&path).map_err(|e| Error::io(&path, e))? == sha256 {
+            ledger.record(&path, name, sha256);
+            *changed = true;
+        } else {
+            found.mismatched.push(name);
+            found.to_fetch += bytes;
+        }
+    }
+    for (dir, (ledger, changed)) in ledgers {
+        if changed {
+            ledger.write(dir);
+        }
+    }
+    Ok(found)
+}
+
+/// Fetches what `backend` lacks, as [`fetch`] (candle, from Hugging Face)
+/// or [`fetch_ort`] (ONNX Runtime, from the release) do, stopped with
+/// [`Error::Stopped`] soon after `stop` is raised (within a megabyte). What
+/// came down is kept, and a finished file is never fetched twice. The app's
+/// download ([404]).
+pub fn fetch_engine(
+    backend: Backend,
+    models: &Path,
+    onnx: Option<&Path>,
+    stop: &AtomicBool,
+    progress: impl FnMut(&Progress),
+) -> Result<(), Error> {
+    match backend {
+        Backend::Candle => fetch_files_until(models, &FILES.iter().collect::<Vec<_>>(), stop, progress),
+        Backend::Ort => {
+            let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
+            fetch_release_until(&ort_files(models, &onnx), &mut [Source::github(RELEASE)], stop, progress)
+        }
+    }
+}
+
+/// Takes both engines' files out of `models` and its `onnx` folder (`None`:
+/// [`onnx_dir`]), each by its own name, with its part-file and the folder's
+/// `verified.json`. Nothing else in either folder is touched, and a folder
+/// is taken away only when that leaves it empty. Returns the bytes freed.
+/// The app's Remove ([404]).
+pub fn remove(models: &Path, onnx: Option<&Path>) -> Result<u64, Error> {
+    let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
+    let names = |files: &mut dyn Iterator<Item = &'static str>| -> Vec<String> {
+        files.flat_map(|name| [name.to_owned(), format!(".{name}.part")]).chain([LEDGER.to_owned()]).collect()
+    };
+    let in_models = names(&mut FILES.iter().map(|file| file.name));
+    let in_onnx = names(&mut ONNX_FILES.iter().map(|file| file.name));
+    let mut freed = 0;
+    for (dir, names) in [(onnx.as_path(), in_onnx), (models, in_models)] {
+        for name in names {
+            let path = dir.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_file() => {
+                    fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
+                    freed += meta.len();
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::io(&path, e)),
+            }
+        }
+        // Only if empty: anything else put there stays, and the folder with it.
+        let _ = fs::remove_dir(dir);
+    }
+    Ok(freed)
+}
+
 /// Whether the file at `path` is there, `bytes` long, and hashes to `sha256`.
 fn hash_matches(path: &Path, bytes: u64, sha256: &str) -> Result<bool, Error> {
     match fs::metadata(path) {
@@ -482,13 +631,13 @@ struct Piece<'a> {
 
 /// Asks for a piece's bytes from an offset into it: the bytes, or the
 /// address asked and why not.
-type Open<'a> = dyn FnMut(&Piece<'_>, u64) -> Result<Opened, (String, String)> + 'a;
+type Open<'a> = dyn FnMut(&Piece<'_>, u64) -> Result<Opened, Failed> + 'a;
 
 /// A GET of a Hugging Face file from byte `from` on.
-fn hugging_face(url: &str, from: u64) -> Result<Opened, String> {
+fn hugging_face(url: &str, from: u64) -> Result<Opened, Failed> {
     let request = ureq::get(url);
     let request = if from > 0 { request.header("Range", format!("bytes={from}-")) } else { request };
-    let response = request.call().map_err(|e| e.to_string())?;
+    let response = request.call().map_err(|e| Failed::new(url, e.to_string(), crate::release::classify(&e)))?;
     let partial = response.status().as_u16() == 206;
     Ok(Opened { url: url.to_owned(), partial, body: Box::new(response.into_body().into_reader()) })
 }
@@ -504,6 +653,7 @@ fn download(
     file: &Pinned<'_>,
     pieces: &[Piece<'_>],
     open: &mut Open<'_>,
+    stop: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), Error> {
     let part = dir.join(format!(".{}.part", file.name));
@@ -537,7 +687,14 @@ fn download(
             restart(&mut out, &mut whole, &mut own)?;
             (have, present) = (piece.offset, 0);
         }
-        let opened = open(piece, present).map_err(|(url, reason)| failed(url, reason))?;
+        let opened = open(piece, present).map_err(|failed| {
+            let (file, url, reason) = (piece.asset.to_owned(), failed.url, failed.reason);
+            match failed.why {
+                Why::Refused => Error::Refused { file, url, reason },
+                Why::Unreachable => Error::Unreachable { file, url, reason },
+                Why::Other => Error::Download { file, url, reason },
+            }
+        })?;
         // 206: the rest of the piece. Anything else: the whole piece again.
         if present > 0 && !opened.partial {
             restart(&mut out, &mut whole, &mut own)?;
@@ -547,7 +704,17 @@ fn download(
         let mut reported = have;
         progress(have);
         loop {
-            let read = body.read(&mut buffer).map_err(|e| failed(url.clone(), e.to_string()))?;
+            if stop.load(Ordering::Relaxed) {
+                // Kept as it is, so the next fetch resumes it.
+                out.sync_all().map_err(on_part)?;
+                return Err(Error::Stopped);
+            }
+            // Cut off mid-file: the network went, or the host stopped answering.
+            let read = body.read(&mut buffer).map_err(|e| Error::Unreachable {
+                file: piece.asset.to_owned(),
+                url: url.clone(),
+                reason: e.to_string(),
+            })?;
             if read == 0 {
                 break;
             }
@@ -808,7 +975,7 @@ mod tests {
     use crate::release::GitHub;
     use crate::test_server::{Reply, Seen, Server};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     fn leak(text: String) -> &'static str {
         Box::leak(text.into_boxed_str())
@@ -912,7 +1079,8 @@ mod tests {
             first.then(|| Reply::bytes(bytes.to_vec(), request).cut_at(700))
         });
         let cut = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {});
-        assert!(matches!(cut, Err(Error::Download { .. })), "{cut:?}");
+        // Cut off mid-file: the host stopped answering, said as no network.
+        assert!(matches!(cut, Err(Error::Unreachable { .. })), "{cut:?}");
         assert!(!dir.join("w.data").exists());
         assert_eq!(fs::metadata(dir.join(".w.data.part")).expect("kept").len(), 2700);
         fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}).expect("resumed");
@@ -980,6 +1148,90 @@ mod tests {
         let Err(e) = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}) else { panic!("not refused") };
         let said = e.to_string();
         assert!(said.contains(TOKEN_VAR) && said.contains("private") && said.contains("one.onnx"), "{said}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_open_check_finds_files_present_missing_and_mismatched() {
+        let dir = scratch("check");
+        let (a, b, c) = (b"the first".as_slice(), b"the second".as_slice(), b"the third".as_slice());
+        let files = [
+            (dir.as_path(), "a.onnx", a.len() as u64, sha(a)),
+            (dir.as_path(), "b.onnx", b.len() as u64, sha(b)),
+            (dir.as_path(), "c.onnx", c.len() as u64, sha(c)),
+        ];
+        // Nothing there: all missing, and the prompt's size is the whole.
+        let empty = check_files(&files).expect("checked");
+        assert_eq!((empty.missing.len(), empty.to_fetch, empty.total), (3, 28, 28));
+        assert!(!empty.ready());
+        // All there and matching (fetched earlier, or placed by hand): ready,
+        // and vouched for, so the next check hashes nothing.
+        for (name, bytes) in [("a.onnx", a), ("b.onnx", b), ("c.onnx", c)] {
+            fs::write(dir.join(name), bytes).expect("file");
+        }
+        let present = check_files(&files).expect("checked");
+        assert!(present.ready() && present.to_fetch == 0, "{present:?}");
+        assert_eq!(Ledger::read(&dir).files.len(), 3);
+        // One the right size but not the file pinned: mismatched, fetched again.
+        fs::write(dir.join("b.onnx"), b"the sec0nd").expect("file");
+        let mismatched = check_files(&files).expect("checked");
+        assert_eq!((mismatched.mismatched.clone(), mismatched.to_fetch), (vec!["b.onnx"], 10));
+        assert!(!mismatched.ready());
+        // One short (a fetch cut off): missing.
+        fs::write(dir.join("c.onnx"), b"the").expect("file");
+        assert_eq!(check_files(&files).expect("checked").missing, ["c.onnx"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_takes_only_lites_own_files() {
+        let dir = scratch("remove");
+        let onnx = onnx_dir(&dir);
+        fs::create_dir_all(&onnx).expect("onnx folder");
+        fs::write(dir.join(FILES[0].name), b"weights").expect("file");
+        fs::write(dir.join(format!(".{}.part", FILES[1].name)), b"half").expect("file");
+        fs::write(dir.join(LEDGER), b"{}").expect("file");
+        fs::write(onnx.join(ONNX_FILES[0].name), b"graph").expect("file");
+        fs::write(dir.join("mine.txt"), b"not Lite's").expect("file");
+        assert_eq!(remove(&dir, None).expect("removed"), 7 + 4 + 2 + 5);
+        assert!(!onnx.exists(), "left empty, so gone");
+        assert!(dir.join("mine.txt").exists(), "kept, and the folder with it");
+        assert!(!dir.join(FILES[0].name).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_release_is_a_refusal_and_no_network_is_unreachable() {
+        let dir = scratch("kinds");
+        let file = release_file("one.onnx", b"graph", &[]);
+        let server = Server::start(|_| Reply::status(404));
+        let refused = fetch_release(&[(&dir, file)], &mut sources(&server), |_| {});
+        assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+        // Nothing listens on port 9 of 127.0.0.1: no answer at all.
+        let release = Release { owner: "o", repo: "r", tag: "t" };
+        let mut nowhere = [Source::GitHub(GitHub::new("http://127.0.0.1:9", "http://127.0.0.1:9", release, None))];
+        let offline = fetch_release(&[(&dir, file)], &mut nowhere, |_| {});
+        assert!(matches!(offline, Err(Error::Unreachable { .. })), "{offline:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stopped_fetch_keeps_what_came_down() {
+        let dir = scratch("stop");
+        let bytes = content(3 << 20);
+        let file = release_file("w.data", &bytes, &[]);
+        let server = serve(assets_of(file, &bytes), |_, _| None);
+        let stop = AtomicBool::new(false);
+        let stopped = fetch_release_until(&[(&dir, file)], &mut sources(&server), &stop, |progress| {
+            if progress.file_done >= 1 << 20 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(matches!(stopped, Err(Error::Stopped)), "{stopped:?}");
+        let kept = fs::metadata(dir.join(".w.data.part")).expect("kept").len();
+        assert!(kept >= 1 << 20 && kept < bytes.len() as u64, "{kept}");
+        fetch_release(&[(&dir, file)], &mut sources(&server), |_| {}).expect("resumed");
+        assert_eq!(fs::read(dir.join("w.data")).expect("whole"), bytes);
         let _ = fs::remove_dir_all(&dir);
     }
 

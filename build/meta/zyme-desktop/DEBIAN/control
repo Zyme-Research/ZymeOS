@@ -14,8 +14,9 @@ Description: Zyme OS desktop (metapackage)
  which reads the documentation each package ships; Print, which places
  a picture on a sheet and prints it through CUPS; zyme-io, the command
  that reads and changes each app's folders from the terminal;
- zyme-lite, two pictures blended by a diffusion model on the CPU (headless
- for now; its models are fetched or brought in, not shipped), and
+ Zyme Lite, two pictures blended by a diffusion model on the CPU, again
+ and again until stopped (its models are downloaded at first open, not
+ shipped), and
  zyme-onnxruntime, the ONNX Runtime library the suite's heavier models share;
  systemd-timesyncd, which sets the clock from the network, and printing and
  scanning: CUPS and SANE with driverless support for modern USB and network

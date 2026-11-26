@@ -1,5 +1,9 @@
-//! `zyme-lite`: blends two pictures into one, headless, as `zyme-matte
-//! --run` cuts them out. No window: the app is [404].
+//! `zyme-lite`: blends two pictures into one. With no arguments it opens
+//! Zyme Lite's window (`window`, [404]): the engine's files checked at
+//! open (and downloaded once, after asking), then Start blends two
+//! pictures drawn from the input folder into the output folder, again and
+//! again until Stop. With a command it's headless, as `zyme-matte --run`
+//! cuts pictures out, and never starts the window's toolkit:
 //!
 //! ```text
 //! zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--engine ...]
@@ -22,6 +26,12 @@
 //! are. `--threads <n>` is how many threads both engines run on, before
 //! `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8
 //! ([`zyme_lite::threads`]).
+//!
+//! *One binary for both:* the window's code is linked in but sits idle
+//! under a command, as Matte's does.
+
+mod app;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,7 +44,8 @@ use zyme_lite::{Backend, Engine, Error, PROMPT, SIDE, Settings, draw_pair, fit, 
 const SLUG: &str = "lite";
 
 const USAGE: &str = "\
-usage: zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
+usage: zyme-lite                     open the window
+       zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
        zyme-lite --run <folder> [...]    two pictures drawn at random from it
        zyme-lite --fetch [--models <folder>] [--engine candle|ort]
        zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json>
@@ -172,7 +183,11 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
 }
 
 fn main() -> ExitCode {
-    let cli = match parse(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return window::run();
+    }
+    let cli = match parse(args) {
         Ok(Some(cli)) => cli,
         Ok(None) => {
             println!("{USAGE}");

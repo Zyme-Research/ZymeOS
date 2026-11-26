@@ -27,7 +27,8 @@
 //!   engines ([`threads::resolve`]: the caller's, `RAYON_NUM_THREADS`, or
 //!   half the physical cores, 1 to 8).
 //!
-//! The binary, `zyme-lite --run`, is a thin command line over the three.
+//! The binary is the window over them (`zyme-lite` with no arguments,
+//! [404]) and a thin command line (`zyme-lite --run`, `--fetch`, `--bench`).
 
 mod conv;
 mod engine;
@@ -50,7 +51,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub use engine::{Backend, Engine, PROMPT, Settings, Stages};
-pub use picture::{SIDE, draw_pair, fit, mix, read};
+pub use picture::{Pair, Picker, SIDE, draw_pair, fit, mix, read};
 pub use scheduler::Lcm;
 
 /// What can go wrong, said plainly enough to show as it is.
@@ -61,6 +62,16 @@ pub enum Error {
     Io { path: PathBuf, source: std::io::Error },
     /// A weights file couldn't be fetched.
     Download { file: String, url: String, reason: String },
+    /// The place a file is fetched from answered, and said no: a release
+    /// not published, a private one without a login, a refused token. The
+    /// app offers the other engine ([404]).
+    Refused { file: String, url: String, reason: String },
+    /// The place a file is fetched from couldn't be reached at all: no
+    /// network, or no answer.
+    Unreachable { file: String, url: String, reason: String },
+    /// A fetch was stopped by the caller; what came down is kept, and the
+    /// next fetch resumes it.
+    Stopped,
     /// A weights file isn't the one pinned: it is never run.
     Checksum { file: String, expected: String, found: String },
     /// A weights file is missing: fetch it first ([`models::fetch`]).
@@ -86,7 +97,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Error::Download { file, url, reason } => write!(f, "can't download {file} from {url}: {reason}"),
+            Error::Download { file, url, reason }
+            | Error::Refused { file, url, reason }
+            | Error::Unreachable { file, url, reason } => write!(f, "can't download {file} from {url}: {reason}"),
+            Error::Stopped => f.write_str("the download was stopped; the next one resumes it"),
             Error::Checksum { file, expected, found } => {
                 write!(f, "{file} isn't the file pinned (SHA-256 {found}, expected {expected}); it was not used")
             }

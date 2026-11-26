@@ -13,8 +13,9 @@
 //! follows, [396]), [`mode`]
 //! (Floating or Tiled mode, chosen in Hello's welcome or Settings, [341],
 //! [355]; [`tiling`] tiles or floats the open windows when it changes), and
-//! [`gallery`] (Gallery's Quality, which Gallery follows: the one area that
-//! is an app's own, [309]).
+//! [`gallery`] (Gallery's Quality, which Gallery follows: the first area
+//! that is an app's own, [309]) and [`lite`] (Zyme Lite's Threads and the
+//! engine it was told to fall back to, [404]).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.
 //! Only `zyme-session` turns settings into a compositor's config. The
@@ -27,6 +28,7 @@ pub mod displays;
 pub mod gallery;
 pub mod input;
 pub mod keys;
+pub mod lite;
 pub mod mode;
 pub mod pull;
 pub mod store;

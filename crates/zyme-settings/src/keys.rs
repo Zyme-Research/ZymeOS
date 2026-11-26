@@ -56,7 +56,7 @@ pub struct Bind {
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it). Binds that share a section and key are that
 /// key's alternatives, in this order ([`Keys::activator`]).
-pub const BINDS: [Bind; 40] = [
+pub const BINDS: [Bind; 41] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<super> KEY_SPACE" },
     Bind { id: "keys", name: "Keys sheet", section: "command", key: "binding_keys", default: "<super> KEY_SLASH" },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
@@ -91,6 +91,13 @@ pub const BINDS: [Bind; 40] = [
     Bind { id: "gallery", name: "Open Gallery", section: "command", key: "binding_gallery", default: "<super> KEY_G" },
     Bind { id: "impress", name: "Open Impress", section: "command", key: "binding_impress", default: "<super> KEY_I" },
     Bind { id: "look", name: "Open Look", section: "command", key: "binding_look", default: "<super> KEY_L" },
+    Bind {
+        id: "lite",
+        name: "Open Zyme Lite",
+        section: "command",
+        key: "binding_lite",
+        default: "<super> <shift> KEY_L",
+    },
     Bind { id: "matte", name: "Open Matte", section: "command", key: "binding_matte", default: "<super> KEY_M" },
     Bind { id: "nodes", name: "Open Nodes", section: "command", key: "binding_nodes", default: "<super> KEY_N" },
     Bind { id: "orb", name: "Open Orb", section: "command", key: "binding_orb", default: "<super> KEY_O" },
@@ -830,7 +837,7 @@ mod tests {
             assert!(bind.name.starts_with("Open "), "{}", bind.id);
             assert!(command.contains(&format!("\ncommand_{} = zyme-", bind.id)), "{} starts an app", bind.id);
         }
-        assert_eq!(Group::Launch.binds().count(), 18);
+        assert_eq!(Group::Launch.binds().count(), 19);
     }
 
     #[test]
@@ -942,7 +949,7 @@ mod tests {
             assert!(command.contains(&format!("\ncommand_{id} = {program}\n")), "[command] runs {program}");
             apps += 1;
         }
-        assert_eq!(apps, 18, "Files, Terminal, Z, the fourteen of [361] and Print ([392])");
+        assert_eq!(apps, 19, "Files, Terminal, Z, the fourteen of [361], Print ([392]) and Zyme Lite ([404])");
         assert!(bind("hello").is_none(), "Hello gets no key");
         for (id, label) in [
             ("promise", "Super+P"),
@@ -960,6 +967,7 @@ mod tests {
             ("docs", "Super+H"),
             ("shotgun", "Super+X"),
             ("print", "Super+R"),
+            ("lite", "Super+Shift+L"),
         ] {
             assert_eq!(Combo::default_of(bind(id).expect("a bind")).label(), label, "{id}");
         }

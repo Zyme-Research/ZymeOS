@@ -14,6 +14,8 @@
 //! The cap keeps a many-core machine from the same waste; the bench can
 //! move both numbers, here alone.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// The most threads the default ever gives, whatever the machine.
 pub const MOST_BY_DEFAULT: usize = 8;
 
@@ -52,20 +54,32 @@ fn resolve_with(chosen: Option<usize>, from_env: Option<&str>, physical: impl Fn
 /// goes into the environment, and only when it isn't there already.
 ///
 /// *Once a process:* candle's pools keep the size they were made with, so
-/// a later load with another count changes its matrix products' split but
-/// not its pools; the ONNX Runtime engine takes each load's count as given.
-pub(crate) fn hold_candle_to(threads: usize) {
-    let wanted = threads.to_string();
+/// only the first call does anything; a later one, from any thread, writes
+/// nothing. The ONNX Runtime engine takes each load's count as given.
+///
+/// [`Engine::load_with`](crate::Engine::load_with) calls it. The app
+/// ([404]) calls it itself first thing, on its main thread, before Qt, its
+/// workers or an engine exist, so the environment is never written while
+/// another thread may read it; a Threads changed later reaches candle at
+/// the app's next start.
+pub fn hold_candle_to(threads: usize) {
+    if HELD.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let wanted = threads.max(1).to_string();
     if std::env::var("RAYON_NUM_THREADS").ok().as_deref() == Some(wanted.as_str()) {
         return;
     }
     // SAFETY: setting a variable races only with another thread reading or
-    // writing the environment at the same moment. `zyme-lite` loads on its
-    // main thread before it starts any other; an app ([404]) loads before
-    // its own workers would read the environment, or sets
-    // `RAYON_NUM_THREADS` itself first, and then nothing is written here.
+    // writing the environment at the same moment, and this writes once a
+    // process at most. `zyme-lite --run`, `--fetch` and `--bench` load on
+    // their main thread before they start any other; the app calls this on
+    // its main thread before it starts anything else.
     unsafe { std::env::set_var("RAYON_NUM_THREADS", wanted) };
 }
+
+/// Whether [`hold_candle_to`] has run in this process.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {
