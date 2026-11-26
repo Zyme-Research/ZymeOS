@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [io, file-format, matte, blendbench]
-updated: 2026-11-25
+updated: 2026-11-26
 ---
 
 # Lite
@@ -31,9 +31,13 @@ updated: 2026-11-25
 
 - **[leaning] The library is what [404] calls,** off its UI thread (`Engine` is `Send`):
   - `zyme_lite::models::{FILES, fetch, verify, missing, models_dir, total_bytes, Progress}`: candle's seven files (sizes, SHA-256s, pinned Hugging Face revisions), fetched resumably with a progress callback; `models::{RELEASE, ORT_MODELS, ONNX_FILES, ort_files, missing_ort, fetch_ort, verify_onnx}` the same for the `ort` engine's seven, from the GitHub release. `Progress` names the file (a split file by its own name) and its size.
-  - `Engine::load(dir, prompt) -> Result<Engine, Error>` (candle), or `Engine::load_with(dir, prompt, Backend::Ort, onnx)` for the second engine, then `Engine::blend(&a, &b, &Settings) -> Result<RgbImage, Error>` (fit, mix, render) or `Engine::render(&mixed, &Settings)` / `render_timed` (with `Stages`).
+  - `Engine::load(dir, prompt) -> Result<Engine, Error>` (candle), or `Engine::load_with(dir, prompt, Backend::Ort, onnx, threads)` for either engine, then `Engine::blend(&a, &b, &Settings) -> Result<RgbImage, Error>` (fit, mix, render) or `Engine::render(&mixed, &Settings)` / `render_timed` (with `Stages`).
   - `draw_pair(folder, skip, &mut zyme_io::Draw) -> Result<(PathBuf, PathBuf), Error>`; `read`, `fit`, `mix`, `SIDE`.
   - `Settings::seeded(seed)`: 4 steps, strength 0.5.
+  - `Engine::load_with`'s last argument is the thread count, so [404] can offer it as a setting; `zyme_lite::threads::{resolve, default_for, physical_cores, MOST_BY_DEFAULT}` settle it.
+- **[leaning] One thread count for both engines, chosen or from the cores** ([414]; *the author's ruling, 26 November 2026:* the tool lets you choose, and its default follows the machine's cores). `--threads <n>` on `--run`, `--fetch` and `--bench`, before `RAYON_NUM_THREADS` (which blendbench sets, and which keeps working); with neither, **half the physical cores, at least 1 and at most 8**: 4 on the G15 (8 cores), 6 on the 12-core desktop. One function, `threads::default_for`, with its tests, so a bench figure moves it in one place. *Why not every core:* on the G15 a picture took the same time at 4 threads as at ONNX Runtime's default of one per core, "if not faster", with every core at 100% at the default and a light load at 4, and §6's desktop figures were all taken at 4 of 12. The likely reasons (inferred): the UNet waits on memory, not arithmetic, and fewer loaded cores hold a higher clock. The cap keeps a 32-core machine from the same waste.
+  - **Physical cores are counted by `num_cpus`,** the crate candle counts them with (already in the tree under candle-core): candle's own count reads `RAYON_NUM_THREADS` first, so it can't be asked for the cores alone.
+  - **candle takes the count through `RAYON_NUM_THREADS`,** the only knob it has: it reads it at every matrix product and once for each of its thread pools. A load sets the variable to the count when it differs (the prompt is encoded on candle for both engines, so both are held). Its pools keep the size they were made with, so in one process candle keeps its first load's count; ONNX Runtime takes each load's (`with_intra_threads`).
 - **[leaning] The method is stack B's exactly,** and checked to be: the full VAE encodes (its decoder is never loaded), TAESD alone decodes, the LCM scheduler is ported from diffusers 0.39 (candle has none; nor TAESD), and **PyTorch's own random numbers** (`rng.rs`: MT19937 and ATen's 16-wide Box–Muller) are drawn in diffusers' order, so a seed gives stack B's picture. On the same blend and seed, chain K's picture differs from chain B's by 0.01 of 255 on average (67 dB PSNR): the same picture, to rounding.
 - **[leaning] The LoRA is fused at load,** W += (alpha / rank) · up · down for all 278 layers, as diffusers' `fuse_lora`: about a second, and no second 3.4 GB file on disk.
 - **[leaning] The weights are read, not mapped,** tensor by tensor (`weights.rs`): candle's mapped loader counts the mapped pages and the copies together while a model is built.
@@ -107,6 +111,20 @@ L and K differ from each other as K from B (0.01–0.02 of 255, 65–67 dB): L i
 - **Memory:** K is lightest, 4,841–4,978 MiB, from dropping the text encoder after the prompt, never loading the VAE's decoder, and reading weights instead of mapping them. L keeps those savings but ONNX Runtime holds a little more (its graphs and buffers, presumably): 4,987–5,086 MiB, still 1–3% under B's 5,118–5,133. `--bench`'s own count (`VmHWM`, bytes) reads the same: K 5.15 GB, L 5.23 GB, figure + collage.
 - **Earlier, `lite_403`** (B and K only, on a busy desktop, load 4–24): B 9.2–10.1 s quiet and 23.6 s busy, K 28.2–28.4 s and 45.3 s; this quiet session's K (26.4–27.7 s) agrees with that run's quiet rounds.
 
+**Threads and spinning ([414], 26 November 2026).** The same desktop, chain L's binary (`--features ort`, ONNX Runtime 1.31.1 through `ORT_DYLIB_PATH`), one synthetic pair (landscape + collage, 512 × 512), seed 790363358, `--bench … --repeat 3`, spinning on and off alternated, two rounds. *Not quiet:* other agents' sessions held the 1-minute load at 3.1–4.7 throughout, so read the figures against each other, not against the tables above.
+
+| Threads | Spinning | A picture, the two rounds' medians | CPU for the whole run (load, warm-up, 3 pictures) |
+| --- | --- | --- | --- |
+| 4 | on (ONNX Runtime's default) | 9.26, 9.11 s | 155, 152 s |
+| 4 | off | 9.49, 9.28 s (+2.5%, +1.9%) | 146, 144 s (−6%, −5%) |
+| 6 | on | 7.70, 7.64 s | 192, 190 s |
+| 6 | off | 7.91, 7.86 s (+2.7%, +2.9%) | 171, 170 s (−11%) |
+
+- **Spinning is off.** It costs 2–3% a picture, inside the 3% the issue allowed, and gives back 5–11% of the CPU; every run off was a little slower, so the loss is real, only small. Re-measure on the G15, where the load it hid was the complaint.
+- **The default holds:** mid-picture, `top -H` counted the threads above 20% of a core: before [414], at ONNX Runtime's default, 24 (every logical core); now 6 at the default (half of 12), 2 with `--threads 2`, 2 with `RAYON_NUM_THREADS=2`.
+- **6 threads beat 4 here** (7.6–7.9 s against 9.1–9.5 s), so on this desktop the default is quicker than §6's 4-thread figures; whether 8 or 12 would be quicker still wasn't measured.
+- **The pictures are unchanged:** for the seed above, the ONNX Runtime picture before [414] (4 threads) and after (4 and 6 threads, spinning on or off) is byte-identical, and so is the picture at 2 threads; candle's at 4 threads too. Only ONNX Runtime's old default (no count given, 24 threads busy) made one a hair apart: 0.0000 of 255 mean difference, 96 dB PSNR, a few pixels rounded the other way, so a run with no count given moves from that picture to this one.
+
 **Verdict: [leaning] build [404] on `ort`; keep candle as the switch's other side, not the default.** On this desktop, chain L clears every line of the gate: 0.97× stack B's time a picture (the gate allowed 1.2×), 0.97–0.99× its peak RAM (1.2× allowed), half its load time, and stack B's picture to float rounding. Candle stays correct and the lightest, but 2.9× slower, and closing that means writing an inference engine's kernels inside Zyme. *A desktop reading, not the verdict:* one machine with AVX2 and no AVX-512, a browser open, synthetic pictures; the author's own bare-metal run of B, K and L decides, and the gate was set on the Surface, where MLAS and PyTorch may part differently.
 
 **What `ort` costs, as built ([405], packaged by [409]):** ONNX Runtime 1.31.1's CPU library is 29.4 MB (`libonnxruntime.so.1.31.1`), opened at run time, nothing fetched at build time. Zyme ships it as `zyme-onnxruntime` (`core/distro.md`), the very file measured here (the same SHA-256 as the export venv's). Debian trixie does package ONNX Runtime, but 1.21 (`libonnxruntime1.21`, soname `libonnxruntime.so.1.21`, built against Debian's own oneDNN, XNNPACK and protobuf): not the runtime measured, and the ruling is one Zyme package. The exported files are 3.58 GB (the UNet's weights 3.44 GB, the VAE encoder 137 MB, TAESD's decoder 4.9 MB; hashes in §3), on top of the 0.5 GB the engine still reads (the text encoder and the tokenizer's files); the 3.4 GB UNet safetensors, the LoRA and the full VAE aren't needed for `ort` once exported. `cargo deny` passes (`ort` and `ort-sys` are MIT or Apache-2.0, plus `libloading`). Nothing assumes AVX-512: the release profile stays generic x86-64 and ONNX Runtime's MLAS picks its kernels at run time. The export needs about 9 GB of RAM once (8.9 GB peak, 57 s here). They are to be hosted as the assets of a GitHub release (§2), laid out by `blendbench/tools/bundle_onnx.py` (§3); nothing is attached until that release is published.
@@ -118,9 +136,9 @@ L and K differ from each other as K from B (0.01–0.02 of 255, 65–67 dB): L i
 **Built 23 November 2026** (`crates/zyme-lite/` 0.1.0, #698), the second engine added 24 November (0.2.0, [405]): the library above and the command line,
 
 ```text
-zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--engine candle|ort] [--onnx <folder>]
-zyme-lite --fetch [--models <folder>] [--engine candle|ort]
-zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json> [--prompt] [--steps] [--strength] [--repeat] [--engine] [--onnx]
+zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--engine candle|ort] [--onnx <folder>] [--threads <n>]
+zyme-lite --fetch [--models <folder>] [--engine candle|ort] [--threads <n>]
+zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json> [--prompt] [--steps] [--strength] [--repeat] [--engine] [--onnx] [--threads]
 zyme-lite --diff <a.png> <b.png>
 ```
 
@@ -133,7 +151,7 @@ blendbench/tools/lite_engines.sh <a> <b> --threads 4      # both engines: load, 
 cd blendbench && ./run_bench.sh --chains B,K,L          # stack B, candle (K) and ONNX Runtime (L) through the harness
 ```
 
-`--bench`'s timings now carry `engine` and `peak_rss_bytes` (the process's high-water mark, `VmHWM`, on Linux). With `--engine ort`, `--fetch` and `--run` fetch the seven files it reads from its GitHub release (§3), not candle's.
+`--bench`'s timings now carry `engine`, `threads` and `peak_rss_bytes` (the process's high-water mark, `VmHWM`, on Linux). With `--engine ort`, `--fetch` and `--run` fetch the seven files it reads from its GitHub release (§3), not candle's.
 
 **Trying it in a booted ISO** ([409], [411]): `zyme-lite` is installed with `zyme-desktop`, ONNX Runtime with it, so no `ORT_DYLIB_PATH`. Either engine needs only the network:
 
@@ -162,7 +180,7 @@ zyme-lite --engine ort --run a.png b.png --onnx /mnt/target/lite-onnx
 
 On bare metal, a USB stick does the same. A full blend wants about 5 GB of RAM.
 
-`--run` fetches the weights on first use (progress on stderr), writes `<a>+<b>-<stamp>.png` into `--out` or Lite's `io.json` output (`lite`, `~/Lite`), records it as made from `a` (with `b` named) in the folder's `.zyme-library.json`, and prints its path, as `zyme-matte --run`. Threads are candle's: `RAYON_NUM_THREADS`, else one per physical core. Tested without the network or weights: the random numbers against PyTorch's, the LCM timesteps, ᾱ and step against diffusers', the tokenizer on a small vocabulary, the safetensors reader and the LoRA fusion, the quick convolution against candle's, the pixel mix and fit, the draw of two, the ledger and hash check, the argument parsing and the write with its lineage.
+`--run` fetches the weights on first use (progress on stderr), writes `<a>+<b>-<stamp>.png` into `--out` or Lite's `io.json` output (`lite`, `~/Lite`), records it as made from `a` (with `b` named) in the folder's `.zyme-library.json`, and prints its path, as `zyme-matte --run`. Threads: `--threads`, else `RAYON_NUM_THREADS`, else half the physical cores, 1 to 8 (§3). Tested without the network or weights: the random numbers against PyTorch's, the LCM timesteps, ᾱ and step against diffusers', the tokenizer on a small vocabulary, the safetensors reader and the LoRA fusion, the quick convolution against candle's, the pixel mix and fit, the draw of two, the ledger and hash check, the argument parsing and the write with its lineage.
 
 ## 8. Connects to
 

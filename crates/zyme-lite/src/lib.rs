@@ -23,6 +23,9 @@
 //! - [`Engine::load`] (candle) or [`Engine::load_with`] (either engine) then
 //!   [`Engine::blend`] (or [`Engine::render`] for a picture already mixed).
 //! - [`draw_pair`]: two pictures drawn at random from a folder.
+//! - [`threads`]: the thread count a load is given, one rule for both
+//!   engines ([`threads::resolve`]: the caller's, `RAYON_NUM_THREADS`, or
+//!   half the physical cores, 1 to 8).
 //!
 //! The binary, `zyme-lite --run`, is a thin command line over the three.
 
@@ -38,6 +41,7 @@ mod scheduler;
 mod taesd;
 #[cfg(test)]
 mod test_server;
+pub mod threads;
 mod tokenizer;
 mod vae;
 mod weights;

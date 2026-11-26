@@ -42,17 +42,18 @@ pub(crate) struct Sessions {
 
 impl Sessions {
     /// Opens ONNX Runtime (once per process) and the three ONNX files in
-    /// `dir`, checked against their pins first ([`models::verify_onnx`]).
-    pub(crate) fn load(dir: &Path) -> Result<Sessions, Error> {
+    /// `dir`, checked against their pins first ([`models::verify_onnx`]),
+    /// each to run on `threads` intra-op threads.
+    pub(crate) fn load(dir: &Path, threads: usize) -> Result<Sessions, Error> {
         models::verify_onnx(dir)?;
-        Sessions::open(dir)
+        Sessions::open(dir, threads)
     }
 
     /// [`Sessions::load`] unchecked: for the export's self-test graphs,
     /// which have random weights and so no pins.
-    fn open(dir: &Path) -> Result<Sessions, Error> {
+    fn open(dir: &Path, threads: usize) -> Result<Sessions, Error> {
         let environment = environment()?;
-        let open = |name: &str| session(&environment, &dir.join(name)).map(Mutex::new);
+        let open = |name: &str| session(&environment, &dir.join(name), threads).map(Mutex::new);
         Ok(Sessions {
             encoder: open("vae_encoder.onnx")?,
             unet: open("unet.onnx")?,
@@ -173,27 +174,31 @@ fn execution_providers() -> Vec<ExecutionProviderDispatch> {
     vec![ep::CPU::default().with_arena_allocator(false).build()]
 }
 
-/// The intra-op threads: `RAYON_NUM_THREADS` when set, so one setting
-/// (blendbench's `threads`) holds both engines to the same count; else
-/// ONNX Runtime's own default (one per physical core).
-fn threads() -> Option<usize> {
-    std::env::var("RAYON_NUM_THREADS").ok()?.trim().parse().ok().filter(|&threads| threads > 0)
-}
-
-/// A session on the model at `path`, every graph optimisation on.
-fn session(environment: &Environment, path: &Path) -> Result<Session, Error> {
+/// A session on the model at `path`, every graph optimisation on, on
+/// `threads` intra-op threads (the count [`crate::threads`] settles; ONNX
+/// Runtime's own default would be one per physical core).
+fn session(environment: &Environment, path: &Path, threads: usize) -> Result<Session, Error> {
     let failed = |e: ort::Error<_>| Error::Model(format!("{}: {e}", path.display()));
-    let mut builder = Session::builder(environment)
+    Session::builder(environment)
         .map_err(|e| Error::Model(format!("{}: {e}", path.display())))?
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(failed)?
         .with_execution_providers(execution_providers())
-        .map_err(failed)?;
-    if let Some(threads) = threads() {
-        builder = builder.with_intra_threads(threads).map_err(failed)?;
-    }
-    builder.commit_from_file(path).map_err(|e| Error::Model(format!("{}: {e}", path.display())))
+        .map_err(failed)?
+        .with_intra_threads(threads.max(1))
+        .map_err(failed)?
+        .with_intra_op_spinning(SPINNING)
+        .map_err(failed)?
+        .commit_from_file(path)
+        .map_err(|e| Error::Model(format!("{}: {e}", path.display())))
 }
+
+/// Whether the intra-op threads spin while they wait for work: off ([414]),
+/// where ONNX Runtime has it on. A spinning thread shows as a busy core
+/// and burns its cycles. Measured on the Ryzen desktop, 4 and 6 threads,
+/// ONNX Runtime 1.31.1 (`apps/lite.md` §6): off, a picture is 2–3% slower
+/// (within the 3% the issue allowed) and the process uses 6–12% less CPU.
+const SPINNING: bool = false;
 
 fn lock(session: &Mutex<Session>) -> Result<std::sync::MutexGuard<'_, Session>, Error> {
     session.lock().map_err(|_| Error::Model("an ONNX Runtime session's lock was poisoned".into()))
@@ -290,7 +295,7 @@ mod tests {
         let index: Value =
             serde_json::from_slice(&std::fs::read(dir.join("reference").join("index.json")).expect("index.json"))
                 .expect("index.json");
-        let sessions = Sessions::open(&dir.join("onnx"))?;
+        let sessions = Sessions::open(&dir.join("onnx"), crate::threads::resolve(None))?;
 
         let vae = &index["vae_encoder"];
         let (mean, std) = sessions.encode(&tensor(&dir, &vae["inputs"]["pixels"]))?;

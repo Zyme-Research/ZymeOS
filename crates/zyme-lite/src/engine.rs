@@ -29,7 +29,7 @@ use crate::scheduler::Lcm;
 use crate::taesd::TinyDecoder;
 use crate::tokenizer::Tokenizer;
 use crate::vae::{SCALING, VaeEncoder};
-use crate::{Error, models, weights};
+use crate::{Error, models, threads, weights};
 
 /// Zyme Lite's one prompt. blendbench's "a detailed, coherent photograph"
 /// pulled art towards photo-realism; its write-up names this one as the
@@ -198,13 +198,15 @@ pub struct Engine {
     context: Tensor,
     prompt: String,
     lora_layers: usize,
+    threads: usize,
 }
 
 impl Engine {
     /// Loads the weights in `dir` (checked first: [`models::verify`]),
-    /// fuses the LCM LoRA into the UNet, and encodes `prompt`: candle.
+    /// fuses the LCM LoRA into the UNet, and encodes `prompt`: candle, on
+    /// the default thread count ([`threads::resolve`]).
     pub fn load(dir: &Path, prompt: &str) -> Result<Engine, Error> {
-        Engine::load_with(dir, prompt, Backend::Candle, None)
+        Engine::load_with(dir, prompt, Backend::Candle, None, threads::resolve(None))
     }
 
     /// [`Engine::load`] on `backend`. For [`Backend::Ort`], the three
@@ -212,10 +214,23 @@ impl Engine {
     /// [`models::onnx_dir`] of `dir`), and only the weights it still reads
     /// from `dir` are checked ([`models::needed`]). A build without the
     /// `ort` feature says so, as an [`Error::Engine`].
-    pub fn load_with(dir: &Path, prompt: &str, backend: Backend, onnx: Option<&Path>) -> Result<Engine, Error> {
+    ///
+    /// `threads` is how many threads a picture runs on (at least 1; an app's
+    /// setting, or [`threads::resolve`] for the default). candle takes it
+    /// once a process ([`threads`]' note); ONNX Runtime at every load. The
+    /// prompt is encoded on candle for both, so candle is held to it too.
+    pub fn load_with(
+        dir: &Path,
+        prompt: &str,
+        backend: Backend,
+        onnx: Option<&Path>,
+        threads: usize,
+    ) -> Result<Engine, Error> {
         if !backend.built_in() {
             return Err(not_built_in(backend));
         }
+        let threads = threads.max(1);
+        threads::hold_candle_to(threads);
         models::verify_files(dir, &models::needed(backend))?;
         let context = encode_prompt(dir, prompt)?;
         let (models, lora_layers) = match backend {
@@ -223,7 +238,7 @@ impl Engine {
             #[cfg(feature = "ort")]
             Backend::Ort => {
                 let onnx = onnx.map_or_else(|| models::onnx_dir(dir), Path::to_owned);
-                (Models::Ort(crate::onnx::Sessions::load(&onnx)?), 0)
+                (Models::Ort(crate::onnx::Sessions::load(&onnx, threads)?), 0)
             }
             #[cfg(not(feature = "ort"))]
             Backend::Ort => {
@@ -231,12 +246,17 @@ impl Engine {
                 return Err(not_built_in(backend));
             }
         };
-        Ok(Engine { models, backend, context, prompt: prompt.to_owned(), lora_layers })
+        Ok(Engine { models, backend, context, prompt: prompt.to_owned(), lora_layers, threads })
     }
 
     /// The engine it runs on.
     pub fn backend(&self) -> Backend {
         self.backend
+    }
+
+    /// The thread count it was loaded with.
+    pub fn threads(&self) -> usize {
+        self.threads
     }
 
     /// The prompt it was loaded with.
@@ -401,7 +421,7 @@ mod tests {
     #[cfg(not(feature = "ort"))]
     #[test]
     fn ort_without_the_feature_says_how_to_build_it() {
-        let Err(Error::Engine(reason)) = Engine::load_with(Path::new("/nowhere"), PROMPT, Backend::Ort, None) else {
+        let Err(Error::Engine(reason)) = Engine::load_with(Path::new("/nowhere"), PROMPT, Backend::Ort, None, 1) else {
             panic!("not refused as an engine")
         };
         assert!(reason.contains("--features ort"), "{reason}");

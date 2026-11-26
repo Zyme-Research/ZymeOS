@@ -19,8 +19,9 @@
 //! `--engine candle|ort` picks what runs the models (candle by default;
 //! `ort` needs a build with `--features ort` and ONNX Runtime's library,
 //! from `ORT_DYLIB_PATH` or the system's), `--onnx` where its ONNX files
-//! are. The thread count is `RAYON_NUM_THREADS` for both engines, else
-//! one per physical core.
+//! are. `--threads <n>` is how many threads both engines run on, before
+//! `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8
+//! ([`zyme_lite::threads`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -40,6 +41,7 @@ usage: zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
                  [--prompt <text>] [--steps <n>] [--strength <x>] [--repeat <n>]
        zyme-lite --diff <a.png> <b.png>
        --run, --fetch and --bench also take [--engine candle|ort] [--onnx <folder>]
+                 [--threads <n>]
 
 Blends two pictures (PNG, JPEG, WebP, .zyme) into one with Stable Diffusion
 1.5 and the LCM LoRA, on the CPU, and writes it as a PNG into --out or Lite's
@@ -58,7 +60,11 @@ output folder (io.json, \"lite\"; ~/Lite), printing its path.
                     ORT_DYLIB_PATH or the system's)
   --onnx <folder>   the ort engine's ONNX files (default <models>/onnx), fetched
                     into or checked there against the same pins
-  --diff            mean absolute difference (0-255) and PSNR of two pictures";
+  --threads <n>     how many threads either engine runs on (before
+                    RAYON_NUM_THREADS). Default: half the physical cores, 1 to
+                    8 (4 on an 8-core laptop): past a few, a picture is no
+                    quicker, only every core busy and the machine hotter
+  --diff           mean absolute difference (0-255) and PSNR of two pictures";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
@@ -90,6 +96,8 @@ struct Cli {
     models: Option<PathBuf>,
     engine: Backend,
     onnx: Option<PathBuf>,
+    /// `--threads`, 1 or more; `None` for the default.
+    threads: Option<usize>,
 }
 
 /// The command line as asked: `None` for `--help`.
@@ -114,7 +122,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
     let mut args = args.into_iter().peekable();
     let (mut run, mut fetch, mut bench, mut diff) = (None, false, None, None);
     let (mut out, mut seed, mut models, mut timings, mut prompt) = (None, None, None, None, None);
-    let (mut engine, mut onnx) = (Backend::Candle, None);
+    let (mut engine, mut onnx, mut threads) = (Backend::Candle, None, None);
     let (mut steps, mut strength, mut repeat) = (4, 0.5, 1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -128,6 +136,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
             }
             "--engine" => engine = value(&mut args, "--engine")?.parse().map_err(|e: Error| e.to_string())?,
             "--onnx" => onnx = Some(PathBuf::from(value(&mut args, "--onnx")?)),
+            "--threads" => match number(&value(&mut args, "--threads")?, "--threads")? {
+                0 => return Err("--threads takes 1 or more".into()),
+                count => threads = Some(count),
+            },
             "--out" => out = Some(PathBuf::from(value(&mut args, "--out")?)),
             "--seed" => seed = Some(number(&value(&mut args, "--seed")?, "--seed")?),
             "--models" => models = Some(PathBuf::from(value(&mut args, "--models")?)),
@@ -156,7 +168,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
         (None, false, None, None) => return Err("nothing to do: give --run, --fetch, --bench or --diff".into()),
         _ => return Err("give one of --run, --fetch, --bench and --diff".into()),
     };
-    Ok(Some(Cli { command, models, engine, onnx }))
+    Ok(Some(Cli { command, models, engine, onnx, threads }))
 }
 
 fn main() -> ExitCode {
@@ -178,7 +190,8 @@ fn main() -> ExitCode {
         eprintln!("zyme-lite: no data folder for the weights: give --models <folder>");
         return ExitCode::from(2);
     };
-    let load = Load { dir: &dir, engine: cli.engine, onnx: cli.onnx.as_deref() };
+    let threads = zyme_lite::threads::resolve(cli.threads);
+    let load = Load { dir: &dir, engine: cli.engine, onnx: cli.onnx.as_deref(), threads };
     finish(match cli.command {
         Command::Fetch => fetch(&dir, cli.engine, cli.onnx.as_deref()),
         Command::Run { from, out, seed } => run(&load, &from, out, seed),
@@ -262,17 +275,18 @@ fn output(out: Option<PathBuf>) -> Result<PathBuf, Error> {
     Ok(io.export_folder())
 }
 
-/// Where the weights are, which engine runs them, and where its ONNX files
-/// are if it reads them.
+/// Where the weights are, which engine runs them, where its ONNX files are
+/// if it reads them, and on how many threads.
 struct Load<'a> {
     dir: &'a Path,
     engine: Backend,
     onnx: Option<&'a Path>,
+    threads: usize,
 }
 
 impl Load<'_> {
     fn engine(&self, prompt: &str) -> Result<Engine, Error> {
-        Engine::load_with(self.dir, prompt, self.engine, self.onnx)
+        Engine::load_with(self.dir, prompt, self.engine, self.onnx, self.threads)
     }
 }
 
@@ -294,7 +308,13 @@ fn run(load: &Load<'_>, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64
     }
     fetch(load.dir, load.engine, load.onnx)?;
     let seed = seed.unwrap_or_else(|| fastrand::u64(..1 << 31));
-    eprintln!("zyme-lite: {} + {}, seed {seed}, on {}", a.display(), b.display(), load.engine);
+    eprintln!(
+        "zyme-lite: {} + {}, seed {seed}, on {}, {} threads",
+        a.display(),
+        b.display(),
+        load.engine,
+        load.threads
+    );
     let engine = load.engine(PROMPT)?;
     let picture = engine.blend(&picture_a, &picture_b, &Settings::seeded(seed))?;
     let written = write(&out, &a, &b, &picture)?;
@@ -374,12 +394,15 @@ fn bench(
     let peak_rss_bytes = std::fs::read_to_string("/proc/self/status").ok().as_deref().and_then(peak_rss);
     let report = serde_json::json!({
         "load_s": load_s, "warmup_s": warmup_s, "gen_s": gen_s, "gen_runs": runs, "stages": stages,
-        "engine": engine.backend().name(), "peak_rss_bytes": peak_rss_bytes, "notes": notes,
+        "engine": engine.backend().name(), "threads": engine.threads(), "peak_rss_bytes": peak_rss_bytes,
+        "notes": notes,
     });
     std::fs::write(timings, report.to_string()).map_err(|e| Error::Io { path: timings.to_owned(), source: e })?;
     eprintln!(
-        "zyme-lite: {}: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of {repeat})",
-        engine.backend()
+        "zyme-lite: {}, {} threads: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of \
+         {repeat})",
+        engine.backend(),
+        engine.threads()
     );
     Ok(())
 }
@@ -463,6 +486,19 @@ mod tests {
         assert_eq!((inputs, engine, onnx), (vec![PathBuf::from("mixed.png")], Backend::Candle, None));
         assert!(parse(args("--run a b --engine onnx")).is_err());
         assert!(parse(args("--run a b --engine")).is_err());
+    }
+
+    #[test]
+    fn threads_are_chosen_on_run_fetch_and_bench() {
+        let threads = |line: &str| parse(args(line)).expect("parsed").expect("not help").threads;
+        assert_eq!(threads("--run a b --engine ort --threads 2"), Some(2));
+        assert_eq!(threads("--threads 3 --fetch --engine ort"), Some(3));
+        assert_eq!(threads("--bench m.png --out o.png --timings t.json --seed 1 --threads 6"), Some(6));
+        assert_eq!(threads("--run a b"), None, "the default is settled later, from the cores");
+        let refused = |line: &str| parse(args(line)).expect_err("refused");
+        assert_eq!(refused("--run a b --threads 0"), "--threads takes 1 or more");
+        assert_eq!(refused("--run a b --threads four"), "--threads takes a number, not \"four\"");
+        assert_eq!(refused("--run a b --threads"), "--threads needs a value");
     }
 
     #[test]

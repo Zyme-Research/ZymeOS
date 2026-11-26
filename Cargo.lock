@@ -8300,7 +8300,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-lite"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -8309,6 +8309,7 @@ dependencies = [
  "fancy-regex 0.19.2",
  "fastrand",
  "image",
+ "num_cpus",
  "ort",
  "serde",
  "serde_json",

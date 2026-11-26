@@ -1,6 +1,6 @@
 [package]
 name = "zyme-lite"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on candle or (with the `ort` feature) ONNX Runtime; a library and a headless --run"
 edition.workspace = true
 license.workspace = true
@@ -30,6 +30,9 @@ zyme-io.workspace = true
 ureq.workspace = true
 sha2 = "0.10"
 dirs.workspace = true
+# The physical cores, for the default thread count (src/threads.rs); the
+# crate candle counts them with, already in the tree under candle-core.
+num_cpus = "1.15"
 # A seed for --run when none is given.
 fastrand.workspace = true
 # The safetensors headers, the vocabulary, and --bench's timings.
