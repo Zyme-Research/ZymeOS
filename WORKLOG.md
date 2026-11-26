@@ -3,6 +3,15 @@
 A compact history of completed GitHub issues, newest first. Each entry is written first and is the PR body (`CLAUDE.md` "Records"). Entries [01]–[100] are in `WORKLOG-2026-10.md`.
 
 ```
+## [NN] #<issue> — <title> (<date>)
+What: 1–2 lines on what was done.
+Where: the branch name (or spawned #N, #N / closed-no-action).
+Choices: at most 5, the decisions the executor made on its own.
+Files: the main files touched.
+```
+
+The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
+
 ## [414] #726 — Zyme Lite: a thread count you can choose, with a default from the machine's cores (26 November 2026)
 
 **What:** `zyme-lite --threads <n>` on `--run`, `--fetch` and `--bench`, for both engines, before `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8. The count is `Engine::load_with`'s last argument, so the app can offer it as a setting. ONNX Runtime's intra-op threads no longer spin.
@@ -17,15 +26,6 @@ A compact history of completed GitHub issues, newest first. Each entry is writte
 - Spinning off: on the desktop it costs 2–3% a picture (inside the 3% allowed) and saves 5–11% of the CPU; measured with other sessions running (load 3–4.7), figures in `apps/lite.md` §6.
 
 **Files:** `crates/zyme-lite/src/threads.rs` (new), `crates/zyme-lite/src/{engine.rs,onnx.rs,main.rs,lib.rs}`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `apps/lite.md`, `components.md`.
-
-## [NN] #<issue> — <title> (<date>)
-What: 1–2 lines on what was done.
-Where: the branch name (or spawned #N, #N / closed-no-action).
-Choices: at most 5, the decisions the executor made on its own.
-Files: the main files touched.
-```
-
-The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
 ## [411] #719 — Zyme Lite: --fetch brings the ONNX engine's files from the GitHub release at pinned hashes (25 November 2026)
 What: `zyme-lite` 0.3.0 fetches the `ort` engine's seven files from one pinned release tag at pinned sizes and SHA-256s, `unet.onnx.data`'s two parts joined into one file as they arrive, resumable across them. `ONNX_FILES` is pinned, so "used as found" is gone and `--onnx` folders are held to the same pins; a token in `ZYME_LITE_GITHUB_TOKEN` reads the release while the repo is private.
