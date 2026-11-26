@@ -3,6 +3,21 @@
 A compact history of completed GitHub issues, newest first. Each entry is written first and is the PR body (`CLAUDE.md` "Records"). Entries [01]–[100] are in `WORKLOG-2026-10.md`.
 
 ```
+## [414] #726 — Zyme Lite: a thread count you can choose, with a default from the machine's cores (26 November 2026)
+
+**What:** `zyme-lite --threads <n>` on `--run`, `--fetch` and `--bench`, for both engines, before `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8. The count is `Engine::load_with`'s last argument, so the app can offer it as a setting. ONNX Runtime's intra-op threads no longer spin.
+
+**Where:** `burn/zyme-lite` via PR #727.
+
+**Choices:**
+- The rule lives in a new `zyme_lite::threads` module (`resolve`, `default_for`, `physical_cores`, `MOST_BY_DEFAULT`), one function with its tests, so a bench figure moves it in one place.
+- Physical cores counted by `num_cpus::get_physical`, the crate candle counts them with, now a direct dependency (already in the tree under candle-core, so no new crate in `Cargo.lock`): candle's own `get_num_threads` reads `RAYON_NUM_THREADS` first and can't be asked for the cores alone.
+- candle is held to the count by setting `RAYON_NUM_THREADS` at load when it differs (candle has no other knob; it reads it per matrix product and once per pool): one `unsafe { set_var }`, with its safety note. In one process candle keeps its first load's count; ONNX Runtime takes every load's.
+- `--threads 0` is refused ("--threads takes 1 or more"); `--bench`'s timings and the `--run` line now name the thread count. Version 0.3.0 to 0.4.0 (a new flag and a new default).
+- Spinning off: on the desktop it costs 2–3% a picture (inside the 3% allowed) and saves 5–11% of the CPU; measured with other sessions running (load 3–4.7), figures in `apps/lite.md` §6.
+
+**Files:** `crates/zyme-lite/src/threads.rs` (new), `crates/zyme-lite/src/{engine.rs,onnx.rs,main.rs,lib.rs}`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `apps/lite.md`, `components.md`.
+
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.
 Where: the branch name (or spawned #N, #N / closed-no-action).
