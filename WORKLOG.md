@@ -12,6 +12,23 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [404] #699 — Zyme Lite: the app (download prompt at first open, Start and Stop, two random pictures blended into ~/Lite) (26 November 2026)
+
+**What:** `zyme-lite` with no arguments opens a window (0.5.0): the engine's files are checked at open, asked for and downloaded (stoppable, resumed) if missing, a GitHub refusal offers candle in words; Start blends two pictures from `~/Zyme` into `~/Lite` until Stop, with one control, Threads. The headless commands are unchanged. Not yet seen in a booted session.
+
+**Where:** `burn/zyme-lite` via PR #728.
+
+**Choices:**
+- Launch key Super+Shift+L (Look holds Super+L, and I, T and E are taken), glyph `Li`, no drawn icon; `X-Zyme-Wants-RAM=8`, `X-Zyme-Needs-RAM=6` from the ONNX peak (5.0–5.2 GB) with the desktop beside it.
+- Matte's layout in fewer parts: Start/Stop and the status line on top, the last picture on the pasteboard (the prompt and the download there until the files are in), a right column with the count, Threads, engine, folders (shown only, set in Nodes or Files), memory and Remove. Progress within a picture is status words, as `blend` has no stage callback; the download shows the file, its MB and a bar.
+- The library tells failures apart (`Error::Refused`, `Unreachable`, `Stopped`), so the window says "no network" or offers the fallback; a fetch cut off mid-file now counts as unreachable. The fallback taken, and Threads, are kept in `settings.json`'s new `lite` area (`zyme_settings::lite`).
+- `threads::hold_candle_to` is public and writes at most once a process: the window calls it first thing on its main thread, before Qt, the worker or an engine, so the environment is never written while other threads may read it; on candle a changed Threads takes effect at the next open (said under the slider), on ONNX Runtime at the next Start.
+- The three licences are compiled in from `blendbench/tools/onnx_release/` and readable before downloading. Pictures are read by content (`ImageReader::with_guessed_format`); `Picker` passes over a file that is no picture. Lineage stays `--run`'s (from the first, the second named in `how`): `zyme_io::Derived` holds one source.
+
+**Files:** `crates/zyme-lite/src/{app,window}.rs` (new), `crates/zyme-lite/ui/app.slint`, `build.rs`, `zyme-lite.desktop`, `docs/lite/index.md` (new), `crates/zyme-lite/src/{models,release,picture,threads,lib,main}.rs`, `crates/zyme-lite/Cargo.toml`, `crates/zyme-settings/src/{lite,lib,keys,tests}.rs`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-session/{wayfire.ini,Cargo.toml}`, `build/meta/zyme-desktop/DEBIAN/control` (description only, no bump), `Cargo.lock`, `apps/lite.md`, `CONTEXT.md`, `components.md`
+
+**Owed:** the window unseen in a booted session; the download not run against the real release (unpublished).
+
 ## [414] #726 — Zyme Lite: a thread count you can choose, with a default from the machine's cores (26 November 2026)
 
 **What:** `zyme-lite --threads <n>` on `--run`, `--fetch` and `--bench`, for both engines, before `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8. The count is `Engine::load_with`'s last argument, so the app can offer it as a setting. ONNX Runtime's intra-op threads no longer spin.
