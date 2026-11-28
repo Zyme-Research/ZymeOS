@@ -29,4 +29,8 @@ Down the left are your places (`Zyme`, Home, Desktop and the others), drives, an
 - **Move or copy by dragging:** drop onto a folder, a place or a step of the path; hold `Ctrl` to copy instead.
 - **Trash:** `Delete` moves the selection to the trash. Open the trash from the sidebar to **Put back** what you want, or **Empty trash** to delete for good.
 
+## Choosing a folder for an app
+
+When an app asks for a folder, Files opens as a dialog. It shows each folder's files as well as its folders, so you can see that a folder of pictures is the one you mean. The files can't be chosen there: double-clicking one does nothing. Open the folder you want, or select it, and press **choose**: it answers with the selected folder, or else the one that's open.
+
 See [Files](files) for opening files, the inspector, tagging with the number keys and the rest of the keys.

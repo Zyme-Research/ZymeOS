@@ -205,8 +205,9 @@ pub async fn pick_file(title: &str, kind: &str, extensions: &[&str]) -> Option<P
 }
 
 /// Asks for a folder, as [`pick_file`] asks for a file: Zyme's file browser
-/// showing only folders, choosing the selected one or else the one that's
-/// open. Returns `None` when the person cancels.
+/// showing a folder's files as well as its folders (so a folder of pictures
+/// is seen to be the one meant), only a folder chosen: the selected one or
+/// else the one that's open. Returns `None` when the person cancels.
 pub async fn pick_folder(title: &str) -> Option<PathBuf> {
     match pick_with_zyme_files(&["--pick", "--folder", "--title", title]) {
         Ok(picked) => picked.await.ok().flatten(),

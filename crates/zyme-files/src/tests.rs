@@ -1087,6 +1087,38 @@ fn space_shows_a_picture_large_and_the_arrows_step_through_the_folder() {
 }
 
 #[test]
+fn the_folder_picker_shows_files_but_chooses_only_folders() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pick-folder", &["a.png", "notes.txt"], &["sub"]);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone()));
+    assert!(picker.open_dir(&scratch.0, false));
+    // Its files are listed, so a folder of pictures doesn't look empty.
+    assert_eq!(names(&picker), ["sub", "a.png", "notes.txt"]);
+
+    // A file can't be chosen: activating it does nothing, and choose with
+    // it selected answers with the open folder.
+    let file = index_named(&picker, "a.png");
+    picker.activate(file);
+    assert!(picker.picked.is_none());
+    assert_eq!(picker.dir, scratch.0);
+    picker.press(file, false, false);
+    picker.pick();
+    assert_eq!(picker.picked.take(), Some(scratch.0.clone()));
+
+    // A folder selected is the answer.
+    picker.press(index_named(&picker, "sub"), false, false);
+    picker.pick();
+    assert_eq!(picker.picked.take(), Some(scratch.0.join("sub")));
+
+    // The file picker still lists only folders and what it can choose.
+    let mut files = Browser::new(Some(Pick::File(vec!["png".to_owned()])), Thumbnailer::new(send));
+    assert!(files.open_dir(&scratch.0, false));
+    assert_eq!(names(&files), ["sub", "a.png"]);
+    let _ = fs::remove_dir_all(&scratch.0);
+}
+
+#[test]
 fn the_pickers_have_no_large_view() {
     i_slint_backend_testing::init_no_event_loop();
     scratch_cache();
