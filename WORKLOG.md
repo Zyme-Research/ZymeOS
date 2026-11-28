@@ -182,6 +182,18 @@ Files: blendbench/tools/{bundle_onnx.py,test_bundle_onnx.py,export_onnx.py}, ble
 - `--bench` takes two pictures as well as one mixed, and writes `engine` and `peak_rss_bytes`; `--diff` gives MAD and PSNR as `compare.py` does.
 
 **Files:** crates/zyme-lite/{Cargo.toml,src/{engine,onnx,models,main,lib}.rs}, Cargo.lock, blendbench/tools/{export_onnx.py,lite_engines.sh}, blendbench/requirements-export-onnx.txt, blendbench/chains/{K,L}.py, apps/lite.md, components.md
+## [413] #724 — Desktop: Select all and the arrow keys (25 November 2026)
+
+**What:** The desktop takes the keys Files already does: Ctrl+A selects every icon, and the arrows move the selection to the nearest icon that way, Shift growing it. A UX gap scout batch ([UX Scout], `core/ux-scout-charter.md`), approved by the author in chat.
+**Where:** fix/413-desktop-keys
+**Choices:**
+- Ctrl+A takes the launcher and the Trash too, as Windows' and KDE's desktops take their pinned icons; Rename, Copy, Cut and Move to trash still spare them.
+- An arrow goes to the nearest icon that way by cell, one in line counting nearer than one off it (a row off weighs as two along), so free placement still steps predictably (`Arrangement::toward`). With nothing that way the selection stays; with nothing selected the first icon, top left, is.
+- Shift and an arrow selects the cells from the anchor to where the arrow went, a rectangle as the band makes, not a run in name order as Shift-click does: the desktop is laid out by cell, not by name.
+- Ctrl, Alt or Super with an arrow is left to the window, so Wayfire's and the apps' binds keep them.
+- The Keys sheet is unchanged: it lists the session's binds only (the author's ruling in [393]), and none of the desktop's other keys are on it. The keys go in `core/shell.md`'s Menus and keys line; no docs entry, standard behaviour per the charter.
+
+**Files:** crates/zyme-shell/src/{desktop,arrange,main,ui_tests}.rs, crates/zyme-shell/ui/{desktop-icons,state}.slint, crates/zyme-shell/Cargo.toml, core/shell.md, components.md
 
 ## [400] #691 — Canvas: the largest brush size settles at 500 (24 November 2026)
 

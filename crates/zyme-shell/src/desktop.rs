@@ -36,7 +36,10 @@
 //! Where each icon sits is [`Arrangement`]'s: a snapping grid, remembered in
 //! the folder's hidden `.zyme-desktop.json`. Icons are dragged (the whole
 //! selection, keeping its shape) and dropped onto free cells, and a band
-//! dragged over bare wallpaper selects what it covers.
+//! dragged over bare wallpaper selects what it covers. From the keyboard,
+//! Ctrl+A selects every icon and the arrows step to the nearest icon that
+//! way ([`Arrangement::toward`]); with Shift they grow the selection over
+//! the cells from the anchor, as a band would.
 //!
 //! A drag let go over a folder puts what's dragged in it instead
 //! ([`drop_target`]): moved, or copied with Ctrl, through
@@ -130,6 +133,9 @@ pub struct Folder {
     selection: HashSet<Item>,
     /// Where a Shift-press's run starts.
     anchor: Option<Item>,
+    /// Where the arrow keys go from: the icon they last moved to, else the
+    /// anchor.
+    cursor: Option<Item>,
     /// What was selected when a band began, which the band adds to.
     band_base: HashSet<Item>,
 }
@@ -142,6 +148,7 @@ impl Folder {
             stamp: None,
             selection: HashSet::new(),
             anchor: None,
+            cursor: None,
             band_base: HashSet::new(),
         }
     }
@@ -178,6 +185,9 @@ impl Folder {
         self.selection.retain(|item| present.contains(item));
         if self.anchor.as_ref().is_some_and(|anchor| !present.contains(anchor)) {
             self.anchor = None;
+        }
+        if self.cursor.as_ref().is_some_and(|cursor| !present.contains(cursor)) {
+            self.cursor = None;
         }
         true
     }
@@ -233,11 +243,49 @@ impl Folder {
             self.selection.insert(item.clone());
             self.anchor = Some(item);
         }
+        self.cursor = None;
     }
 
     pub fn clear(&mut self) {
         self.selection.clear();
         self.anchor = None;
+        self.cursor = None;
+    }
+
+    /// Ctrl+A: every icon, the launcher and the Trash included (what can't
+    /// be renamed, copied or trashed still isn't).
+    pub fn select_everything(&mut self) {
+        let items: Vec<Item> = self.items().collect();
+        self.select_all(items);
+    }
+
+    /// Where an arrow key goes from: the icon arrows last moved to, else
+    /// where the last press was.
+    pub fn cursor(&self) -> Option<&Item> {
+        self.cursor.as_ref().or(self.anchor.as_ref())
+    }
+
+    /// An arrow key moved to `item`: only it is selected, and a Shift-run
+    /// starts from it.
+    pub fn step_to(&mut self, item: Item) {
+        self.select(item.clone());
+        self.cursor = Some(item);
+    }
+
+    /// Shift and an arrow key moved to `item`: `run`, the icons between the
+    /// anchor (else `from`, where the arrow went from) and `item`, is
+    /// selected, and the anchor stays.
+    pub fn extend_to(&mut self, from: Item, item: Item, run: impl IntoIterator<Item = Item>) {
+        if self.anchor.is_none() {
+            self.anchor = Some(from);
+        }
+        self.selection = run.into_iter().collect();
+        self.cursor = Some(item);
+    }
+
+    /// Where a Shift-run starts.
+    pub fn anchor(&self) -> Option<&Item> {
+        self.anchor.as_ref()
     }
 
     /// A band begins on bare wallpaper: it replaces the selection, or with
@@ -264,6 +312,7 @@ impl Folder {
     fn select_all(&mut self, items: impl IntoIterator<Item = Item>) {
         self.selection = items.into_iter().collect();
         self.anchor = None;
+        self.cursor = None;
     }
 
     /// Selects only `item`.
@@ -271,6 +320,7 @@ impl Folder {
         self.selection.clear();
         self.selection.insert(item.clone());
         self.anchor = Some(item);
+        self.cursor = None;
     }
 
     /// Makes a free `untitled folder` here and selects it. It lands in the
@@ -838,6 +888,44 @@ impl Icons {
         self.mark();
     }
 
+    /// Ctrl+A: every icon is selected.
+    pub fn select_all(&mut self) {
+        self.folder.select_everything();
+        self.mark();
+    }
+
+    /// An arrow key, `by` one cell (columns, rows): the selection moves to
+    /// the nearest icon that way ([`Arrangement::toward`]), or with Shift
+    /// (`extend`) grows to every icon in the cells between the anchor and
+    /// it, as a band would. With none that way it stays where it is. With
+    /// nowhere to go from, the first icon, top left, is selected.
+    pub fn step(&mut self, by: (i32, i32), extend: bool) {
+        let from = self.folder.cursor().filter(|item| self.arrangement.cell(item).is_some()).cloned();
+        let Some(from) = from else {
+            let first = self
+                .folder
+                .items()
+                .filter_map(|item| Some((self.arrangement.cell(&item)?, item)))
+                .min_by_key(|(cell, _)| *cell);
+            if let Some((_, item)) = first {
+                self.folder.step_to(item);
+                self.mark();
+            }
+            return;
+        };
+        let to = self.arrangement.toward(&from, by).unwrap_or_else(|| from.clone());
+        if extend {
+            let start = self.folder.anchor().filter(|item| self.arrangement.cell(item).is_some()).cloned();
+            let start = start.unwrap_or_else(|| from.clone());
+            let (a, b) = (self.at(&start), self.at(&to));
+            let run = self.arrangement.within((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+            self.folder.extend_to(start, to, run);
+        } else {
+            self.folder.step_to(to);
+        }
+        self.mark();
+    }
+
     pub fn opening(&self, index: usize) -> Option<Open> {
         self.folder.opening(index)
     }
@@ -1178,6 +1266,66 @@ mod tests {
 
     fn index(icons: &Icons, path: &Path) -> usize {
         icons.folder.items().position(|item| item == Item::Path(path.to_path_buf())).expect("on the desktop")
+    }
+
+    #[test]
+    fn ctrl_a_selects_everything_and_the_arrows_step_to_the_nearest_icon() {
+        let dir = scratch("arrows");
+        fs::create_dir_all(&dir).expect("desktop");
+        for name in ["a", "b", "c", "d", "e", "f", "g"] {
+            fs::write(dir.join(name), b"").expect("file");
+        }
+        // Column-first on an 8 × 6 grid: the launcher, the Trash, a, b, c and
+        // d down column 0, then e, f and g at the top of column 1.
+        let mut icons = icons(&dir);
+        let file = |name: &str| Item::Path(dir.join(name));
+        assert_eq!(cell(&icons, &file("a")), Cell::new(0, 2));
+        assert_eq!(cell(&icons, &file("g")), Cell::new(1, 2));
+
+        // With nothing selected, an arrow selects the first icon, top left.
+        icons.step((0, 1), false);
+        assert_eq!(icons.folder.selected(), [Item::Launcher]);
+        icons.step((0, 1), false);
+        icons.step((0, 1), false);
+        assert_eq!(icons.folder.selected(), [file("a")], "down the column");
+        // Right goes to the icon in line, not the nearer-looking ones above it.
+        icons.step((1, 0), false);
+        assert_eq!(icons.folder.selected(), [file("g")]);
+        icons.step((1, 0), false);
+        assert_eq!(icons.folder.selected(), [file("g")], "nothing that way: it stays");
+        icons.step((0, -1), false);
+        assert_eq!(icons.folder.selected(), [file("f")]);
+
+        // Shift grows the selection over the cells from the anchor, as a band.
+        icons.step((-1, 0), true);
+        assert_eq!(icons.folder.selected(), [Item::Trash, file("f")]);
+        icons.step((0, 1), true);
+        assert_eq!(icons.folder.selected(), [Item::Trash, file("a"), file("f"), file("g")]);
+        icons.step((0, -1), true);
+        icons.step((0, -1), true);
+        assert_eq!(
+            icons.folder.selected(),
+            [Item::Launcher, Item::Trash, file("e"), file("f")],
+            "the run follows back past the anchor"
+        );
+        // A plain arrow lets the run go.
+        icons.step((0, 1), false);
+        assert_eq!(icons.folder.selected(), [Item::Trash]);
+
+        // A press sets where the arrows go from.
+        let c = index(&icons, &dir.join("c"));
+        icons.press(c, false, false);
+        icons.step((0, 1), false);
+        assert_eq!(icons.folder.selected(), [file("d")]);
+
+        // Ctrl+A: every icon, the launcher and the Trash too; still nothing
+        // of theirs is renamed or trashed.
+        icons.select_all();
+        assert_eq!(icons.folder.selected().len(), 9);
+        assert_eq!(icons.folder.selected_paths().len(), 7);
+        assert_eq!(icons.summary(), Summary { selected: 9, launcher: true, trash: true, renaming: false });
+        assert!((0..9).all(|index| icons.rows.row_data(index).is_some_and(|row| row.selected)), "drawn selected");
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

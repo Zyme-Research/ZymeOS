@@ -228,6 +228,27 @@ impl Arrangement {
             .collect()
     }
 
+    /// Where an arrow key goes from `from`, `by` one cell (one of the four
+    /// directions): the nearest icon drawn that way, one in line counting
+    /// as nearer than one off it (a row off weighs as two along), ties
+    /// going to the first in layout order. None when nothing is that way.
+    pub fn toward(&self, from: &Item, by: (i32, i32)) -> Option<Item> {
+        let at = *self.cells.get(from)?;
+        let (along, across) = (i64::from(by.0.signum()), i64::from(by.1.signum()));
+        self.order
+            .iter()
+            .filter(|item| *item != from)
+            .filter_map(|item| {
+                let cell = self.cells.get(item)?;
+                let cols = i64::from(cell.col) - i64::from(at.col);
+                let rows = i64::from(cell.row) - i64::from(at.row);
+                let (ahead, aside) = if along != 0 { (cols * along, rows) } else { (rows * across, cols) };
+                (ahead > 0).then(|| (ahead * ahead + 4 * aside * aside, item))
+            })
+            .min_by_key(|(score, _)| *score)
+            .map(|(_, item)| item.clone())
+    }
+
     /// A drop: `movers` move by `by` cells, keeping their shape. `anchor`,
     /// the icon under the pointer, is placed first, so it lands where it
     /// was dropped; the rest follow in layout order. Each that lands on the

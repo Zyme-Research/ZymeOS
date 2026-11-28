@@ -98,6 +98,11 @@ export global ShellState {
     callback desktop-press(int, bool, bool);
     // A press on the bare wallpaper.
     callback desktop-clear();
+    // Ctrl+A: every icon.
+    callback desktop-select-all();
+    // An arrow key, this many columns and rows (one of the four directions),
+    // with Shift (true: grow the selection from the anchor, as a band would).
+    callback desktop-step(int, int, bool);
     // A double-click: the launcher opens Files on ~/Zyme, a folder opens in Files,
     // a file in the platform's default app.
     callback desktop-open(int);
