@@ -255,3 +255,60 @@ fn the_engine_is_named() {
     assert!(queue.upscale().is_empty());
     assert_eq!(queue.status, "No home folder to write into.");
 }
+
+/// Show in output folder ([418]): only a finished picture has a result to
+/// show; Files is handed the result itself, or its folder once it's gone;
+/// and where Files can't be started the status line says so. `start`
+/// stands in for Files, so no program is started.
+#[test]
+fn a_finished_picture_is_shown_in_its_folder() {
+    let scratch = Scratch::new("show");
+    let mut queue = scratch.queue();
+    let a = scratch.picture("a.png", 10, 8);
+    let broken = scratch.0.join("in/broken.png");
+    fs::write(&broken, b"not a picture").expect("a file");
+    let c = scratch.picture("c.png", 6, 6);
+    queue.add(&[a, broken, c]);
+    let jobs = queue.upscale();
+    for event in worked_from(&queue, queue.denoise, jobs) {
+        queue.heard(event);
+    }
+    let waiting = scratch.picture("d.png", 4, 4);
+    queue.add(&[waiting]);
+    let status = queue.status.clone();
+
+    // Only the finished ones have a result: not the failed one, nor the
+    // one waiting.
+    assert!(queue.result(0).is_some() && queue.result(2).is_some());
+    assert!(queue.result(1).is_none() && queue.result(3).is_none() && queue.result(9).is_none());
+    let handed = RefCell::new(Vec::new());
+    let start = |path: &Path| {
+        handed.borrow_mut().push(path.to_owned());
+        Ok(())
+    };
+    queue.show_in_folder(1, start);
+    queue.show_in_folder(3, start);
+    assert!(handed.borrow().is_empty(), "no menu, so nothing is started");
+
+    // The result itself, in the output folder: Files opens there with it
+    // selected. Nothing else changes.
+    let result = queue.result(0).expect("a result").to_owned();
+    assert_eq!(result.parent(), Some(scratch.0.join("Upscaler").as_path()));
+    queue.show_in_folder(0, start);
+    assert_eq!(handed.borrow().as_slice(), std::slice::from_ref(&result));
+    assert_eq!(queue.status, status);
+
+    // Files can't be started: said in the status line.
+    queue.show_in_folder(0, |_| Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not found")));
+    let name = result.file_name().expect("a name").to_string_lossy().into_owned();
+    assert_eq!(queue.status, format!("Couldn't start Files to show {name}: not found"));
+    assert_eq!(queue.items.len(), 4, "nothing else changes");
+
+    // The result deleted since: Files opens on its folder, and the status
+    // line says why it isn't selected.
+    fs::remove_file(&result).expect("deleted");
+    handed.borrow_mut().clear();
+    queue.show_in_folder(0, start);
+    assert_eq!(handed.borrow().as_slice(), [scratch.0.join("Upscaler")]);
+    assert!(queue.status.starts_with(&format!("{name} isn't in ")), "{}", queue.status);
+}

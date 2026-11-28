@@ -645,6 +645,38 @@ impl Queue {
         true
     }
 
+    /// The file written for the picture at `index`, if it's done: what its
+    /// tile's right-click menu is for. A waiting, queued, running or failed
+    /// one has none.
+    pub fn result(&self, index: usize) -> Option<&Path> {
+        match &self.items.get(index)?.state {
+            State::Done { file, .. } => Some(file),
+            _ => None,
+        }
+    }
+
+    /// Show in output folder ([418]): `start` is handed the result of the
+    /// picture at `index`, which Files opens on with it selected (`zyme-files
+    /// <file>`). A result moved or deleted since is gone from its folder, so
+    /// the folder is handed over instead and the status line says why the
+    /// result isn't selected. Where Files can't be started, the status line
+    /// says so; nothing else changes. `start` stands in for the program in
+    /// the tests.
+    pub fn show_in_folder(&mut self, index: usize, start: impl FnOnce(&Path) -> std::io::Result<()>) {
+        let Some(file) = self.result(index).map(Path::to_owned) else { return };
+        let (target, gone) = match file.parent() {
+            Some(folder) if !file.exists() && folder.is_dir() => (folder.to_owned(), true),
+            _ => (file.clone(), false),
+        };
+        match start(&target) {
+            Err(e) => self.status = format!("Couldn't start Files to show {}: {e}", file_name(&file)),
+            Ok(()) if gone => {
+                self.status = format!("{} isn't in {} any more.", file_name(&file), pretty(&target));
+            }
+            Ok(()) => {}
+        }
+    }
+
     /// Whether Clear can empty the grid: not while a run is under way.
     pub fn can_clear(&self) -> bool {
         !self.items.is_empty() && self.busy() == 0
@@ -686,6 +718,11 @@ impl Queue {
             Some(Err(e)) => e.clone(),
         }
     }
+}
+
+/// A file's own name, as said in the status line.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
 /// A path as shown: the home folder as `~`.

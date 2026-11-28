@@ -8,10 +8,11 @@ A picture of about a megapixel takes some twenty seconds on a recent desktop, lo
 
 Open **Upscaler** from the start menu, press `Super + U`, or run `zyme-upscaler`.
 
-- **Bring pictures in** with Import (a picture at random from the Upscaler's input folder, `~/Zyme` at first), Open image…, Open folder…, or by dropping files and folders on the window. They wait in the grid, each with the size it will become.
+- **Bring pictures in** with Import (a picture at random from the Upscaler's input folder, `~/Zyme` at first), Open image…, Open folder…, or by dropping files and folders on the window. They wait in the grid, each with the size it will become. Open folder… shows the pictures inside a folder as you go, so you can see it's the folder you mean before you choose it.
 - **Click** a waiting picture to take it out.
 - **Upscale** runs the rest, one after another. The one in hand is marked; each one done shows a square from the middle of its result at full size, the left half the picture as it was, the right half as it became.
 - Each result is written into the output folder (`~/Upscaler` at first) as soon as it's done, as a PNG named after the picture with `x2` or `x4`, and records the picture it came from, so Files' lineage leads back to it. A picture that can't be upscaled is marked, and the rest go on.
+- **Right-click** a finished picture and choose **Show in output folder** to open Files on the folder its result was written to, with the result selected.
 - **Clear** empties the grid once a run is over. Nothing written is touched.
 
 On the right:

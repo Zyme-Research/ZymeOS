@@ -4,7 +4,8 @@
 //! tiles, where a click takes one out; Upscale (Mod + Return) sends every
 //! waiting one to the worker thread, which runs them one after another,
 //! each tile marked while it runs and showing its before/after when done,
-//! its result already written. Its folders are its own entry in `io.json`
+//! its result already written; a finished one's right-click menu shows the
+//! result in Files (Show in output folder, [418]). Its folders are its own entry in `io.json`
 //! (`upscaler`), followed within a second, as Matte's.
 //!
 //! Only `zyme-upscaler` with no arguments comes here: `--run` never starts
@@ -226,6 +227,46 @@ fn open(app: &App, shared: &Shared, folder: bool) {
     });
 }
 
+/// The Docs entry the tiles' right-click menu opens (`ZDocs`).
+const DOCS: &str = "upscaler/index";
+
+/// Starts Files on `path` (`zyme-files <path>`): a file's folder with the
+/// file selected, or a folder. A thread waits for it to close, so it's never
+/// left a zombie. Fails only if Files can't be started. *As Files' own "Open
+/// in Orb" starts Orb, kept here rather than in `zyme-app`: one caller.*
+fn start_files(path: &Path) -> std::io::Result<()> {
+    let mut child = std::process::Command::new(files_program()).arg(path).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// `zyme-files` beside this program's executable (`/usr/bin` when
+/// installed, `target/debug` in development), or else wherever `PATH`
+/// finds it.
+fn files_program() -> PathBuf {
+    let name = format!("zyme-files{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
+        .filter(|sibling| sibling.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// What a tile's right-click menu chose, for the tile at `index`.
+fn menu_chosen(queue: &mut Queue, index: usize, id: &str, start: impl FnOnce(&Path) -> std::io::Result<()>) {
+    match id {
+        "show-in-folder" => queue.show_in_folder(index, start),
+        "show-documentation" => {
+            if let Err(e) = zyme_app::docs::show(DOCS) {
+                queue.status = format!("Couldn't open Docs: {e}");
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Wires a callback that only needs the window and the queue.
 fn on(app: &App, shared: &Shared, act: fn(&App, &Shared)) -> impl Fn() + 'static {
     let (weak, shared) = (app.as_weak(), Rc::clone(shared));
@@ -349,6 +390,17 @@ fn window() -> Result<(), slint::PlatformError> {
             queue.remove(index);
         }
     }));
+    // A finished tile's right-click menu (only a finished one has it, as
+    // `Queue::result` has a file only for one).
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(&shared));
+        app.on_tile_menu_chosen(move |index, id| {
+            let (Some(app), Ok(index)) = (weak.upgrade(), usize::try_from(index)) else { return };
+            let mut w = shared.borrow_mut();
+            menu_chosen(&mut w.queue, index, &id, start_files);
+            show(&app, &mut w);
+        });
+    }
     app.on_scale_chosen(change(&app, &shared, |queue, index: i32| {
         queue.scale = if index == 1 { Scale::X4 } else { Scale::X2 };
     }));
@@ -490,6 +542,35 @@ mod tests {
         w.queue.clear();
         show(&app, &mut w);
         assert_eq!((app.get_count(), w.tiles.row_count()), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A finished tile's menu: Show in output folder hands its result to
+    /// Files (a stand-in here, so nothing is started), and an id it doesn't
+    /// know does nothing.
+    #[test]
+    fn the_tile_menu_shows_the_result() {
+        let dir = scratch("menu");
+        let config = Config::at(dir.join("io.json"), dir.join("Zyme"));
+        let mut queue = Queue::new(Some(config.join(SLUG, true).0));
+        RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, 255])).save(dir.join("a.png")).expect("a picture");
+        queue.add(&[dir.join("a.png")]);
+        let jobs = queue.upscale();
+        let file = dir.join("Upscaler/a-x2.png");
+        std::fs::create_dir_all(dir.join("Upscaler")).expect("the output folder");
+        std::fs::write(&file, b"a result").expect("a result");
+        let done = Finished { file: file.clone(), size: (8, 8), preview: RgbaImage::new(8, 8) };
+        queue.heard(Event::Started { batch: 0, id: jobs[0].id });
+        queue.heard(Event::Done { batch: 0, id: jobs[0].id, result: Ok(done) });
+        let handed = RefCell::new(Vec::new());
+        let start = |path: &Path| {
+            handed.borrow_mut().push(path.to_owned());
+            Ok(())
+        };
+        menu_chosen(&mut queue, 0, "something-else", start);
+        assert!(handed.borrow().is_empty());
+        menu_chosen(&mut queue, 0, "show-in-folder", start);
+        assert_eq!(handed.borrow().as_slice(), [file]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

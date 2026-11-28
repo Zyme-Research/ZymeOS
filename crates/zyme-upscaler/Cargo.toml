@@ -1,6 +1,6 @@
 [package]
 name = "zyme-upscaler"
-version = "0.3.0"
+version = "0.4.0"
 description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime or tract; a library, a window for batches, and a headless --run"
 edition.workspace = true
 license.workspace = true

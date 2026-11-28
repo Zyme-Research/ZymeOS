@@ -11,11 +11,13 @@
 // folder… (Files' picker), Upscale, Clear and the status line, which names
 // the engine. A very large result is warned about in a panel under the top
 // bar before the run. Files dropped on the window are taken in as the open
-// does. Every key-down goes to Rust (`key` in src/window.rs).
+// does. A right-click on a finished tile opens its menu: Show in output
+// folder ([418]), which starts Files on the result, selected, and Show
+// documentation. Every key-down goes to Rust (`key` in src/window.rs).
 import { Theme, AppWindow } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZSlider, ZSegmented } from "@zyme/controls.slint";
+import { ZButton, ZSlider, ZSegmented, ZMenu, ZDocs } from "@zyme/controls.slint";
 
 // One picture's tile.
 export struct Tile {
@@ -29,6 +31,7 @@ export struct Tile {
     waiting: bool,
     // The one the worker has in hand.
     running: bool,
+    // Written: a right-click opens its menu.
     done: bool,
     failed: bool,
 }
@@ -98,6 +101,8 @@ export component App inherits AppWindow {
     callback clear();
     // A click on a tile: a waiting one taken out.
     callback tile-clicked(int);
+    // A finished tile's menu: the tile, and the item's id.
+    callback tile-menu-chosen(int, string);
     callback scale-chosen(int);
     callback denoise-changed(float);
     callback tile-chosen(int);
@@ -106,6 +111,9 @@ export component App inherits AppWindow {
     callback files-dropped(data-transfer);
     // A key-down, to Rust: true if something took it.
     callback dispatch(string, bool, bool) -> bool;
+
+    // The tile the menu was opened on.
+    property <int> menu-tile: -1;
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -265,6 +273,13 @@ export component App inherits AppWindow {
                             touch := TouchArea {
                                 mouse-cursor: tile.waiting ? pointer : default;
                                 clicked => { root.tile-clicked(index); keys.focus(); }
+                                // Only a finished tile has a menu.
+                                pointer-event(event) => {
+                                    if tile.done && event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                        root.menu-tile = index;
+                                        menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    }
+                                }
                             }
                         }
                     }
@@ -362,7 +377,7 @@ export component App inherits AppWindow {
                         }
                         HRule { }
                         Text {
-                            text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  upscale\nclick  take out";
+                            text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  upscale\nclick  take out\nright-click  show in folder";
                             font-family: Theme.mono;
                             font-size: Theme.text-xs;
                             color: Theme.muted;
@@ -424,5 +439,15 @@ export component App inherits AppWindow {
                 }
             }
         }
+    }
+
+    // A finished tile's right-click menu: the system's, last so it's over
+    // everything, and taking the keys while it's open.
+    menu := ZMenu {
+        width: parent.width;
+        height: parent.height;
+        items: [{ id: "show-in-folder", label: "Show in output folder", enabled: true }, ZDocs.line, ZDocs.item];
+        closed => { keys.focus(); }
+        chosen(id) => { root.tile-menu-chosen(root.menu-tile, id); }
     }
 }
