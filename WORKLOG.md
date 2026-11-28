@@ -12,6 +12,21 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [417] #734 — Files: the grid's SIZE slider in the pickers (28 November 2026)
+
+**What:** The open, folder and save dialogs (`zyme-files --pick`, `--pick --folder`, `--save`) show the SIZE slider in their bottom bar in the grid view, same range as browsing (0.37.0). A picker opens at the size browsing left in `files.json` and writes nothing, so a size set in one lasts for that picker only.
+
+**Where:** `burn/zyme-lite` via PR #738, branch `fix/417-picker-size-slider`.
+
+**Choices:**
+- The slider sits where it does while browsing, last in the bar after the pickers' buttons; only the `!root.picking` guard came off.
+- Run's settings choice moved into `Panes::settle(path, choosing)`: browsing keeps the path and recalls everything; a picker gets no path (so `remember` stays a no-op) and `Panes::glance` reads just the places and the size. The path is passed in, so the test uses its own scratch `files.json` under `scratch_config()` and doesn't race the split test.
+- The views, folds and split stay browsing's; only the size is borrowed, as the spec asks.
+- No new minimum figure: every picker in the grid view, the save dialog's "Replace it?" too, still stops at 627 × 252 (the toolbar is wider than the bar); the shapes are now in `nothing_is_cut_off_at_the_minimum_size`.
+- Version 0.37.0: a visible control added to every app's dialogs. `Cargo.lock`'s zyme-files line follows, so `--locked` passes.
+
+**Files:** `crates/zyme-files/` (`Cargo.toml`, `ui/app.slint`, `src/{panes,run}.rs`, `src/tests.rs` (`a_picker_scales_its_grid_from_files_size_and_writes_nothing`), `docs/files/{index,file-manager}.md`), `Cargo.lock` (the one version line), `apps/files.md`, `components.md`
+
 ## [418] #735 — Upscaler: Show in output folder on a finished picture (28 November 2026)
 
 **What:** A finished tile in the Upscaler's window has a right-click menu with **Show in output folder**, which starts Files on the result (`zyme-files <result>`), opening its folder with it selected; the status line says so when Files can't be started (0.4.0). The Docs page says it, and also says what #733's Open folder… shows.
