@@ -2932,9 +2932,10 @@ export component App inherits AppWindow {
 
                     // The grid's picture size, at the right as in the
                     // library; its last stretch goes on to one column.
-                    // Browsing only: the pickers keep their grid.
-                    if root.grid-view && !root.picking: Rectangle { width: 6px; }
-                    if root.grid-view && !root.picking: VerticalLayout {
+                    // The pickers too ([417]), from the size set while
+                    // browsing; theirs isn't written down.
+                    if root.grid-view: Rectangle { width: 6px; }
+                    if root.grid-view: VerticalLayout {
                         alignment: center;
                         ZSlider {
                             width: 200px;

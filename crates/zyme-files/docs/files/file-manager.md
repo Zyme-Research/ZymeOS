@@ -19,7 +19,7 @@ Down the left are your places (`Zyme`, Home, Desktop and the others), drives, an
 
 ## List and grid
 
-`Ctrl + 1` shows a list, `Ctrl + 2` the grid. The grid is a picture browser: the SIZE slider scales it. `Ctrl + H` shows or hides hidden files; `Ctrl + F` filters the folder.
+`Ctrl + 1` shows a list, `Ctrl + 2` the grid. The grid is a picture browser: the SIZE slider scales it. The open, folder and save dialogs have the slider too, starting at the size set in Files and keeping nothing of their own. `Ctrl + H` shows or hides hidden files; `Ctrl + F` filters the folder.
 
 ## Making and changing things
 

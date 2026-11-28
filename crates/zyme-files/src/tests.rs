@@ -1598,6 +1598,63 @@ fn the_split_and_both_folders_come_back_at_the_next_launch() {
     let _ = fs::remove_dir_all(config.join("zyme"));
 }
 
+/// The pickers' SIZE slider ([417]): offered in their grid view, starting at
+/// the size set while browsing, and written nowhere.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_picker_scales_its_grid_from_files_size_and_writes_nothing() {
+    i_slint_backend_testing::init_no_event_loop();
+    // A files.json of its own in the scratch config, so the split test's
+    // writes and the real settings are both left alone.
+    let path = scratch_config().join("picker").join("files.json");
+    let stored = Settings { size: 300, ..Settings::default() };
+    stored.save(&path).expect("files.json");
+    let before = fs::read(&path).expect("files.json");
+    let scratch = Scratch::new("picker-size", &["a.png", "b.png"], &[]);
+
+    for pick in [Pick::File(Vec::new()), Pick::Folder, Pick::Save(Some("png".to_owned()))] {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut panes = Panes::new(Browser::new(Some(pick), Thumbnailer::new(send.clone())), send);
+        assert!(panes.settle(Some(path.clone()), true).is_none(), "nothing remembered to write back");
+        assert!(panes.settings.is_none(), "no path to write to");
+        panes.open(None, false, Some(scratch.0.clone()), true);
+        assert_eq!(panes.active().size, 300, "opens at the size set while browsing");
+
+        let app = App::new().expect("window");
+        app.window().set_size(LogicalSize::new(980.0, 640.0));
+        app.set_picking(true);
+        let ctx = Ctx::new(&app, panes);
+        ctx.panes.borrow_mut().present(&app);
+        wire(&app, &ctx);
+        let sliders = || ElementHandle::find_by_element_type_name(&app, "ZSlider").count();
+        app.invoke_view_changed(false);
+        assert_eq!(sliders(), 0, "the list has no slider");
+        app.invoke_view_changed(true);
+        assert_eq!(sliders(), 1, "the grid view offers it");
+        assert_eq!(app.get_size(), 300.0);
+
+        // Moved: this picker's grid scales, and on the way out nothing is
+        // written.
+        app.set_size(500.0);
+        app.invoke_size_changed(500.0);
+        assert_eq!(ctx.panes.borrow().active().size, 500);
+        ctx.panes.borrow_mut().remember();
+        assert_eq!(fs::read(&path).expect("files.json"), before, "files.json byte-for-byte as it was");
+    }
+
+    // With no files.json, the built-in default; browsing still reads it.
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut fresh = Panes::new(Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone())), send);
+    fresh.settle(Some(scratch.0.join("none.json")), true);
+    assert_eq!(fresh.active().size, Settings::default().size);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browsing = Panes::new(Browser::new(None, Thumbnailer::new(send.clone())), send);
+    assert_eq!(browsing.settle(Some(path.clone()), false).map(|settings| settings.size), Some(300));
+    assert_eq!(browsing.settings.as_ref(), Some(&path));
+    assert_eq!(browsing.active().size, 300);
+    let _ = fs::remove_dir_all(path.parent().expect("folder"));
+}
+
 /// A window on `dir`, with `home` as the home folder and `home/Zyme` as
 /// `~/Zyme`.
 fn window_with_home(dir: &Path, home: &Path) -> Window {
@@ -3063,12 +3120,19 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     app.set_pick_kind("folder".into());
     app.set_pick_label("choose".into());
     assert_fits_at_minimum(&app);
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
     let app = App::new().expect("window");
     app.set_picking(true);
     app.set_saving(true);
     app.set_save_name("untitled.zyme".into());
     assert_fits_at_minimum(&app);
     app.set_replacing("untitled.zyme".into());
+    assert_fits_at_minimum(&app);
+    // The grid's SIZE slider ([417]) widens the bar, with the question too.
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
+    app.set_replacing("".into());
     assert_fits_at_minimum(&app);
 
     // Two panes need more than one, and the inspector more again: the
