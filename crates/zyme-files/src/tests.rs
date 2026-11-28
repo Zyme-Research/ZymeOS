@@ -1087,6 +1087,38 @@ fn space_shows_a_picture_large_and_the_arrows_step_through_the_folder() {
 }
 
 #[test]
+fn the_folder_picker_shows_files_but_chooses_only_folders() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("pick-folder", &["a.png", "notes.txt"], &["sub"]);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut picker = Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone()));
+    assert!(picker.open_dir(&scratch.0, false));
+    // Its files are listed, so a folder of pictures doesn't look empty.
+    assert_eq!(names(&picker), ["sub", "a.png", "notes.txt"]);
+
+    // A file can't be chosen: activating it does nothing, and choose with
+    // it selected answers with the open folder.
+    let file = index_named(&picker, "a.png");
+    picker.activate(file);
+    assert!(picker.picked.is_none());
+    assert_eq!(picker.dir, scratch.0);
+    picker.press(file, false, false);
+    picker.pick();
+    assert_eq!(picker.picked.take(), Some(scratch.0.clone()));
+
+    // A folder selected is the answer.
+    picker.press(index_named(&picker, "sub"), false, false);
+    picker.pick();
+    assert_eq!(picker.picked.take(), Some(scratch.0.join("sub")));
+
+    // The file picker still lists only folders and what it can choose.
+    let mut files = Browser::new(Some(Pick::File(vec!["png".to_owned()])), Thumbnailer::new(send));
+    assert!(files.open_dir(&scratch.0, false));
+    assert_eq!(names(&files), ["sub", "a.png"]);
+    let _ = fs::remove_dir_all(&scratch.0);
+}
+
+#[test]
 fn the_pickers_have_no_large_view() {
     i_slint_backend_testing::init_no_event_loop();
     scratch_cache();
@@ -1564,6 +1596,63 @@ fn the_split_and_both_folders_come_back_at_the_next_launch() {
     panes.remember();
     assert_eq!(Settings::load(&path).map(|settings| settings.split), Some(false));
     let _ = fs::remove_dir_all(config.join("zyme"));
+}
+
+/// The pickers' SIZE slider ([417]): offered in their grid view, starting at
+/// the size set while browsing, and written nowhere.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_picker_scales_its_grid_from_files_size_and_writes_nothing() {
+    i_slint_backend_testing::init_no_event_loop();
+    // A files.json of its own in the scratch config, so the split test's
+    // writes and the real settings are both left alone.
+    let path = scratch_config().join("picker").join("files.json");
+    let stored = Settings { size: 300, ..Settings::default() };
+    stored.save(&path).expect("files.json");
+    let before = fs::read(&path).expect("files.json");
+    let scratch = Scratch::new("picker-size", &["a.png", "b.png"], &[]);
+
+    for pick in [Pick::File(Vec::new()), Pick::Folder, Pick::Save(Some("png".to_owned()))] {
+        let (send, _receive) = futures_channel::mpsc::unbounded();
+        let mut panes = Panes::new(Browser::new(Some(pick), Thumbnailer::new(send.clone())), send);
+        assert!(panes.settle(Some(path.clone()), true).is_none(), "nothing remembered to write back");
+        assert!(panes.settings.is_none(), "no path to write to");
+        panes.open(None, false, Some(scratch.0.clone()), true);
+        assert_eq!(panes.active().size, 300, "opens at the size set while browsing");
+
+        let app = App::new().expect("window");
+        app.window().set_size(LogicalSize::new(980.0, 640.0));
+        app.set_picking(true);
+        let ctx = Ctx::new(&app, panes);
+        ctx.panes.borrow_mut().present(&app);
+        wire(&app, &ctx);
+        let sliders = || ElementHandle::find_by_element_type_name(&app, "ZSlider").count();
+        app.invoke_view_changed(false);
+        assert_eq!(sliders(), 0, "the list has no slider");
+        app.invoke_view_changed(true);
+        assert_eq!(sliders(), 1, "the grid view offers it");
+        assert_eq!(app.get_size(), 300.0);
+
+        // Moved: this picker's grid scales, and on the way out nothing is
+        // written.
+        app.set_size(500.0);
+        app.invoke_size_changed(500.0);
+        assert_eq!(ctx.panes.borrow().active().size, 500);
+        ctx.panes.borrow_mut().remember();
+        assert_eq!(fs::read(&path).expect("files.json"), before, "files.json byte-for-byte as it was");
+    }
+
+    // With no files.json, the built-in default; browsing still reads it.
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut fresh = Panes::new(Browser::new(Some(Pick::Folder), Thumbnailer::new(send.clone())), send);
+    fresh.settle(Some(scratch.0.join("none.json")), true);
+    assert_eq!(fresh.active().size, Settings::default().size);
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browsing = Panes::new(Browser::new(None, Thumbnailer::new(send.clone())), send);
+    assert_eq!(browsing.settle(Some(path.clone()), false).map(|settings| settings.size), Some(300));
+    assert_eq!(browsing.settings.as_ref(), Some(&path));
+    assert_eq!(browsing.active().size, 300);
+    let _ = fs::remove_dir_all(path.parent().expect("folder"));
 }
 
 /// A window on `dir`, with `home` as the home folder and `home/Zyme` as
@@ -3031,12 +3120,19 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     app.set_pick_kind("folder".into());
     app.set_pick_label("choose".into());
     assert_fits_at_minimum(&app);
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
     let app = App::new().expect("window");
     app.set_picking(true);
     app.set_saving(true);
     app.set_save_name("untitled.zyme".into());
     assert_fits_at_minimum(&app);
     app.set_replacing("untitled.zyme".into());
+    assert_fits_at_minimum(&app);
+    // The grid's SIZE slider ([417]) widens the bar, with the question too.
+    app.set_grid_view(true);
+    assert_fits_at_minimum(&app);
+    app.set_replacing("".into());
     assert_fits_at_minimum(&app);
 
     // Two panes need more than one, and the inspector more again: the

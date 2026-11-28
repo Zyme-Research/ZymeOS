@@ -12,7 +12,7 @@ You see the places down the left (`Zyme`, Home, Desktop and the others, drives, 
 
 - **Open** a file with a double-click or `Enter`. Pictures open in [Look](look), stepping through the folder in this order; a `.zyme` piece opens in [Z](z), a board in [Viz](viz); text opens in [Write](write).
 - **Look quickly:** `Space` shows a picture large over the pane; `Left` and `Right` step, `Space` or `Esc` closes it.
-- **The grid** scales with the SIZE slider.
+- **The grid** scales with the SIZE slider. The open, folder and save dialogs have it too: they start at the size you set in Files, and a size you set in one lasts only until it closes.
 - **The inspector** (`I`) shows the selection's tags, where a picture came from, and a picture's metadata. With nothing selected, it can **pull** a number of random pictures from the server into the folder.
 - **Tags:** a tag in the sidebar shows its pictures from every folder.
 - **Tag with a key:** right-click a tag in the sidebar, choose **Set key…** and press a number, `1` to `9` or `0`. The number shows beside the tag. Press it to put that tag on the selected pictures, or with nothing selected on the picture under the pointer, or on the one shown large; press it again to take the tag off. If some selected pictures have the tag already, the key adds it to the others; if all of them have it, the key takes it off. Giving a number to a second tag moves it there. **Clear key** takes it away. The keys are the same in every folder, and they don't work in the trash, in the open and save dialogs, or while you're typing.

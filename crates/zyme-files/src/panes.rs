@@ -197,6 +197,33 @@ impl Panes {
         self.keep_places(remembered.and_then(|settings| settings.places.clone()));
     }
 
+    /// Where the window's settings come from: `path`, `files.json`'s.
+    /// Browsing reads it and writes it back on the way out, and gets what it
+    /// read; the pickers ([417]) read its places and picture size but keep
+    /// no path to write to, so a size set in one lasts for that picker only.
+    pub(crate) fn settle(&mut self, path: Option<PathBuf>, choosing: bool) -> Option<Settings> {
+        if choosing {
+            self.settings = None;
+            self.glance(path.as_deref().and_then(Settings::load).as_ref());
+            None
+        } else {
+            self.settings = path;
+            let remembered = self.settings.as_deref().and_then(Settings::load);
+            self.recall(remembered.as_ref());
+            remembered
+        }
+    }
+
+    /// A picker: the person's places and picture size, as browsing left
+    /// them, and nothing else (the views, the folds and the split stay
+    /// browsing's).
+    pub(crate) fn glance(&mut self, stored: Option<&Settings>) {
+        if let Some(settings) = stored {
+            self.panes[0].size = settings.size.clamp(*SIZES.start(), *SIZES.end());
+        }
+        self.keep_places(stored.and_then(|settings| settings.places.clone()));
+    }
+
     /// The places `files.json` kept, in every pane. The pickers show them
     /// too, though they don't change them.
     pub(crate) fn keep_places(&mut self, kept: Option<Vec<Remembered>>) {

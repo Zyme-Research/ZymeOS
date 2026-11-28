@@ -1,0 +1,432 @@
+// Zyme Lite: two pictures drawn at random from the input folder, blended
+// into one by a diffusion model on this machine's CPU, saved into the
+// output folder, and again, until Stop (apps/lite.md). Matte's window, in
+// fewer parts: along the top the name, Start (Stop while it runs) and the
+// status line; on the left the last picture made, on the pasteboard; on
+// the right the count, the one control (Threads), the engine, the folders,
+// the machine's memory and the models. Until the engine's files are on
+// disk the left side is the first-open prompt instead: what the files are,
+// their size, where they go, their licences (each readable here), and
+// Download; then the download's file and bytes, and Stop. Every key-down
+// goes to Rust (`key` in src/window.rs).
+import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+import { ZButton, ZSlider } from "@zyme/controls.slint";
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-xs;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+// A path or a name, one line, cut at its end.
+component Mono inherits Text {
+    font-family: Theme.mono;
+    font-size: Theme.text-sm;
+    color: Theme.ink;
+    overflow: elide;
+}
+
+export component App inherits AppWindow {
+    title: "Zyme Lite";
+    preferred-width: 1080px;
+    preferred-height: 760px;
+
+    // Where the window is: 0 checking the files, 1 asking to download,
+    // 2 downloading, 3 a download that failed or was stopped, 4 ready,
+    // 5 removing the models.
+    in property <int> phase;
+    // The prompt's (or the failure's) heading and words, and its buttons:
+    // the first always there, the second only when it has words.
+    in property <string> heading;
+    in property <string> words;
+    in property <string> primary-text: "Download";
+    in property <string> secondary-text;
+    // The download: the file in hand, its bytes done, and how far all of it is.
+    in property <string> file-name;
+    in property <string> file-bytes;
+    in property <float> fraction;
+    in property <bool> stopping-download;
+    // The run.
+    in property <bool> running;
+    in property <bool> stopping;
+    in property <bool> can-start;
+    in property <int> count;
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <string> picture-name;
+    in property <string> status;
+    // The one control.
+    in-out property <float> threads: 4;
+    in property <float> threads-most: 8;
+    in property <string> threads-note;
+    // What's shown in the column.
+    in property <string> engine;
+    in property <string> input-folder;
+    in property <string> output-folder;
+    in property <string> memory;
+    in property <bool> memory-alarm;
+    in property <string> models;
+    in property <bool> can-remove;
+    in-out property <bool> confirm-remove;
+    // The licence open over the prompt: -1 none, else 0 to 2.
+    in-out property <int> licence: -1;
+    in property <string> licence-title;
+    in property <string> licence-text;
+    in property <string> mod-name: "Ctrl";
+
+    callback primary();
+    callback secondary();
+    callback stop-download();
+    callback start-run();
+    callback stop-run();
+    callback threads-changed(float);
+    callback remove();
+    callback show-licence(int);
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string, bool, bool) -> bool;
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text, event.modifiers.control, event.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "ZYME LITE";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: root.stopping ? "Stopping…" : root.running ? "Stop" : "Start";
+                        primary: !root.running && root.can-start;
+                        enabled: root.running ? !root.stopping : root.can-start;
+                        clicked => {
+                            if root.running { root.stop-run(); } else { root.start-run(); }
+                            keys.focus();
+                        }
+                    }
+                }
+                Rectangle { width: 8px; }
+                Text {
+                    text: root.status;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The last picture, or the prompt until the files are there.
+                Rectangle {
+                    // A floor: the prompt's words have a line to wrap in at
+                    // the window's minimum (`core/app-feel.md` §3.15).
+                    min-width: 300px;
+                    background: Theme.pasteboard;
+                    clip: true;
+
+                    if root.phase == 4 && root.has-picture: VerticalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        Image {
+                            source: root.picture;
+                            image-fit: contain;
+                            vertical-stretch: 1;
+                        }
+                        Mono {
+                            text: root.picture-name;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    if root.phase == 4 && !root.has-picture: Hint {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width - 48px, 440px);
+                        font-size: Theme.text-sm;
+                        horizontal-alignment: center;
+                        text: "Start (" + root.mod-name + "+Return) draws two pictures at random from " + root.input-folder + ", blends them half and half into one, saves it into " + root.output-folder + ", and goes again until Stop. The last one made shows here.";
+                    }
+
+                    // The prompt, the download and what stopped it, in the
+                    // middle of the pasteboard. They scroll where the
+                    // window is shorter than they are.
+                    if root.phase != 4: Flickable {
+                        VerticalLayout {
+                            padding: 32px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                VerticalLayout {
+                                    max-width: 560px;
+                                    spacing: 12px;
+
+                                    Label {
+                                        text: root.heading;
+                                        wrap: word-wrap;
+                                    }
+                                    HRule { }
+                                    Text {
+                                        text: root.words;
+                                        font-size: Theme.text-sm;
+                                        color: Theme.ink;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.phase == 2: VerticalLayout {
+                                        spacing: 6px;
+                                        Mono {
+                                            text: root.file-name;
+                                        }
+                                        Mono {
+                                            text: root.file-bytes;
+                                            color: Theme.muted;
+                                        }
+                                        Rectangle {
+                                            height: 4px;
+                                            background: Theme.line;
+                                            Rectangle {
+                                                x: 0;
+                                                width: parent.width * clamp(root.fraction, 0, 1);
+                                                background: Theme.ink;
+                                            }
+                                        }
+                                    }
+                                    if root.phase == 1 || root.phase == 3: VerticalLayout {
+                                        spacing: 6px;
+                                        Label {
+                                            text: "THE LICENCES";
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            alignment: start;
+                                            ZButton {
+                                                text: "SD 1.5";
+                                                active: root.licence == 0;
+                                                clicked => { root.show-licence(root.licence == 0 ? -1 : 0); keys.focus(); }
+                                            }
+                                            ZButton {
+                                                text: "LCM LoRA";
+                                                active: root.licence == 1;
+                                                clicked => { root.show-licence(root.licence == 1 ? -1 : 1); keys.focus(); }
+                                            }
+                                            ZButton {
+                                                text: "TAESD";
+                                                active: root.licence == 2;
+                                                clicked => { root.show-licence(root.licence == 2 ? -1 : 2); keys.focus(); }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        if root.phase == 1 || root.phase == 3: ZButton {
+                                            text: root.primary-text;
+                                            primary: true;
+                                            clicked => { root.primary(); keys.focus(); }
+                                        }
+                                        if (root.phase == 1 || root.phase == 3) && root.secondary-text != "": ZButton {
+                                            text: root.secondary-text;
+                                            clicked => { root.secondary(); keys.focus(); }
+                                        }
+                                        if root.phase == 2: ZButton {
+                                            text: root.stopping-download ? "Stopping…" : "Stop";
+                                            enabled: !root.stopping-download;
+                                            clicked => { root.stop-download(); keys.focus(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                VRule { }
+
+                // The count, Threads, and what the window runs on. They
+                // scroll where the window is shorter than the column.
+                Flickable {
+                    width: 300px;
+                    min-height: 160px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        Label {
+                            text: root.count == 0 ? "NONE MADE YET" : root.count + (root.count == 1 ? " PICTURE MADE" : " PICTURES MADE");
+                        }
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "THREADS";
+                        }
+                        HRule { }
+                        ZSlider {
+                            label: "Threads";
+                            value <=> root.threads;
+                            minimum: 1;
+                            maximum: root.threads-most;
+                            integer: true;
+                            changed(value) => { root.threads-changed(value); }
+                            released => { keys.focus(); }
+                        }
+                        Hint {
+                            text: root.threads-note;
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "ENGINE";
+                        }
+                        HRule { }
+                        Mono {
+                            text: root.engine;
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "FOLDERS";
+                        }
+                        HRule { }
+                        Hint {
+                            text: "Draws from";
+                        }
+                        Mono {
+                            text: root.input-folder;
+                        }
+                        Hint {
+                            text: "Saves into";
+                        }
+                        Mono {
+                            text: root.output-folder;
+                        }
+                        Hint {
+                            text: "Set in Nodes or Files, as every app's folders are. Each picture saved records the two it was made from.";
+                        }
+
+                        if root.memory != "": Rectangle { height: 6px; }
+                        if root.memory != "": Label {
+                            text: "MEMORY";
+                        }
+                        if root.memory != "": HRule { }
+                        if root.memory != "": Text {
+                            text: root.memory;
+                            font-size: Theme.text-xs;
+                            color: root.memory-alarm ? Theme.alarm : Theme.muted;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "MODELS";
+                        }
+                        HRule { }
+                        Hint {
+                            text: root.models;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            if !root.confirm-remove: ZButton {
+                                text: "Remove the models…";
+                                enabled: root.can-remove;
+                                clicked => { root.confirm-remove = true; keys.focus(); }
+                            }
+                            if root.confirm-remove: ZButton {
+                                text: "Remove";
+                                enabled: root.can-remove;
+                                clicked => { root.confirm-remove = false; root.remove(); keys.focus(); }
+                            }
+                            if root.confirm-remove: ZButton {
+                                text: "Keep";
+                                clicked => { root.confirm-remove = false; keys.focus(); }
+                            }
+                        }
+                        if root.confirm-remove: Hint {
+                            text: "They are deleted from this machine; Zyme Lite asks to download them again at its next Start.";
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "KEYS";
+                        }
+                        HRule { }
+                        Text {
+                            text: root.mod-name + "+Return  start · stop\nEsc  close a licence";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
+                    }
+                }
+            }
+        }
+
+        // A licence, read over the window. A press inside it stays inside it.
+        if root.licence >= 0: Rectangle {
+            background: Theme.ground;
+            TouchArea { }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: root.licence-title;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    ZButton {
+                        text: "Close";
+                        clicked => { root.show-licence(-1); keys.focus(); }
+                    }
+                }
+                HRule { }
+                Flickable {
+                    min-height: 120px;
+                    VerticalLayout {
+                        Text {
+                            text: root.licence-text;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

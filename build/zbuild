@@ -38,6 +38,57 @@ fi
 RUST_VERSION="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")"
 OUT="$REPO/dist/repo"
 
+# zyme-onnxruntime (build/meta/zyme-onnxruntime) carries ONNX Runtime's CPU
+# library, which isn't in the repo: zbuild fetches Microsoft's own release of
+# the version its control file names, at a pinned SHA-256, and builds the
+# package from a staged copy of its tree with the library and the notices
+# added. Microsoft's linux-x64 tgz was the intended source, but
+# github.com/microsoft/onnxruntime answers 404 (24 November 2026), so the
+# release comes from PyPI, where Microsoft publishes it as a wheel; the
+# library in it is the one Zyme Lite was measured with (apps/lite.md §6).
+# Only the three files named below are read out of it, nothing in it is run.
+# A new version: change the control file's Version, ORT_URL and ORT_SHA256.
+ORT_URL=https://files.pythonhosted.org/packages/b4/1d/0f85ee31a3d93f2243a5cc29252becf858f53ac5cfa6c9c15d9ffe107eea/onnxruntime-1.31.1-cp311-cp311-manylinux_2_28_x86_64.whl
+ORT_SHA256=5752bd508126ae7c49894d3b9d2e83f0c3d487319246d04c444b393308d7ad7f
+# The download is kept in target/downloads, so a rebuild fetches nothing; the
+# staged tree is made anew in target/meta each build.
+DOWNLOADS="$REPO/target/downloads"
+STAGED="$REPO/target/meta"
+
+# Stage zyme-onnxruntime's tree: fetch the release once (checked against
+# ORT_SHA256 before it is kept), then copy the package's own tree and add the
+# library under its soname, its licence and its third-party notices.
+stage_onnxruntime() {
+  local pkg=zyme-onnxruntime archive version tree lib unpack
+  version="$(sed -n 's/^Version: *//p' "$HERE/meta/$pkg/DEBIAN/control")"
+  archive="$DOWNLOADS/$(basename "$ORT_URL")"
+  mkdir -p "$DOWNLOADS"
+  if ! echo "$ORT_SHA256  $archive" | sha256sum --check --status 2>/dev/null; then
+    echo "fetching ONNX Runtime $version for $pkg"
+    curl -fsSL --retry 3 -o "$archive.part" "$ORT_URL"
+    echo "$ORT_SHA256  $archive.part" | sha256sum --check --quiet \
+      || { rm -f "$archive.part"; echo "$ORT_URL doesn't match ORT_SHA256" >&2; exit 1; }
+    mv "$archive.part" "$archive"
+  fi
+  tree="$STAGED/$pkg"
+  unpack="$STAGED/$pkg.unpack"
+  rm -rf "$tree" "$unpack"
+  mkdir -p "$STAGED" "$unpack"
+  cp -r "$HERE/meta/$pkg" "$tree"
+  # A wheel is a zip: Python's zipfile extracts the named members only, in
+  # isolated mode so nothing beside the archive is imported.
+  python3 -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); [z.extract(m, sys.argv[2]) for m in sys.argv[3:]]' \
+    "$archive" "$unpack" \
+    "onnxruntime/capi/libonnxruntime.so.$version" onnxruntime/LICENSE onnxruntime/ThirdPartyNotices.txt
+  lib="$tree/usr/lib/x86_64-linux-gnu"
+  mkdir -p "$lib" "$tree/usr/share/doc/$pkg"
+  install -m 644 "$unpack/onnxruntime/capi/libonnxruntime.so.$version" "$lib/"
+  ln -s "libonnxruntime.so.$version" "$lib/libonnxruntime.so.1"
+  install -m 644 "$unpack/onnxruntime/LICENSE" "$tree/usr/share/doc/$pkg/copyright"
+  install -m 644 "$unpack/onnxruntime/ThirdPartyNotices.txt" "$tree/usr/share/doc/$pkg/"
+  rm -rf "$unpack"
+}
+
 # A dev build's version: the crate's own, then ~git, the commit count and the
 # short commit, so apt in the VM sees every build as an upgrade without a
 # Cargo.toml bump. The ~ sorts it below a release of the same version and
@@ -103,6 +154,9 @@ case "${1:-}" in
     echo "crate .debs are versioned $(deb_version VERSION)"
     podman image exists "$IMAGE" || image
     mkdir -p "$OUT"
+    # Only amd64's ONNX Runtime is pinned; an arm64 build leaves zyme-onnxruntime
+    # out (the architecture check in the meta loop below).
+    [[ "$ARCH" != amd64 ]] || stage_onnxruntime
     # Rootless podman maps container root to you, so outputs are owned by your user.
     # Debian builds get their own target dir so they never mix with native Arch builds.
     # ZYME_REQUIRE_QT: a crate with zyme-app's qt feature fails to build if Qt
@@ -115,6 +169,7 @@ case "${1:-}" in
       -e CARGO_TARGET_DIR="/src/$TARGET" \
       -e ZYME_REQUIRE_QT=1 \
       -e ZBUILD_STAMP \
+      -e ZARCH="$ARCH" \
       "$IMAGE" bash -euc '
         for manifest in crates/*/Cargo.toml; do
           # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.
@@ -127,8 +182,14 @@ case "${1:-}" in
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/ "${stamped[@]}"
         done
         # Packages with no code: a control file naming what to install, plus any
-        # files they ship (zyme-tools: its shell set-up).
+        # files they ship (zyme-tools: its shell set-up). One with files fetched
+        # at build time (zyme-onnxruntime) is built from its staged tree, and
+        # one for a single architecture only in that architecture'\''s build.
         for meta in build/meta/*/; do
+          arch="$(sed -n "s/^Architecture: *//p" "$meta/DEBIAN/control")"
+          [[ "$arch" == all || "$arch" == "$ZARCH" ]] || continue
+          staged="target/meta/$(basename "$meta")"
+          [[ ! -d "$staged" ]] || meta="$staged"
           dpkg-deb --root-owner-group --build "$meta" dist/repo/
         done
         cd dist/repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages
@@ -158,7 +219,9 @@ case "${1:-}" in
     for control in "$HERE"/meta/*/DEBIAN/control; do
       name="$(sed -n 's/^Package: *//p' "$control")"
       version="$(sed -n 's/^Version: *//p' "$control")"
-      cp "$OUT/${name}_${version}"_all.deb "$WORK/config/packages.chroot/"
+      arch="$(sed -n 's/^Architecture: *//p' "$control")"
+      [[ "$arch" == all || "$arch" == "$ARCH" ]] || continue
+      cp "$OUT/${name}_${version}_${arch}.deb" "$WORK/config/packages.chroot/"
     done
     # live-build needs root: it debootstraps, mounts /proc and /sys and chroots.
     # --privileged gives container-root those powers inside your user namespace.
@@ -234,11 +297,12 @@ case "${1:-}" in
     # Every directory a build makes in target/: cargo's own (profiles, doc,
     # package, tmp, rust-analyzer's), and zbuild's Debian target dirs and
     # live-build scratch trees, one each per architecture (the names at the
-    # top). Anything else was made by hand for an experiment
+    # top), and the fetched ONNX Runtime and its staged package (downloads,
+    # meta). Anything else was made by hand for an experiment
     # (CARGO_TARGET_DIR=target/qt24, say) and goes.
     for dir in target/*/; do
       case "$(basename "$dir")" in
-        debug | release | doc | package | tmp | rust-analyzer | debian | debian-arm64 | live | live-arm64) ;;
+        debug | release | doc | package | tmp | rust-analyzer | debian | debian-arm64 | live | live-arm64 | downloads | meta) ;;
         *) echo "removing $dir"; rm -rf "$dir" ;;
       esac
     done

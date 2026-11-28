@@ -61,9 +61,6 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
 
     let mut panes = Panes::new(browser, send);
     panes.orb = !choosing && orb::installed();
-    // The split is remembered only for browsing, and only browsing has TAGS
-    // and Pull.
-    panes.settings = Settings::path().filter(|_| !choosing);
     let (pulls, mut pulled) = futures_channel::mpsc::unbounded();
     let (metadata, mut read_metadata) = futures_channel::mpsc::unbounded();
     if !choosing {
@@ -81,14 +78,9 @@ pub(crate) fn run(options: Options) -> Result<ExitCode, slint::PlatformError> {
     // tick: a picture can be chosen from a flash drive or saved onto one.
     panes.follow_drives = true;
     panes.drives.poll();
-    let remembered = panes.settings.as_deref().and_then(Settings::load);
-    if choosing {
-        // The pickers show the person's places, but change nothing.
-        let stored = Settings::path().as_deref().and_then(Settings::load);
-        panes.keep_places(stored.and_then(|settings| settings.places));
-    } else {
-        panes.recall(remembered.as_ref());
-    }
+    // The split is remembered only for browsing, and only browsing has TAGS
+    // and Pull; the pickers read the places and the picture size.
+    let remembered = panes.settle(Settings::path(), choosing);
     // `--show-pull` ([341]): on `~/Zyme` unless a path is given, the
     // inspector shown whatever was last chosen, and Pull marked.
     let show_pull = options.show_pull && !choosing;

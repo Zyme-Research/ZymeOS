@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Zyme Lite
+Comment=Blends two pictures into one, on this machine, until stopped
+Exec=zyme-lite
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Li
+X-Zyme-Input=true
+X-Zyme-Output=true
+X-Zyme-Wants-RAM=8
+X-Zyme-Needs-RAM=6

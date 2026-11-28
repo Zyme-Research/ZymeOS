@@ -19,7 +19,7 @@ Down the left are your places (`Zyme`, Home, Desktop and the others), drives, an
 
 ## List and grid
 
-`Ctrl + 1` shows a list, `Ctrl + 2` the grid. The grid is a picture browser: the SIZE slider scales it. `Ctrl + H` shows or hides hidden files; `Ctrl + F` filters the folder.
+`Ctrl + 1` shows a list, `Ctrl + 2` the grid. The grid is a picture browser: the SIZE slider scales it. The open, folder and save dialogs have the slider too, starting at the size set in Files and keeping nothing of their own. `Ctrl + H` shows or hides hidden files; `Ctrl + F` filters the folder.
 
 ## Making and changing things
 
@@ -28,5 +28,9 @@ Down the left are your places (`Zyme`, Home, Desktop and the others), drives, an
 - **Copy, cut and paste:** `Ctrl + C`, `Ctrl + X` and `Ctrl + V`, or the right-click menu.
 - **Move or copy by dragging:** drop onto a folder, a place or a step of the path; hold `Ctrl` to copy instead.
 - **Trash:** `Delete` moves the selection to the trash. Open the trash from the sidebar to **Put back** what you want, or **Empty trash** to delete for good.
+
+## Choosing a folder for an app
+
+When an app asks for a folder, Files opens as a dialog. It shows each folder's files as well as its folders, so you can see that a folder of pictures is the one you mean. The files can't be chosen there: double-clicking one does nothing. Open the folder you want, or select it, and press **choose**: it answers with the selected folder, or else the one that's open.
 
 See [Files](files) for opening files, the inspector, tagging with the number keys and the rest of the keys.

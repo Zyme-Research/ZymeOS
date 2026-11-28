@@ -291,6 +291,14 @@ impl Browser {
         }
     }
 
+    /// Whether `entry` has a row: everything while browsing, and in a
+    /// picker the folders and what can be chosen. A folder picker lists
+    /// the files too, so a folder of pictures is seen to be the one meant;
+    /// they can't be chosen there.
+    fn listed(&self, entry: &Entry) -> bool {
+        matches!(self.picking, None | Some(Pick::Folder)) || entry.dir || self.pickable(entry)
+    }
+
     /// Goes to `dir`. On failure nothing changes but the error.
     pub(crate) fn open_dir(&mut self, dir: &Path, remember: bool) -> bool {
         // Before the read, so a change made during it shows at the next poll.
@@ -602,7 +610,7 @@ impl Browser {
                 let entry = &self.entries[i];
                 (self.show_hidden || !entry.hidden())
                     && (filter.is_empty() || entry.name.to_lowercase().contains(&filter))
-                    && (self.picking.is_none() || entry.dir || self.pickable(entry))
+                    && self.listed(entry)
             })
             .collect();
         let shown: HashSet<&Path> = self.shown.iter().map(|&i| self.entries[i].path.as_path()).collect();
@@ -897,7 +905,8 @@ impl Browser {
     }
 
     /// The open button: the selected file, or for a folder picker the
-    /// selected folder, else the one that's open.
+    /// selected folder, else (nothing or a file selected) the one that's
+    /// open.
     pub(crate) fn pick(&mut self) {
         if matches!(self.picking, Some(Pick::Folder)) {
             self.picked =

@@ -12,6 +12,176 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [417] #734 — Files: the grid's SIZE slider in the pickers (28 November 2026)
+
+**What:** The open, folder and save dialogs (`zyme-files --pick`, `--pick --folder`, `--save`) show the SIZE slider in their bottom bar in the grid view, same range as browsing (0.37.0). A picker opens at the size browsing left in `files.json` and writes nothing, so a size set in one lasts for that picker only.
+
+**Where:** `burn/zyme-lite` via PR #738, branch `fix/417-picker-size-slider`.
+
+**Choices:**
+- The slider sits where it does while browsing, last in the bar after the pickers' buttons; only the `!root.picking` guard came off.
+- Run's settings choice moved into `Panes::settle(path, choosing)`: browsing keeps the path and recalls everything; a picker gets no path (so `remember` stays a no-op) and `Panes::glance` reads just the places and the size. The path is passed in, so the test uses its own scratch `files.json` under `scratch_config()` and doesn't race the split test.
+- The views, folds and split stay browsing's; only the size is borrowed, as the spec asks.
+- No new minimum figure: every picker in the grid view, the save dialog's "Replace it?" too, still stops at 627 × 252 (the toolbar is wider than the bar); the shapes are now in `nothing_is_cut_off_at_the_minimum_size`.
+- Version 0.37.0: a visible control added to every app's dialogs. `Cargo.lock`'s zyme-files line follows, so `--locked` passes.
+
+**Files:** `crates/zyme-files/` (`Cargo.toml`, `ui/app.slint`, `src/{panes,run}.rs`, `src/tests.rs` (`a_picker_scales_its_grid_from_files_size_and_writes_nothing`), `docs/files/{index,file-manager}.md`), `Cargo.lock` (the one version line), `apps/files.md`, `components.md`
+
+## [418] #735 — Upscaler: Show in output folder on a finished picture (28 November 2026)
+
+**What:** A finished tile in the Upscaler's window has a right-click menu with **Show in output folder**, which starts Files on the result (`zyme-files <result>`), opening its folder with it selected; the status line says so when Files can't be started (0.4.0). The Docs page says it, and also says what #733's Open folder… shows.
+
+**Where:** `burn/zyme-lite` via PR #737, branch `fix/418-upscaler-show-in-folder`.
+
+**Choices:**
+- The menu is `ZMenu` with Show in output folder, then Show documentation under a line (`ZDocs`, [264]'s rule for every right-click menu). Only a finished tile opens it (`tile.done`; `Queue::result` checks again in Rust). A waiting tile keeps its click to take it out.
+- The spawn stays in the Upscaler (`start_files` in `src/window.rs`, as Files starts Orb: the sibling binary, else `PATH`, waited on by a thread). Nothing was added to `zyme-app`, since there is one caller. `Queue::show_in_folder` takes the start as a closure, so the tests never start a program.
+- A result moved or deleted since it was written can't be selected, so Files is given its folder instead, and the status line says `<file> isn't in <folder> any more.` A failed start reads `Couldn't start Files to show <file>: <why>`, following Matte's `Couldn't upscale` wording.
+- WRITES TO stays shown only, not clickable. The folder is one menu away from any finished tile, and `core/app-feel.md`'s tiers keep out a second visible way in. KEYS gains `right-click  show in folder`.
+- Version 0.4.0: a new action worth naming. `Cargo.lock`'s zyme-upscaler line follows.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml`, `ui/app.slint`, `src/{queue,window}.rs`, `src/queue/tests.rs`, `docs/upscaler/index.md`), `Cargo.lock` (the one version line), `apps/upscaler.md`, `components.md`
+
+## [416] #733 — Files: the folder picker shows the files in a folder too (28 November 2026)
+
+**What:** `zyme-files --pick --folder` (behind `zyme_app::pick_folder`) now lists a folder's files as well as its folders, thumbnails in the grid as elsewhere, so a folder of pictures no longer looks empty. Only a folder is chosen: a file activated does nothing, and **choose** with a file selected answers with the open folder (0.36.1).
+
+**Where:** `burn/zyme-lite` via PR #736, branch `fix/416-folder-picker-shows-files`.
+
+**Choices:**
+- One change in the listing filter, now `Browser::listed`: everything while browsing or in the folder picker, folders and what can be chosen in the file picker and the save dialog. `pickable` stays `entry.dir` for the folder picker, so `activate` and `pick` (already falling back to the open folder for a non-folder selection) needed no change.
+- Thumbnails needed nothing: `request_thumbnails` asks for every listed picture in the grid regardless of picking.
+- Version 0.36.0 → 0.36.1: a behaviour fix in the pickers, no API change. `Cargo.lock`'s zyme-files line follows, so `--locked` passes.
+- The Upscaler's Docs page (`crates/zyme-upscaler/docs/upscaler/index.md`) was left to the agent already editing it, which adds the Open folder sentence.
+
+**Files:** `crates/zyme-files/src/browser.rs`, `crates/zyme-files/src/tests.rs` (`the_folder_picker_shows_files_but_chooses_only_folders`), `crates/zyme-files/docs/files/file-manager.md`, `crates/zyme-files/Cargo.toml`, `crates/zyme-app/src/lib.rs` (doc comment), `Cargo.lock`, `apps/files.md`, `components.md`
+
+## [408] #713 — Upscaler: the window, a batch queue with Scale, Denoise and Tile size (27 November 2026)
+
+**What:** `zyme-upscaler` with no arguments opens a window on Matte's pattern (0.3.0). Pictures are opened, dropped or imported and wait as tiles; a click takes one out. Upscale runs them one by one on a worker and writes each result into `~/Upscaler` with lineage. The controls are Scale, Denoise and Tile size, a result over 8192 px gets a warning first, and the status line names the engine. In `zyme-desktop`, with Super+U and a Docs page. Not yet seen in a booted session.
+
+**Where:** `burn/zyme-lite` via PR #732.
+
+**Choices:**
+- Matte's layout with fewer parts: Import, Open image…, Open folder…, Upscale, Clear and the status line on top, Matte's grid, and a right column with UPSCALE, ENGINE, WRITES TO (the folder shown only, as Zyme Lite's) and KEYS. No Settings panel. Clear works only when no run is going, so it never stops a run half-way.
+- The tile's before/after: a finished tile shows up to 240 px square from the middle of the result at 1:1. The left half is the source's own pixels enlarged without smoothing, the right half the upscale, split by a line, with `640 × 480 → 1280 × 960`. Shrunk to a tile, a whole picture and its upscale look the same. A waiting tile shows the size it will become; the one in hand is outlined and says `UPSCALING…`.
+- Status wording is Matte's (`Upscaling 3 of 10…`, `9 upscaled, 1 couldn't be.`) followed by the engine: `on ONNX Runtime`, `on tract (slower)`, `loading the model…`. The fallback's reason goes in full under ENGINE. The worker loads the model when the window opens, so the engine is named before any run, and loads it again only when the denoise changes.
+- The rough time is input megapixels × 20 s on ONNX Runtime or × 40 s on tract, rounded up from §6's measurement. It is the same at 2× and 4×. Up to three large pictures are named in a panel with Upscale anyway and Not now (Esc).
+- Launch key Super+U, glyph `Up`, no drawn icon (as Zyme Lite's). `X-Zyme-Wants-RAM=4`, `X-Zyme-Needs-RAM=2` as Matte's, from the 0.3–0.6 GB peaks. `run::made` is split out of `run::one` so the window writes exactly as `--run` does. Versions: zyme-upscaler 0.3.0, zyme-settings 0.39.0, zyme-session 0.24.0, zyme-desktop 0.19.0.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml`, `build.rs`, `ui/app.slint`, `src/{queue,window}.rs`, `src/queue/tests.rs`, `src/{main,run,tile}.rs`, `zyme-upscaler.desktop`, `docs/upscaler/index.md`), `crates/zyme-settings/{Cargo.toml,src/keys.rs,src/tests.rs}`, `crates/zyme-session/{Cargo.toml,wayfire.ini}`, `build/meta/zyme-desktop/DEBIAN/control`, `Cargo.lock`, `apps/upscaler.md`, `components.md`, `core/distro.md`
+
+**Owed:** the window has not been seen in a booted session (nothing opened, no VM run). No `zbuild` package or ISO was built.
+
+## [415] #730 — Upscaler: ONNX Runtime as the default engine, tract as the fallback (27 November 2026)
+
+**What:** `zyme-upscaler` runs on ONNX Runtime by default, in the library (`Upscaler::open`) and in `--run`, and falls back to `tract` when the runtime library can't be loaded. It says so once on stderr, and `Upscaler::engine()` and `fell_back()` report it for [408]'s window. `--engine ort|tract` chooses outright, so a missing library with `--engine ort` is an error. Packaged with the `ort` feature on `zyme-onnxruntime`. Records the author's ruling of 27 November.
+
+**Where:** `burn/zyme-lite` via PR #731.
+
+**Choices:**
+- The engine stays an enum (`Engine::Ort` the default, `Engine::Tract`), and `Options::engine` is an `Option<Engine>`: `None` is ONNX Runtime with the fallback, `Some` is outright. The choice is one function, `choose`, given the two builders, so the fallback and the refusal are tested without the runtime library. Only `Error::Engine` (library missing, too old, or a build without the feature) falls back; a model ONNX Runtime refuses is reported as it is.
+- The thread rule is copied from Zyme Lite into `src/threads.rs` (half the physical cores, 1 to 8, `RAYON_NUM_THREADS` overriding), not imported. `zyme-lite` would bring candle, Slint and a downloader. `num_cpus` was already in the tree. The rule applies to both engines, and intra-op spinning is off, as in Zyme Lite.
+- Measured, ONNX Runtime has no square power-of-two trap, so the halving in `tile::upscale` stays tract's only (`Network::avoids_square_powers`, unchanged).
+- The library is looked for as Zyme Lite looks for it: soname `libonnxruntime.so.1` first, then `libonnxruntime.so`, and the error names `zyme-onnxruntime`. A build without the feature falls back too, with that reason.
+- No edit in `build/`: cargo-deb reads `features = ["ort"]` from `[package.metadata.deb]`, as for `zyme-lite`.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml` 0.2.0, `src/lib.rs`, `src/ort.rs`, `src/threads.rs`, `src/main.rs`, `src/run.rs`, `src/tests.rs`, `examples/bench.rs`), `Cargo.lock`, `apps/upscaler.md`, `components.md`, `decisions-log.md`
+
+## [404] #699 — Zyme Lite: the app (download prompt at first open, Start and Stop, two random pictures blended into ~/Lite) (26 November 2026)
+
+**What:** `zyme-lite` with no arguments opens a window (0.5.0): the engine's files are checked at open, asked for and downloaded (stoppable, resumed) if missing, a GitHub refusal offers candle in words; Start blends two pictures from `~/Zyme` into `~/Lite` until Stop, with one control, Threads. The headless commands are unchanged. Not yet seen in a booted session.
+
+**Where:** `burn/zyme-lite` via PR #728.
+
+**Choices:**
+- Launch key Super+Shift+L (Look holds Super+L, and I, T and E are taken), glyph `Li`, no drawn icon; `X-Zyme-Wants-RAM=8`, `X-Zyme-Needs-RAM=6` from the ONNX peak (5.0–5.2 GB) with the desktop beside it.
+- Matte's layout in fewer parts: Start/Stop and the status line on top, the last picture on the pasteboard (the prompt and the download there until the files are in), a right column with the count, Threads, engine, folders (shown only, set in Nodes or Files), memory and Remove. Progress within a picture is status words, as `blend` has no stage callback; the download shows the file, its MB and a bar.
+- The library tells failures apart (`Error::Refused`, `Unreachable`, `Stopped`), so the window says "no network" or offers the fallback; a fetch cut off mid-file now counts as unreachable. The fallback taken, and Threads, are kept in `settings.json`'s new `lite` area (`zyme_settings::lite`).
+- `threads::hold_candle_to` is public and writes at most once a process: the window calls it first thing on its main thread, before Qt, the worker or an engine, so the environment is never written while other threads may read it; on candle a changed Threads takes effect at the next open (said under the slider), on ONNX Runtime at the next Start.
+- The three licences are compiled in from `blendbench/tools/onnx_release/` and readable before downloading. Pictures are read by content (`ImageReader::with_guessed_format`); `Picker` passes over a file that is no picture. Lineage stays `--run`'s (from the first, the second named in `how`): `zyme_io::Derived` holds one source.
+
+**Files:** `crates/zyme-lite/src/{app,window}.rs` (new), `crates/zyme-lite/ui/app.slint`, `build.rs`, `zyme-lite.desktop`, `docs/lite/index.md` (new), `crates/zyme-lite/src/{models,release,picture,threads,lib,main}.rs`, `crates/zyme-lite/Cargo.toml`, `crates/zyme-settings/src/{lite,lib,keys,tests}.rs`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-session/{wayfire.ini,Cargo.toml}`, `build/meta/zyme-desktop/DEBIAN/control` (description only, no bump), `Cargo.lock`, `apps/lite.md`, `CONTEXT.md`, `components.md`
+
+**Owed:** the window unseen in a booted session; the download not run against the real release (unpublished).
+
+## [414] #726 — Zyme Lite: a thread count you can choose, with a default from the machine's cores (26 November 2026)
+
+**What:** `zyme-lite --threads <n>` on `--run`, `--fetch` and `--bench`, for both engines, before `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8. The count is `Engine::load_with`'s last argument, so the app can offer it as a setting. ONNX Runtime's intra-op threads no longer spin.
+
+**Where:** `burn/zyme-lite` via PR #727.
+
+**Choices:**
+- The rule lives in a new `zyme_lite::threads` module (`resolve`, `default_for`, `physical_cores`, `MOST_BY_DEFAULT`), one function with its tests, so a bench figure moves it in one place.
+- Physical cores counted by `num_cpus::get_physical`, the crate candle counts them with, now a direct dependency (already in the tree under candle-core, so no new crate in `Cargo.lock`): candle's own `get_num_threads` reads `RAYON_NUM_THREADS` first and can't be asked for the cores alone.
+- candle is held to the count by setting `RAYON_NUM_THREADS` at load when it differs (candle has no other knob; it reads it per matrix product and once per pool): one `unsafe { set_var }`, with its safety note. In one process candle keeps its first load's count; ONNX Runtime takes every load's.
+- `--threads 0` is refused ("--threads takes 1 or more"); `--bench`'s timings and the `--run` line now name the thread count. Version 0.3.0 to 0.4.0 (a new flag and a new default).
+- Spinning off: on the desktop it costs 2–3% a picture (inside the 3% allowed) and saves 5–11% of the CPU; measured with other sessions running (load 3–4.7), figures in `apps/lite.md` §6.
+
+**Files:** `crates/zyme-lite/src/threads.rs` (new), `crates/zyme-lite/src/{engine.rs,onnx.rs,main.rs,lib.rs}`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `apps/lite.md`, `components.md`.
+
+## [411] #719 — Zyme Lite: --fetch brings the ONNX engine's files from the GitHub release at pinned hashes (25 November 2026)
+What: `zyme-lite` 0.3.0 fetches the `ort` engine's seven files from one pinned release tag at pinned sizes and SHA-256s, `unet.onnx.data`'s two parts joined into one file as they arrive, resumable across them. `ONNX_FILES` is pinned, so "used as found" is gone and `--onnx` folders are held to the same pins; a token in `ZYME_LITE_GITHUB_TOKEN` reads the release while the repo is private.
+Where: burn/zyme-lite via PR #723
+Choices:
+- The token's own variable, `ZYME_LITE_GITHUB_TOKEN`, not `GH_TOKEN`/`GITHUB_TOKEN`, so a token set for something else is never sent unasked. With it: the release by tag through the REST API, the asset by id with `Accept: application/octet-stream`. Without it: the public `releases/download` address, and a 404 is refused plainly, naming the variable.
+- The token's request follows no redirect (`max_redirects(0)`). Its redirect is followed by a fresh request without the token, so the storage host never sees it, whatever ureq's own rules are. Tested with two servers on 127.0.0.1.
+- One download core for both engines: pieces in order into one `.part` file. Each part is checked against its own pin as it ends; a bad part is cut off and the parts before it kept. The whole file is checked against the export's pin before it is renamed in. Candle's Hugging Face fetch now goes through the same core.
+- `ReleaseFile`/`Part` beside `ModelFile`, which is untouched so `bundle_onnx.py`'s reader still parses `FILES`. `ORT_MODELS` takes `FILES`' own pins. `release::Source` is the seam for a mirror (a second variant, tried in order); none is added. `Progress` now carries `name` and `bytes` instead of `file`.
+- `--onnx` with `--fetch`/`--run` fetches into that folder, or only checks it there. The size line counts what is still missing. The tag is one constant (`zyme-os-20261125-zyme-lite-fetch`). The version is bumped to 0.3.0.
+Files: crates/zyme-lite/src/{models,release,test_server,main,onnx,lib}.rs, crates/zyme-lite/Cargo.toml, Cargo.lock, apps/lite.md, components.md
+
+## [410] #718 — Zyme Lite: the ONNX engine's files bundled for a GitHub release, the UNet split in two, with notes and licences (25 November 2026)
+What: `blendbench/tools/bundle_onnx.py` checks every file against its pin and lays out the `ort` engine's release assets, with `unet.onnx.data` cut into two parts under 2 GiB, a manifest, `NOTES.md` and the three licence texts. Run on the real export: 13 assets, 4.07 GB, the parts join back to the measured hash. Nothing uploaded.
+Where: burn/zyme-lite via PR #720
+Choices:
+- Parts named `unet.onnx.data.001`/`.002` (as `split -d` names them, so `cat unet.onnx.data.0*` joins them), cut at as few parts as fit, all but the last the same length rounded up to a MiB: 1,719,664,640 + 1,718,419,840 bytes.
+- Default folder `~/.local/share/zyme/lite/onnx-release`, beside the models; built as `<out>.partial` and renamed in only once checked again from disk; a path in the repo refused except under `target/`. Python's standard library only, like the other tools, no venv.
+- SD 1.5's pins read from `models.rs` itself (one home for them); the four ONNX hashes written in the script from `apps/lite.md` §3; the export's own `manifest.json` sources checked against `models.rs` too.
+- Licence texts committed in `blendbench/tools/onnx_release/` (three small text files, pinned by commit and SHA-256), since no source repo holds one at its pinned revision: SD 1.5's from the Space its model card links to, the LCM LoRA's `openrail++` as published with SDXL base 1.0, TAESD's MIT from its GitHub repo. `NOTES.md` is a template there, filled with the run's hashes.
+- Tests on small files by hand (`python3 tools/test_bundle_onnx.py`), no CI job; `export_onnx.py`'s "not to be hosted anywhere" line rewritten to match the ruling.
+Files: blendbench/tools/{bundle_onnx.py,test_bundle_onnx.py,export_onnx.py}, blendbench/tools/onnx_release/{NOTES.md,licence-sd15.txt,licence-lcm-lora.md,licence-taesd.txt}, apps/lite.md, decisions-log.md
+
+## [409] #715 — A shared ONNX Runtime package, and the headless zyme-lite packaged on it (24 November 2026)
+
+**What.** `zyme-onnxruntime` ships ONNX Runtime 1.31.1's CPU library once, for every app that needs it, and `zyme-lite` is packaged on it with both engines (`--engine`), headless; `zyme-desktop` 0.18.0 depends on both, so a booted ISO has `zyme-lite` on the path with no `ORT_DYLIB_PATH`.
+
+**Where.** `feature/409-onnxruntime-package`
+
+**Choices.**
+- **Source: Microsoft's PyPI wheel, not the GitHub tgz.** `github.com/microsoft/onnxruntime` answers 404 for the repository, its releases and every asset (24 November 2026), so no linux-x64 tgz could be fetched at any version. The wheel is Microsoft's release of the same 1.31.1, its SHA-256 matches PyPI's record, and its `libonnxruntime.so.1.31.1` is byte for byte the library [405] measured. Only the library, `LICENSE` and `ThirdPartyNotices.txt` are read out of it; nothing in it is run.
+- **Installed in the multiarch path**, `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1.31.1` plus its soname link `libonnxruntime.so.1`, with an `ldconfig` trigger: where Debian's libraries go, so no `ld.so.conf.d` entry; no clash with Debian's own `libonnxruntime1.21` (`.so.1.21`).
+- **`zbuild` stages it:** the control file lives in `build/meta/zyme-onnxruntime/`; `zbuild` fetches the pinned URL into `target/downloads/` (kept, checked against the pin before use), copies the tree to `target/meta/` and adds the files; the meta loop builds a staged tree when there is one and skips a package whose `Architecture` isn't `all` or the build's (arm64 has no pin, so it leaves the package out); `zbuild iso` copies a meta package by its own architecture; `sweep` keeps `downloads` and `meta`.
+- **Soname first:** `onnx.rs` now looks for `libonnxruntime.so.1` before `libonnxruntime.so` on Linux, so a `-dev` symlink from another package (Debian's, to 1.21) can't win over the runtime Zyme ships. `ORT_DYLIB_PATH` still overrides; the error names `zyme-onnxruntime`.
+- **Version** is ONNX Runtime's, 1.31.1; `zyme-lite` stays 0.2.0 (its behaviour is unchanged apart from the lookup order).
+
+**Files.** `build/zbuild`, `build/meta/zyme-onnxruntime/DEBIAN/{control,triggers}` (new), `build/meta/zyme-desktop/DEBIAN/control`, `crates/zyme-lite/Cargo.toml`, `crates/zyme-lite/src/onnx.rs`, `apps/lite.md`, `core/distro.md`, `components.md`
+
+## [407] #712 — Upscaler: the library and headless --run (compact Real-ESRGAN, 2× and 4×, denoise, tiling), tract and ort measured (24 November 2026)
+
+**What:** New crate `zyme-upscaler` 0.1.0, a library and a headless `--run` built on Matte's pattern. It runs `realesr-general-x4v3` on tract at 4×, or at 2× (the 4× halved with Lanczos3). The denoise strength mixes the two weight sets at run time, and the picture is tiled so the result equals the untiled one. tract and ONNX Runtime were measured: ort is 2.1–3.2× quicker. **The default stays on tract, and the author rules.**
+**Where:** burn/2026-11-24-upscaler via PR #716 (feature/407-upscaler-library)
+**Choices:**
+- **The model ships in the `.deb`.** Both ONNX files (4.9 MB each), committed under `crates/zyme-upscaler/models/`, go to `/usr/share/zyme/upscaler/`, with the BSD-3 licence in `/usr/share/doc/zyme-upscaler/`. Each is checked against a pinned SHA-256. This differs from Matte, which downloads its model on first use: there is no upstream ONNX of this model to fetch, so the spec's "in the `.deb`" wins. The ONNX holds the conv/PReLU body only. The pixel shuffle and the nearest-neighbour residual are done in Rust. The whole pipeline matches PyTorch to within 1 in 255.
+- **Denoise is mixed at run time, at any strength from 0 to 1.** The two weight sets are combined as `s·x4v3 + (1−s)·wdn` in the ONNX protobuf, which is Real-ESRGAN's `dni`. A mix takes about 10 ms, so storing a few fixed steps would buy nothing. The default is 0.5.
+- **The tiling is exact.** Each window reaches 36 px of context past its tile: 34 for the model's receptive field and 2 for the 2× Lanczos. Each 2× tile is halved separately. Windows slide inward at the picture's edges, so every window in a picture is the same size. The default tile is set by memory: 512 from 8 GB, 256 from 4 GB, 128 below that. On tract, a picture that would make a square power-of-two window is split into halves, because tract is about 4× slower on 512² and 1024² (measured).
+- **Output follows Matte's conventions.** Files are named `<source>-<stamp>-x2.png` or `-x4.png` and go into `io.json` `upscaler` (`~/Upscaler`). The `derived` record's `how` is `zyme-upscaler realesr-general-x4v3 x2 denoise 0.5`. Alpha is resampled with Lanczos3, and `.zyme` files are flattened. A result over 8192 px warns and continues. Two flags were added beyond the spec: `--threads` and `--engine`.
+- **ort is an optional `ort` feature** (`ort` 2.0.0-rc.15 with `load-dynamic`, as in Zyme Lite). It adds ort, ort-sys and libloading 0.9 to `Cargo.lock`, and `cargo deny` passes. The package is built by zbuild but is not yet in `zyme-desktop` and has no `.desktop` file: with no window there is nothing to launch. Both come with [408].
+
+**Files:** `crates/zyme-upscaler/` (new: `src/{lib,model,net,tile,ort,run,main,tests}.rs`, `examples/bench.rs`, `tools/convert.py`, `models/`, `tests/*.png`), `apps/upscaler.md` (new), `components.md`, `Cargo.lock`
+
+## [405] #709 — Zyme Lite: an ONNX Runtime engine beside candle, built; the measurement waits for bare metal (24 November 2026)
+
+**What:** `zyme-lite` 0.2.0 runs its three models on candle or, with `--features ort` and `--engine ort`, on ONNX Runtime from files exported once by `blendbench/tools/export_onnx.py`; both stay, chosen by the switch (author's ruling). blendbench gains chain L, and `tools/lite_engines.sh` runs both engines on one blend with time, peak RAM and the pictures' difference. #709 stays open for the author's quiet run of B, K and L.
+**Where:** burn/zyme-lite (feature/405-lite-ort-export, feature/405-lite-ort-engine)
+**Choices:**
+- `ort` 2.0.0-rc.15 with `load-dynamic`, no API feature (any ONNX Runtime from 1.17): the library is found at run time through `ORT_DYLIB_PATH`, nothing downloaded at build time; 1.31.1 pinned for the export and tests.
+- One pipeline, a `Models` seam for the three calls; the prompt is still encoded on candle at load for both engines, and ort reads only the text encoder and the tokenizer's files.
+- Export with torch's dynamo exporter at opset 20, from chain B's own `build_pipeline` (diffusers' `fuse_lora`); stack traces stripped, so two runs give the same SHA-256s. The ONNX pins in `models::ONNX_FILES` stay empty until the author's first real export.
+- ONNX Runtime's CPU memory arena off (memory pattern on): 4.9 GB at peak instead of 6.5 GB on the full-size UNet, no slower after the first step.
+- `--bench` takes two pictures as well as one mixed, and writes `engine` and `peak_rss_bytes`; `--diff` gives MAD and PSNR as `compare.py` does.
+
+**Files:** crates/zyme-lite/{Cargo.toml,src/{engine,onnx,models,main,lib}.rs}, Cargo.lock, blendbench/tools/{export_onnx.py,lite_engines.sh}, blendbench/requirements-export-onnx.txt, blendbench/chains/{K,L}.py, apps/lite.md, components.md
 ## [413] #724 — Desktop: Select all and the arrow keys (25 November 2026)
 
 **What:** The desktop takes the keys Files already does: Ctrl+A selects every icon, and the arrows move the selection to the nearest icon that way, Shift growing it. A UX gap scout batch ([UX Scout], `core/ux-scout-charter.md`), approved by the author in chat.
@@ -50,6 +220,19 @@ The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verifie
 - A drop on a tag is answered as a copy (`Drops.drop-tag`, like the PLACES heading), so no source deletes anything; dragged things that aren't pictures in your own folders are refused in the bottom bar, the rest still given the tag.
 
 **Files:** `crates/zyme-filing/{Cargo.toml,src/tags.rs}` (0.10.0), `crates/zyme-files/{Cargo.toml,src/browser.rs,src/inspector.rs,src/keyed.rs,src/main.rs,src/panes.rs,src/tests.rs,src/wire.rs,ui/app.slint}` (0.36.0), `apps/files.md`, `components.md`, `Cargo.lock`
+
+## [403] #698 — Zyme Lite: a headless Rust port of the benchmark's blend on candle, measured against it (23 November 2026)
+
+**What:** `zyme-lite` 0.1.0, stack B ported to Rust on candle (library + headless `--run`, blendbench's chain K), with blendbench brought in as the referee. It makes stack B's pictures (65–69 dB PSNR, same seed) at 4.9 GB against 5.1 GB, but takes 27–28 s against 9–10 s: **verdict, try `ort`; don't build [404] on candle.**
+**Where:** feature/403-zyme-lite-port
+**Choices:**
+- PyTorch's random numbers ported (MT19937 and ATen's 16-wide Box–Muller), drawn in diffusers' order, so a seed means what it means to stack B and the pictures can be compared number for number; the LCM scheduler and TAESD ported from diffusers 0.39, the CLIP BPE tokenizer written over SD 1.5's own `vocab.json`/`merges.txt`.
+- LoRA fused at load (all 278 layers, about a second), weights read tensor by tensor rather than mapped, the VAE decoder never loaded, and the text encoder dropped after encoding the one prompt: hence the lower peak.
+- One prompt, "mixed media collage artwork" (blendbench's own suggestion; its photo prompt pulled art towards photo-realism); `--bench --prompt` gives blendbench's for the comparison.
+- Weights in `<data>/zyme/lite/models` (not the cache: 4.4 GB a cleaner may empty), resumable over HTTP ranges, hashed once and then vouched for by size and time in `verified.json`.
+- Own 3 × 3 convolution (nine shifted matrix products) for the VAE encoder's and TAESD's full-size layers, 5–7× candle's there; candle's UNet kept stock (a scratch fork on it reached 5.7 s a step, not enough to change the verdict). blendbench's harness gained `--machine`, `--prompt`, `--repeat`, self-timed chains and `tools/compare.py`; the author's artwork file names are replaced by pair numbers in `RESULTS.md` and `results.csv`.
+
+**Files:** `crates/zyme-lite/` (new: `Cargo.toml`, `src/{lib,main,engine,models,weights,conv,vae,taesd,scheduler,rng,tokenizer,picture}.rs`), `blendbench/` (new: the author's harness, chains and write-up, plus `chains/K.py`, `tools/compare.py`, `.gitignore`, this machine's rows in `results.csv`), `apps/lite.md` (new), `components.md`, `Cargo.lock`
 
 ## [399] #690 — Brush designer: a Dynamics tab with a test sheet, saved into the brush (23 November 2026)
 

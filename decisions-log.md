@@ -6,6 +6,36 @@
 
 ---
 
+## 2026-11-27 — the Upscaler runs on ONNX Runtime by default, tract as the fallback
+
+*The author's ruling of 27 November 2026, after using Zyme Lite on ONNX Runtime on a laptop: "everything's working with the ONNX runtime, and that's the way to go … the upscaler's default should also run on the ONNX runtime." Settles the "the Upscaler's default is the author's to rule after [407]" of the ruling of 24 November below. Carried out by [415] (#730).*
+
+- **[decided]** **The Upscaler's default engine is ONNX Runtime,** from the suite's shared `zyme-onnxruntime`, in the library and in `zyme-upscaler --run`. *2.1–3.2× quicker than `tract` on its model in [407]'s measurement, the pictures within 1 in 255; [407]'s reason to hold back, a 29 MB library in the `.deb`, went when [409] put that library in the ISO for Zyme Lite, so the Upscaler shares it at no extra size.* → `apps/upscaler.md` §2, §6; [415]
+- **[decided]** **`tract` stays in the binary as the fallback:** when ONNX Runtime's library can't be loaded, the Upscaler runs on `tract` and says so; nothing is downloaded, so no one is asked. `--engine ort|tract` chooses one outright. → `apps/upscaler.md` §2
+- What stays: Matte runs on `tract`, not moved by this ruling.
+
+---
+
+## 2026-11-25 — Zyme Lite's ONNX engine files are hosted as GitHub release assets
+
+*The author's direction of 25 November 2026, written into #718 and carried out by [410]. Settles the **[open]** "where Zyme Lite's ONNX export is hosted" of the ruling of 24 November below, and replaces the plan to host it on Hugging Face.*
+
+- **[decided]** **The files Zyme Lite's ONNX Runtime engine reads are hosted as the assets of a GitHub release of this repo, beside the ISO, and `zyme-lite` fetches them at a pinned tag and pinned SHA-256s.** They are attached once, to the next ISO release (the first whose `zyme-lite` fetches them); later releases keep pointing at that release's tag until the export changes, and the files are not attached again to every ISO. *One place for the ISO and its models, one service fewer; the export is SD 1.5 with the LCM LoRA fused plus TAESD's decoder, converted, not a new model, and is hosted only because nobody else publishes the combination.* → `apps/lite.md` §2, §3; [410]
+- **[decided]** **A mirror on the author's server, and Hugging Face, are both left for later.**
+- What stays: **[open]** the licence (`apps/lite.md` §4). While the repo is private the release reaches only the author; the day it goes public SD 1.5's weights are redistributed, so the licence is read before then. GitHub refuses an asset of 2 GiB or more, so the UNet's 3.44 GB of weights go up in two parts.
+
+---
+
+## 2026-11-24 — ONNX Runtime is the suite's shared runtime for its heavier models
+
+*The author's ruling of 24 November 2026, after [405]'s desktop measurement (#709, #714: Zyme Lite on ONNX Runtime at 0.97× PyTorch's time a picture, candle at 2.9×) and [407]'s (#712: the Upscaler's model 2.1–3.2× faster on ONNX Runtime than on `tract`). Carried out first by [409] (#715).*
+
+- **[decided]** **ONNX Runtime is the suite's shared runtime for its heavier models, shipped as one package (`zyme-onnxruntime`) in the ISO that every app needing it depends on.** An app never downloads the runtime at first open. *One copy for every app, no network needed for an app whose model is small, updates through apt, and no executable code fetched at run time.* → `apps/lite.md` §2, [409]
+- **[decided]** **A small model ships in its app's package; a large one is fetched by the app at first open, at pinned hashes, into its own folder.** Zyme Lite's are fetched; the Upscaler's ships. **[open]** where the line falls, and where Zyme Lite's ONNX export is hosted.
+- What stays: Matte runs on `tract` and is not moved by this ruling; each app's engine is still chosen by measurement (the Upscaler's default is the author's to rule after [407]); candle stays beside `ort` in Zyme Lite (`apps/lite.md` §2).
+
+---
+
 ## 2026-11-23 — one suite, no core and extras
 
 *The author's ruling of 23 November 2026, from the discussion on #696, carried out by [402] (#697). Replaces the [decided] item "Two tiers: a lightweight core and optional extras" (13 October 2026, `CONTEXT.md` §4.2) and principle 10's "the core runs on cheap hardware"; the open questions on how extras are offered at first install and which tier Deck belongs to go with it. #314 (the Extras shelf) is the author's to close.*
