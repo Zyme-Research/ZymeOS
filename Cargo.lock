@@ -8434,7 +8434,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "zyme-filing",
  "zyme-io",
@@ -8443,7 +8443,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.38.0"
+version = "0.39.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -8530,16 +8530,22 @@ dependencies = [
 
 [[package]]
 name = "zyme-upscaler"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "futures-channel",
+ "futures-core",
+ "i-slint-backend-testing",
  "image",
  "num_cpus",
  "ort",
  "prost",
  "serde_json",
  "sha2",
+ "slint",
+ "slint-build",
  "tract-linalg",
  "tract-onnx",
+ "zyme-app",
  "zyme-format",
  "zyme-io",
 ]

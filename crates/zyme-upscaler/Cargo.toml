@@ -1,7 +1,7 @@
 [package]
 name = "zyme-upscaler"
-version = "0.2.0"
-description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime or tract; a library and a headless --run"
+version = "0.3.0"
+description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime or tract; a library, a window for batches, and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -23,11 +23,20 @@ sha2 = "0.10"
 # A `.zyme` input is flattened first.
 zyme-format.workspace = true
 # Its output folder (io.json, `upscaler`), what a folder holds, the stamp,
-# and the `derived` records in .zyme-library.json.
+# and the `derived` records in .zyme-library.json. The window's random
+# Import draws from its input (`Draw`).
 zyme-io.workspace = true
 # The physical cores, for the default thread count (src/threads.rs, Zyme
 # Lite's rule); already in the tree.
 num_cpus = "1.15"
+# The window (`zyme-upscaler` with no arguments, [408]), on Slint's Qt
+# backend through zyme-app like every app. The library and --run don't
+# touch them: --run never initialises Slint.
+slint.workspace = true
+zyme-app.workspace = true
+# The worker's word comes back to the UI thread.
+futures-channel.workspace = true
+futures-core.workspace = true
 
 # ONNX Runtime, the default engine ([415], the author's ruling of 27
 # November 2026). Off in cargo by default, as Zyme Lite's, so CI and the
@@ -44,15 +53,26 @@ ort = ["dep:ort", "dep:prost"]
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` a run records into.
 serde_json.workspace = true
+# The window driven headless in tests.
+i-slint-backend-testing.workspace = true
+# And zyme-app's check that nothing is cut off at the window's minimum size
+# (`zyme_app::testing`, `core/app-feel.md` §3.15).
+zyme-app = { workspace = true, features = ["testing"] }
 
-# Headless only until the window ([408]): no .desktop file, so the start menu
-# doesn't list it yet. The two ONNX files (4.9 MB each) and Real-ESRGAN's
-# licence ship in the package; nothing is downloaded at run time. Built with
-# the `ort` feature, as Zyme Lite is ([409]): both engines in one binary,
-# ONNX Runtime's library from zyme-onnxruntime, the suite's one shared copy,
-# found by its soname; tract when that library can't be loaded.
+[build-dependencies]
+slint-build.workspace = true
+
+# The two ONNX files (4.9 MB each) and Real-ESRGAN's licence ship in the
+# package; nothing is downloaded at run time. Built with the `ort` feature,
+# as Zyme Lite is ([409]): both engines in one binary, ONNX Runtime's
+# library from zyme-onnxruntime, the suite's one shared copy, found by its
+# soname; tract when that library can't be loaded. Since the window ([408])
+# it's an app like the others: Qt loads its Wayland plugin (qt6-wayland),
+# and the winit fallback EGL, Vulkan, Wayland and xkbcommon, at runtime
+# (dlopen), so $auto can't see them, as Matte's. The .desktop file is how
+# the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, zyme-onnxruntime"
+depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 features = ["ort"]
 assets = [
@@ -60,4 +80,6 @@ assets = [
     ["models/realesr-general-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],
     ["models/realesr-general-wdn-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],
     ["models/LICENSE-Real-ESRGAN", "usr/share/doc/zyme-upscaler/", "644"],
+    ["zyme-upscaler.desktop", "usr/share/applications/", "644"],
+    ["docs/upscaler/*", "usr/share/zyme/docs/upscaler/", "644"],
 ]

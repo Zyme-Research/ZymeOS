@@ -32,7 +32,8 @@ const MARGIN: u32 = 2;
 /// The smallest tile asked for is taken as this.
 pub const MIN_TILE: u32 = 32;
 
-/// A result larger than this on a side is warned about (`--run`).
+/// A result larger than this on a side is warned about (`--run` on stderr,
+/// the window before its run).
 pub const LARGE: u32 = 8192;
 
 /// The tile size for this machine, from its memory (`/proc/meminfo` on

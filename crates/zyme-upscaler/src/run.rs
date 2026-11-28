@@ -108,13 +108,28 @@ pub fn one(upscaler: &Upscaler, path: &Path, out: &Path, options: &Options, stam
             tile::LARGE
         );
     }
+    let (file, _) = made(upscaler, &image, path, out, options, stamp)?;
+    Ok(file)
+}
+
+/// `image`, read from `path`, upscaled and written into `out` at `stamp`
+/// with its record, as `--run` and the window both do it. The result is
+/// handed back with the file's path, for the window's tile.
+pub fn made(
+    upscaler: &Upscaler,
+    image: &RgbaImage,
+    path: &Path,
+    out: &Path,
+    options: &Options,
+    stamp: &str,
+) -> Result<(PathBuf, RgbaImage), String> {
     let tile = options.tile.unwrap_or_else(default_tile);
-    let result = upscaler.upscale(&image, options.scale, tile).map_err(|e| e.to_string())?;
+    let result = upscaler.upscale(image, options.scale, tile).map_err(|e| e.to_string())?;
     let file = write(out, &source_name(path), stamp, options.scale, &result)?;
     if let Err(e) = record(out, path, &file, &options.how()) {
         eprintln!("zyme-upscaler: {}: where it came from wasn't recorded: {e}", path.display());
     }
-    Ok(file)
+    Ok((file, result))
 }
 
 /// The start of every name a picture's result is written under: its file's

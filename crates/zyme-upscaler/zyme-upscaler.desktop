@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Upscaler
+Comment=Makes pictures two or four times bigger
+Exec=zyme-upscaler
+Terminal=false
+Categories=Graphics;
+X-Zyme-Glyph=Up
+X-Zyme-Input=true
+X-Zyme-Output=true
+X-Zyme-Wants-RAM=4
+X-Zyme-Needs-RAM=2

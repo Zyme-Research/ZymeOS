@@ -2723,6 +2723,7 @@ mod keys {
                 "Super+P",
                 "Super+S",
                 "Super+X",
+                "Super+U",
                 "Super+V",
                 "Super+W",
                 "Super+1",
@@ -2824,7 +2825,7 @@ mod keys {
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 41);
+        assert_eq!(app.get_binds().row_count(), 42);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Super+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 

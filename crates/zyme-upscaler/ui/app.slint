@@ -1,0 +1,428 @@
+// Upscaler: makes pictures 2× or 4× bigger, in a batch (apps/upscaler.md,
+// [408]). Matte's window on another gate: every picture taken in waits as a
+// tile until Upscale is clicked (a click takes a waiting one out); the
+// worker runs them one after another, the one in hand marked, and each
+// finished tile shows a before/after from the middle of its result at 1:1
+// (left, the picture's own pixels enlarged; right, the upscale) with its
+// size. Results are written into the output folder as they're done. The
+// controls are on the right: Scale, Denoise, Tile size, and nothing else;
+// the engine and the output folder are shown there too. Along the top:
+// Import (a random picture from the input folder), Open image… and Open
+// folder… (Files' picker), Upscale, Clear and the status line, which names
+// the engine. A very large result is warned about in a panel under the top
+// bar before the run. Files dropped on the window are taken in as the open
+// does. Every key-down goes to Rust (`key` in src/window.rs).
+import { Theme, AppWindow } from "@zyme/theme.slint";
+// So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
+export { Theme }
+import { ZButton, ZSlider, ZSegmented } from "@zyme/controls.slint";
+
+// One picture's tile.
+export struct Tile {
+    // The picture small while it waits or runs; the before/after once done.
+    picture: image,
+    has-picture: bool,
+    name: string,
+    // What the tile is: waiting, queued, upscaling, its sizes, or couldn't.
+    note: string,
+    // In the queue: a click takes it out.
+    waiting: bool,
+    // The one the worker has in hand.
+    running: bool,
+    done: bool,
+    failed: bool,
+}
+
+component Label inherits Text {
+    font-size: Theme.text-xs;
+    letter-spacing: Theme.tracking-label;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
+}
+
+component Hint inherits Text {
+    font-size: Theme.text-sm;
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+export component App inherits AppWindow {
+    title: "Upscaler";
+    preferred-width: 1180px;
+    preferred-height: 800px;
+
+    in property <[Tile]> tiles;
+    in property <int> count;
+    // How many wait for Upscale, and how many are with the worker.
+    in property <int> waiting;
+    in property <int> busy;
+    in property <bool> can-upscale;
+    in property <bool> can-clear;
+    // The controls: Scale (0 is 2×, 1 is 4×), Denoise 0–1, Tile size (an
+    // index into Auto, 128, 256, 512).
+    in property <int> scale;
+    in-out property <float> denoise: 0.5;
+    in property <int> tile-size;
+    // What Auto is on this machine.
+    in property <string> auto-tile: "Auto";
+    in property <string> status;
+    // The engine as the status line names it, and in full.
+    in property <string> engine: "loading the model…";
+    in property <string> engine-note;
+    // Where results are written, shown with ~, and what to say under it.
+    in property <string> output-folder;
+    in property <string> output-note;
+    in property <bool> output-alarm;
+    // Where Import draws from now: the input folder, or its fallback.
+    in property <string> draws-from: "~/Zyme";
+    // The very-large-result warning; empty when there's none.
+    in property <string> warning;
+    in property <string> mod-name: "Ctrl";
+
+    callback import();
+    callback open-image();
+    callback open-folder();
+    callback upscale();
+    callback go-on();
+    callback not-now();
+    callback clear();
+    // A click on a tile: a waiting one taken out.
+    callback tile-clicked(int);
+    callback scale-chosen(int);
+    callback denoise-changed(float);
+    callback tile-chosen(int);
+    // Whether a drag carries file paths (Rust answers), and the drop.
+    pure callback carries-files(data-transfer) -> bool;
+    callback files-dropped(data-transfer);
+    // A key-down, to Rust: true if something took it.
+    callback dispatch(string, bool, bool) -> bool;
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if root.dispatch(event.text, event.modifiers.control, event.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // The top bar.
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+
+                Label {
+                    text: "UPSCALER";
+                }
+                Rectangle { width: 16px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Import";
+                        clicked => { root.import(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open image…";
+                        clicked => { root.open-image(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Open folder…";
+                        clicked => { root.open-folder(); keys.focus(); }
+                    }
+                }
+                Rectangle { width: 8px; }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: root.waiting > 0 ? "Upscale " + root.waiting : "Upscale";
+                        primary: true;
+                        enabled: root.can-upscale;
+                        clicked => { root.upscale(); keys.focus(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ZButton {
+                        text: "Clear";
+                        enabled: root.can-clear;
+                        clicked => { root.clear(); keys.focus(); }
+                    }
+                }
+                Rectangle { }
+                Text {
+                    text: root.status == "" ? root.engine : root.status + "  ·  " + root.engine;
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            HRule { }
+
+            HorizontalLayout {
+                // The tiles, in a grid on the dark void; files dropped
+                // anywhere on it are taken in.
+                Rectangle {
+                    // A floor: one column of tiles whole, and a line for
+                    // the hint to wrap in, at the window's minimum
+                    // (`core/app-feel.md` §3.15).
+                    min-width: 240px;
+                    background: Theme.pasteboard;
+                    clip: true;
+
+                    if root.count == 0: Hint {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(parent.width - 48px, 440px);
+                        horizontal-alignment: center;
+                        text: "Drop pictures or folders here, Import (I) one at random from " + root.draws-from + ", or Open image… (" + root.mod-name + "+O) or Open folder… (" + root.mod-name + "+Shift+O). They wait until Upscale, and each result is written as it's done.";
+                    }
+
+                    grid := Flickable {
+                        property <length> pad: 16px;
+                        property <length> cell-width: 196px;
+                        property <length> cell-height: 228px;
+                        property <int> columns: max(1, floor((self.width - self.pad) / self.cell-width));
+                        content-height: max(self.height, self.pad * 2 + ceil(root.count / self.columns) * self.cell-height);
+
+                        for tile[index] in root.tiles: Rectangle {
+                            x: grid.pad + mod(index, grid.columns) * grid.cell-width;
+                            y: grid.pad + floor(index / grid.columns) * grid.cell-height;
+                            width: grid.cell-width - 12px;
+                            height: grid.cell-height - 12px;
+                            border-width: tile.running ? 2 * Theme.hairline : Theme.hairline;
+                            border-color: tile.running || (touch.has-hover && tile.waiting) ? Theme.ink : Theme.line;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 6px;
+
+                                Rectangle {
+                                    if tile.has-picture: Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: tile.picture;
+                                        image-fit: contain;
+                                        opacity: tile.waiting && touch.has-hover ? 0.25 : tile.done ? 1 : 0.6;
+                                    }
+                                    if !tile.has-picture: Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: tile.failed ? tile.note : "";
+                                        font-size: Theme.text-xs;
+                                        letter-spacing: Theme.tracking-label;
+                                        color: Theme.muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    if tile.waiting && touch.has-hover: Text {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        text: "TAKE OUT";
+                                        font-size: Theme.text-xs;
+                                        letter-spacing: Theme.tracking-label;
+                                        color: Theme.ink;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                if !tile.failed || tile.has-picture: Label {
+                                    text: tile.note;
+                                    color: tile.running ? Theme.ink : Theme.muted;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: tile.name;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: tile.done ? Theme.ink : Theme.muted;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            touch := TouchArea {
+                                mouse-cursor: tile.waiting ? pointer : default;
+                                clicked => { root.tile-clicked(index); keys.focus(); }
+                            }
+                        }
+                    }
+
+                    DropArea {
+                        can-drop(event) => { return root.carries-files(event.data) ? DragAction.copy : DragAction.none; }
+                        dropped(event) => {
+                            root.files-dropped(event.data);
+                            return DragAction.copy;
+                        }
+                    }
+                }
+                VRule { }
+
+                // The controls, the engine and where results go. They
+                // scroll where the window is shorter than the column, so
+                // the window's minimum height isn't the whole column's
+                // (`core/app-feel.md` §3.15).
+                Flickable {
+                    width: 300px;
+                    min-height: 160px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        Label {
+                            text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE" : " PICTURES") + (root.waiting > 0 ? " · " + root.waiting + " WAITING" : "") + (root.busy > 0 ? " · " + root.busy + " TO GO" : "");
+                            overflow: elide;
+                        }
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "UPSCALE";
+                        }
+                        HRule { }
+                        Label {
+                            text: "SCALE";
+                        }
+                        ZSegmented {
+                            options: ["2×", "4×"];
+                            current: root.scale;
+                            chosen(index) => { root.scale-chosen(index); keys.focus(); }
+                        }
+                        ZSlider {
+                            label: "Denoise";
+                            value <=> root.denoise;
+                            minimum: 0;
+                            maximum: 1;
+                            changed(value) => { root.denoise-changed(value); }
+                            released => { keys.focus(); }
+                        }
+                        Label {
+                            text: "TILE SIZE";
+                        }
+                        ZSegmented {
+                            options: [root.auto-tile, "128", "256", "512"];
+                            current: root.tile-size;
+                            chosen(index) => { root.tile-chosen(index); keys.focus(); }
+                        }
+                        Hint {
+                            font-size: Theme.text-xs;
+                            text: "2× is the model's 4× halved, so it takes as long. Denoise 0 keeps the picture's grain; 1 removes the most. The tile size is how much of a picture is worked at once: smaller uses less memory, never changes the result. Auto follows this machine's memory. Each Upscale runs at the settings as they are when it's clicked.";
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "ENGINE";
+                        }
+                        HRule { }
+                        Hint {
+                            font-size: Theme.text-xs;
+                            text: root.engine-note;
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "WRITES TO";
+                        }
+                        HRule { }
+                        Text {
+                            text: root.output-folder;
+                            font-family: Theme.mono;
+                            font-size: Theme.text-sm;
+                            color: root.output-alarm ? Theme.alarm : Theme.ink;
+                            overflow: elide;
+                        }
+                        Hint {
+                            font-size: Theme.text-xs;
+                            text: root.output-note;
+                        }
+
+                        Rectangle { height: 6px; }
+                        Label {
+                            text: "KEYS";
+                        }
+                        HRule { }
+                        Text {
+                            text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  upscale\nclick  take out";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                        }
+                    }
+                }
+            }
+        }
+
+        // The very-large-result warning, under the top bar at the right. A
+        // press inside it stays inside it. It sits in layouts of its own
+        // over the window, so the window's minimum takes it in while it's
+        // up (`core/app-feel.md` §3.15).
+        VerticalLayout {
+            padding-top: 44px + 8px;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: end;
+                if root.warning != "": Rectangle {
+                    width: 420px;
+                    background: Theme.ground;
+                    border-width: Theme.hairline;
+                    border-color: Theme.line;
+
+                    TouchArea { }
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+
+                        Label {
+                            text: "VERY LARGE";
+                            color: Theme.alarm;
+                        }
+                        HRule { }
+                        Text {
+                            text: root.warning;
+                            font-size: Theme.text-sm;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            ZButton {
+                                text: "Not now";
+                                clicked => { root.not-now(); keys.focus(); }
+                            }
+                            ZButton {
+                                text: "Upscale anyway";
+                                primary: true;
+                                clicked => { root.go-on(); keys.focus(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

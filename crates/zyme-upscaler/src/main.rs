@@ -1,4 +1,8 @@
-//! `zyme-upscaler`: makes pictures bigger, headless (the window is [408]):
+//! `zyme-upscaler`: makes pictures bigger. With no arguments it opens the
+//! Upscaler's window (`window`, [408], `apps/upscaler.md`): pictures in,
+//! waiting in a grid, upscaled one after another at the Scale, Denoise and
+//! Tile size chosen. With `--run` it's headless, and never starts the
+//! window's toolkit:
 //!
 //! ```text
 //! zyme-upscaler --run <file|folder|-> [--out <folder>] [--scale 2|4] [--denoise <0..1>] [--tile <px>]
@@ -13,7 +17,9 @@
 //! Exits 0 if every picture was upscaled, 1 if any failed, 2 on a usage
 //! error. Slint is never started.
 
+mod queue;
 mod run;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -112,7 +118,16 @@ fn output(options: &Options) -> Result<PathBuf, String> {
 }
 
 fn main() -> ExitCode {
-    let options = match parse(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return window::run();
+    }
+    run_headless(args)
+}
+
+/// `--run`: the command line, with no window.
+fn run_headless(args: Vec<String>) -> ExitCode {
+    let options = match parse(args) {
         Ok(Some(options)) => options,
         Ok(None) => {
             println!("{USAGE}");
