@@ -12,6 +12,21 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [415] #730 — Upscaler: ONNX Runtime as the default engine, tract as the fallback (27 November 2026)
+
+**What:** `zyme-upscaler` runs on ONNX Runtime by default, in the library (`Upscaler::open`) and in `--run`, and falls back to `tract` when the runtime library can't be loaded. It says so once on stderr, and `Upscaler::engine()` and `fell_back()` report it for [408]'s window. `--engine ort|tract` chooses outright, so a missing library with `--engine ort` is an error. Packaged with the `ort` feature on `zyme-onnxruntime`. Records the author's ruling of 27 November.
+
+**Where:** `burn/zyme-lite` via PR #731.
+
+**Choices:**
+- The engine stays an enum (`Engine::Ort` the default, `Engine::Tract`), and `Options::engine` is an `Option<Engine>`: `None` is ONNX Runtime with the fallback, `Some` is outright. The choice is one function, `choose`, given the two builders, so the fallback and the refusal are tested without the runtime library. Only `Error::Engine` (library missing, too old, or a build without the feature) falls back; a model ONNX Runtime refuses is reported as it is.
+- The thread rule is copied from Zyme Lite into `src/threads.rs` (half the physical cores, 1 to 8, `RAYON_NUM_THREADS` overriding), not imported. `zyme-lite` would bring candle, Slint and a downloader. `num_cpus` was already in the tree. The rule applies to both engines, and intra-op spinning is off, as in Zyme Lite.
+- Measured, ONNX Runtime has no square power-of-two trap, so the halving in `tile::upscale` stays tract's only (`Network::avoids_square_powers`, unchanged).
+- The library is looked for as Zyme Lite looks for it: soname `libonnxruntime.so.1` first, then `libonnxruntime.so`, and the error names `zyme-onnxruntime`. A build without the feature falls back too, with that reason.
+- No edit in `build/`: cargo-deb reads `features = ["ort"]` from `[package.metadata.deb]`, as for `zyme-lite`.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml` 0.2.0, `src/lib.rs`, `src/ort.rs`, `src/threads.rs`, `src/main.rs`, `src/run.rs`, `src/tests.rs`, `examples/bench.rs`), `Cargo.lock`, `apps/upscaler.md`, `components.md`, `decisions-log.md`
+
 ## [404] #699 — Zyme Lite: the app (download prompt at first open, Start and Stop, two random pictures blended into ~/Lite) (26 November 2026)
 
 **What:** `zyme-lite` with no arguments opens a window (0.5.0): the engine's files are checked at open, asked for and downloaded (stoppable, resumed) if missing, a GitHub refusal offers candle in words; Start blends two pictures from `~/Zyme` into `~/Lite` until Stop, with one control, Threads. The headless commands are unchanged. Not yet seen in a booted session.
