@@ -1,0 +1,54 @@
+[package]
+name = "zyme-upscaler"
+version = "0.1.0"
+description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled; a library and a headless --run"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Runs the ONNX model in pure Rust, as Matte does: nothing to fetch at build
+# time or ship beside the binary. Its weights are mixed for the denoise
+# strength in its own ONNX protobuf (`tract_onnx::pb`) before it's loaded.
+tract-onnx = "0.23"
+# Only for its `multithread-mm` feature: tract's matrix products on a pool of
+# threads, scoped to the Upscaler's runs (`multithread_tract_scope`), so no
+# other tract user in the process changes.
+tract-linalg = { version = "0.23", features = ["multithread-mm"] }
+# Pictures in and out; the 2× path's Lanczos and alpha's resampling.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+# The model files are checked against pinned SHA-256s before they're run.
+sha2 = "0.10"
+# A `.zyme` input is flattened first.
+zyme-format.workspace = true
+# Its output folder (io.json, `upscaler`), what a folder holds, the stamp,
+# and the `derived` records in .zyme-library.json.
+zyme-io.workspace = true
+
+# ONNX Runtime as a second engine, measured against tract ([407],
+# `apps/upscaler.md`). Off by default, so CI and the packaged build never see
+# it. As Zyme Lite's: `load-dynamic`, the runtime's library opened at run
+# time from ORT_DYLIB_PATH or the system's library path, nothing downloaded
+# at build time. `prost` re-encodes the mixed model for it.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"], optional = true }
+prost = { version = "0.14", default-features = false, features = ["std"], optional = true }
+
+[features]
+ort = ["dep:ort", "dep:prost"]
+
+[dev-dependencies]
+# The tests read back the `.zyme-library.json` a run records into.
+serde_json.workspace = true
+
+# Headless only until the window ([408]): no .desktop file, so the start menu
+# doesn't list it yet. The two ONNX files (4.9 MB each) and Real-ESRGAN's
+# licence ship in the package; nothing is downloaded at run time.
+[package.metadata.deb]
+depends = "$auto"
+section = "graphics"
+assets = [
+    ["target/release/zyme-upscaler", "usr/bin/", "755"],
+    ["models/realesr-general-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],
+    ["models/realesr-general-wdn-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],
+    ["models/LICENSE-Real-ESRGAN", "usr/share/doc/zyme-upscaler/", "644"],
+]

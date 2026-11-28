@@ -6347,6 +6347,7 @@ dependencies = [
  "minijinja",
  "num-traits",
  "pastey",
+ "rayon",
  "tract-data",
  "walkdir",
 ]
@@ -8523,6 +8524,21 @@ dependencies = [
  "md-5",
  "png",
  "zyme-brush",
+ "zyme-format",
+ "zyme-io",
+]
+
+[[package]]
+name = "zyme-upscaler"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "ort",
+ "prost",
+ "serde_json",
+ "sha2",
+ "tract-linalg",
+ "tract-onnx",
  "zyme-format",
  "zyme-io",
 ]
