@@ -12,6 +12,23 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [408] #713 — Upscaler: the window, a batch queue with Scale, Denoise and Tile size (27 November 2026)
+
+**What:** `zyme-upscaler` with no arguments opens a window on Matte's pattern (0.3.0). Pictures are opened, dropped or imported and wait as tiles; a click takes one out. Upscale runs them one by one on a worker and writes each result into `~/Upscaler` with lineage. The controls are Scale, Denoise and Tile size, a result over 8192 px gets a warning first, and the status line names the engine. In `zyme-desktop`, with Super+U and a Docs page. Not yet seen in a booted session.
+
+**Where:** `burn/zyme-lite` via PR #732.
+
+**Choices:**
+- Matte's layout with fewer parts: Import, Open image…, Open folder…, Upscale, Clear and the status line on top, Matte's grid, and a right column with UPSCALE, ENGINE, WRITES TO (the folder shown only, as Zyme Lite's) and KEYS. No Settings panel. Clear works only when no run is going, so it never stops a run half-way.
+- The tile's before/after: a finished tile shows up to 240 px square from the middle of the result at 1:1. The left half is the source's own pixels enlarged without smoothing, the right half the upscale, split by a line, with `640 × 480 → 1280 × 960`. Shrunk to a tile, a whole picture and its upscale look the same. A waiting tile shows the size it will become; the one in hand is outlined and says `UPSCALING…`.
+- Status wording is Matte's (`Upscaling 3 of 10…`, `9 upscaled, 1 couldn't be.`) followed by the engine: `on ONNX Runtime`, `on tract (slower)`, `loading the model…`. The fallback's reason goes in full under ENGINE. The worker loads the model when the window opens, so the engine is named before any run, and loads it again only when the denoise changes.
+- The rough time is input megapixels × 20 s on ONNX Runtime or × 40 s on tract, rounded up from §6's measurement. It is the same at 2× and 4×. Up to three large pictures are named in a panel with Upscale anyway and Not now (Esc).
+- Launch key Super+U, glyph `Up`, no drawn icon (as Zyme Lite's). `X-Zyme-Wants-RAM=4`, `X-Zyme-Needs-RAM=2` as Matte's, from the 0.3–0.6 GB peaks. `run::made` is split out of `run::one` so the window writes exactly as `--run` does. Versions: zyme-upscaler 0.3.0, zyme-settings 0.39.0, zyme-session 0.24.0, zyme-desktop 0.19.0.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml`, `build.rs`, `ui/app.slint`, `src/{queue,window}.rs`, `src/queue/tests.rs`, `src/{main,run,tile}.rs`, `zyme-upscaler.desktop`, `docs/upscaler/index.md`), `crates/zyme-settings/{Cargo.toml,src/keys.rs,src/tests.rs}`, `crates/zyme-session/{Cargo.toml,wayfire.ini}`, `build/meta/zyme-desktop/DEBIAN/control`, `Cargo.lock`, `apps/upscaler.md`, `components.md`, `core/distro.md`
+
+**Owed:** the window has not been seen in a booted session (nothing opened, no VM run). No `zbuild` package or ISO was built.
+
 ## [415] #730 — Upscaler: ONNX Runtime as the default engine, tract as the fallback (27 November 2026)
 
 **What:** `zyme-upscaler` runs on ONNX Runtime by default, in the library (`Upscaler::open`) and in `--run`, and falls back to `tract` when the runtime library can't be loaded. It says so once on stderr, and `Upscaler::engine()` and `fell_back()` report it for [408]'s window. `--engine ort|tract` chooses outright, so a missing library with `--engine ort` is an error. Packaged with the `ort` feature on `zyme-onnxruntime`. Records the author's ruling of 27 November.
