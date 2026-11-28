@@ -12,6 +12,35 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [418] #735 — Upscaler: Show in output folder on a finished picture (28 November 2026)
+
+**What:** A finished tile in the Upscaler's window has a right-click menu with **Show in output folder**, which starts Files on the result (`zyme-files <result>`), opening its folder with it selected; the status line says so when Files can't be started (0.4.0). The Docs page says it, and also says what #733's Open folder… shows.
+
+**Where:** `burn/zyme-lite` via PR #737, branch `fix/418-upscaler-show-in-folder`.
+
+**Choices:**
+- The menu is `ZMenu` with Show in output folder, then Show documentation under a line (`ZDocs`, [264]'s rule for every right-click menu). Only a finished tile opens it (`tile.done`; `Queue::result` checks again in Rust). A waiting tile keeps its click to take it out.
+- The spawn stays in the Upscaler (`start_files` in `src/window.rs`, as Files starts Orb: the sibling binary, else `PATH`, waited on by a thread). Nothing was added to `zyme-app`, since there is one caller. `Queue::show_in_folder` takes the start as a closure, so the tests never start a program.
+- A result moved or deleted since it was written can't be selected, so Files is given its folder instead, and the status line says `<file> isn't in <folder> any more.` A failed start reads `Couldn't start Files to show <file>: <why>`, following Matte's `Couldn't upscale` wording.
+- WRITES TO stays shown only, not clickable. The folder is one menu away from any finished tile, and `core/app-feel.md`'s tiers keep out a second visible way in. KEYS gains `right-click  show in folder`.
+- Version 0.4.0: a new action worth naming. `Cargo.lock`'s zyme-upscaler line follows.
+
+**Files:** `crates/zyme-upscaler/` (`Cargo.toml`, `ui/app.slint`, `src/{queue,window}.rs`, `src/queue/tests.rs`, `docs/upscaler/index.md`), `Cargo.lock` (the one version line), `apps/upscaler.md`, `components.md`
+
+## [416] #733 — Files: the folder picker shows the files in a folder too (28 November 2026)
+
+**What:** `zyme-files --pick --folder` (behind `zyme_app::pick_folder`) now lists a folder's files as well as its folders, thumbnails in the grid as elsewhere, so a folder of pictures no longer looks empty. Only a folder is chosen: a file activated does nothing, and **choose** with a file selected answers with the open folder (0.36.1).
+
+**Where:** `burn/zyme-lite` via PR #736, branch `fix/416-folder-picker-shows-files`.
+
+**Choices:**
+- One change in the listing filter, now `Browser::listed`: everything while browsing or in the folder picker, folders and what can be chosen in the file picker and the save dialog. `pickable` stays `entry.dir` for the folder picker, so `activate` and `pick` (already falling back to the open folder for a non-folder selection) needed no change.
+- Thumbnails needed nothing: `request_thumbnails` asks for every listed picture in the grid regardless of picking.
+- Version 0.36.0 → 0.36.1: a behaviour fix in the pickers, no API change. `Cargo.lock`'s zyme-files line follows, so `--locked` passes.
+- The Upscaler's Docs page (`crates/zyme-upscaler/docs/upscaler/index.md`) was left to the agent already editing it, which adds the Open folder sentence.
+
+**Files:** `crates/zyme-files/src/browser.rs`, `crates/zyme-files/src/tests.rs` (`the_folder_picker_shows_files_but_chooses_only_folders`), `crates/zyme-files/docs/files/file-manager.md`, `crates/zyme-files/Cargo.toml`, `crates/zyme-app/src/lib.rs` (doc comment), `Cargo.lock`, `apps/files.md`, `components.md`
+
 ## [408] #713 — Upscaler: the window, a batch queue with Scale, Denoise and Tile size (27 November 2026)
 
 **What:** `zyme-upscaler` with no arguments opens a window on Matte's pattern (0.3.0). Pictures are opened, dropped or imported and wait as tiles; a click takes one out. Upscale runs them one by one on a worker and writes each result into `~/Upscaler` with lineage. The controls are Scale, Denoise and Tile size, a result over 8192 px gets a warning first, and the status line names the engine. In `zyme-desktop`, with Super+U and a Docs page. Not yet seen in a booted session.
