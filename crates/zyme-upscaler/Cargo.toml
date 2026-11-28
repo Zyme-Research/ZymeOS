@@ -1,14 +1,15 @@
 [package]
 name = "zyme-upscaler"
-version = "0.1.0"
-description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled; a library and a headless --run"
+version = "0.2.0"
+description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime or tract; a library and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# Runs the ONNX model in pure Rust, as Matte does: nothing to fetch at build
-# time or ship beside the binary. Its weights are mixed for the denoise
+# The fallback engine ([415]): the ONNX model in pure Rust, as Matte runs
+# its own, needing nothing beside the binary when ONNX Runtime's library
+# can't be loaded. Its weights are mixed for the denoise
 # strength in its own ONNX protobuf (`tract_onnx::pb`) before it's loaded.
 tract-onnx = "0.23"
 # Only for its `multithread-mm` feature: tract's matrix products on a pool of
@@ -24,12 +25,16 @@ zyme-format.workspace = true
 # Its output folder (io.json, `upscaler`), what a folder holds, the stamp,
 # and the `derived` records in .zyme-library.json.
 zyme-io.workspace = true
+# The physical cores, for the default thread count (src/threads.rs, Zyme
+# Lite's rule); already in the tree.
+num_cpus = "1.15"
 
-# ONNX Runtime as a second engine, measured against tract ([407],
-# `apps/upscaler.md`). Off by default, so CI and the packaged build never see
-# it. As Zyme Lite's: `load-dynamic`, the runtime's library opened at run
-# time from ORT_DYLIB_PATH or the system's library path, nothing downloaded
-# at build time. `prost` re-encodes the mixed model for it.
+# ONNX Runtime, the default engine ([415], the author's ruling of 27
+# November 2026). Off in cargo by default, as Zyme Lite's, so CI and the
+# workspace build need no runtime; the package is built with it. As Zyme
+# Lite's: `load-dynamic`, the runtime's library opened at run time from
+# ORT_DYLIB_PATH or the system's library path, nothing downloaded at build
+# time. `prost` re-encodes the mixed model for it.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"], optional = true }
 prost = { version = "0.14", default-features = false, features = ["std"], optional = true }
 
@@ -42,10 +47,14 @@ serde_json.workspace = true
 
 # Headless only until the window ([408]): no .desktop file, so the start menu
 # doesn't list it yet. The two ONNX files (4.9 MB each) and Real-ESRGAN's
-# licence ship in the package; nothing is downloaded at run time.
+# licence ship in the package; nothing is downloaded at run time. Built with
+# the `ort` feature, as Zyme Lite is ([409]): both engines in one binary,
+# ONNX Runtime's library from zyme-onnxruntime, the suite's one shared copy,
+# found by its soname; tract when that library can't be loaded.
 [package.metadata.deb]
-depends = "$auto"
+depends = "$auto, zyme-onnxruntime"
 section = "graphics"
+features = ["ort"]
 assets = [
     ["target/release/zyme-upscaler", "usr/bin/", "755"],
     ["models/realesr-general-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],

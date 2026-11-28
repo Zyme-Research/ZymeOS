@@ -21,7 +21,8 @@ pub struct Options {
     /// `None`: [`default_tile`].
     pub tile: Option<u32>,
     pub threads: Option<usize>,
-    pub engine: Engine,
+    /// `--engine`; `None`: ONNX Runtime, falling back to tract.
+    pub engine: Option<Engine>,
 }
 
 impl Options {
@@ -201,7 +202,13 @@ mod tests {
         );
         let plain = parse(&["--run", "in"]).expect("parsed").expect("options");
         assert_eq!(plain, Options::new("in".into()));
-        assert_eq!((plain.scale, plain.denoise, plain.engine), (Scale::X2, 0.5, Engine::Tract), "the defaults");
+        assert_eq!((plain.scale, plain.denoise, plain.engine), (Scale::X2, 0.5, None), "the defaults");
+        for (name, engine) in [("ort", Engine::Ort), ("tract", Engine::Tract)] {
+            assert_eq!(
+                parse(&["--run", "in", "--engine", name]).expect("parsed").expect("options").engine,
+                Some(engine)
+            );
+        }
         assert_eq!(parse(&["--run", "-"]).expect("parsed").expect("options").from, PathBuf::from(crate::STDIN));
         assert_eq!(parse(&["--help"]), Ok(None));
         for bad in [

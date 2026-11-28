@@ -5,12 +5,12 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [io, file-format, files, matte, relay, deck, z, promise, lite]
-updated: 2026-11-24
+updated: 2026-11-27
 ---
 
 # Upscaler
 
-*Spawned from the rumination [406] (#711); the library and the headless `--run` since [407] (#712). The window is [408].*
+*Spawned from the rumination [406] (#711); the library and the headless `--run` since [407] (#712); ONNX Runtime the default engine since [415] (#730). The window is [408].*
 
 ## 1. Purpose
 
@@ -24,20 +24,21 @@ updated: 2026-11-24
 - **The ONNX files hold the network's body only,** the convolutions and PReLUs: a picture (1, 3, H, W) in [0, 1] to 48 feature planes. The pixel shuffle and the nearest-neighbour add are done in Rust (`net::shuffle`). *They are a reshuffle and an add, and keeping them out leaves a graph of two operators (Conv, PRelu) any ONNX engine runs.* The whole pipeline is checked against PyTorch's own SRVGGNetCompact (`tests/`, to within 1 in 255).
 - **Denoise is mixed at run time, at any strength from 0 to 1.** As Real-ESRGAN's `-dn` does (`dni`), the two weight sets are interpolated weight by weight, `s × x4v3 + (1 − s) × wdn`, into one ONNX model in memory before the engine builds it (`model::mix`). 0 is the no-denoise weights alone (the picture's grain kept), 1 the general model alone (the most denoising). Default 0.5, Real-ESRGAN's. *Not at conversion time into several files:* the mix takes about 10 ms, so carrying steps would cost megabytes for nothing and give only a few strengths.
 - **Tiled with enough overlap that the result is the untiled one.** Each tile (its side the `--tile` setting) runs inside a window reaching 36 input pixels past it on every side the picture has, and only the tile's part is kept: 34 for the model's reach (34 convolutions of 3 × 3), 2 more so the 2× path's Lanczos3 sees whole neighbours. *Real-ESRGAN's own tiling pads by 10 and lets a faint seam show; here no seam can, by construction, and the tests check a tiled picture against the untiled one.* Windows are slid inward at the edges, so all of a picture's windows are one size and the engine builds its plan once. The 2× is halved tile by tile (each tile's 4× taken 8 px wider, halved, cropped), so a 2× never holds the 4× picture.
-- **The tile's default follows the machine's memory:** 512 from 8 GB, 256 from 4 GB, 128 below (and 256 when it can't be read, off Linux). At 512 the window is 584² (§6 for the RAM it takes). An axis one window covers is a single tile. A picture whose window would be a square power of two (512², 1024²) is worked in two halves across on tract, which is slow on those sizes (§6).
-- **Headless, `zyme-upscaler --run <file|folder|-> [--out <folder>] [--scale 2|4] [--denoise <0..1>] [--tile <px>]`,** never initialising Slint (there is no window yet), with Matte's stdout, exit codes and folder walking: `-` reads paths from stdin, one a line, so it chains after `zyme-lite` and others; a folder is walked as an app's input is, its own output left out; each file written is printed on its own line, messages go to stderr; exit 0 when every picture was upscaled, 1 if any failed, 2 on a usage error. Two more flags: `--threads <n>` and `--engine tract|ort`.
+- **The tile's default follows the machine's memory:** 512 from 8 GB, 256 from 4 GB, 128 below (and 256 when it can't be read, off Linux). At 512 the window is 584² (§6 for the RAM it takes). An axis one window covers is a single tile. A picture whose window would be a square power of two (512², 1024²) is worked in two halves across on `tract` only, which is slow on those sizes; ONNX Runtime isn't (§6).
+- **Headless, `zyme-upscaler --run <file|folder|-> [--out <folder>] [--scale 2|4] [--denoise <0..1>] [--tile <px>]`,** never initialising Slint (there is no window yet), with Matte's stdout, exit codes and folder walking: `-` reads paths from stdin, one a line, so it chains after `zyme-lite` and others; a folder is walked as an app's input is, its own output left out; each file written is printed on its own line, messages go to stderr; exit 0 when every picture was upscaled, 1 if any failed, 2 on a usage error. Two more flags: `--threads <n>` and `--engine ort|tract`.
 - **Output:** a PNG named `<source>-<UTC stamp>-x2.png` (or `-x4`), `-2`, `-3`… after the stamp when the name is taken, through a hidden part-file, into `--out` or the Upscaler's `io.json` output (`upscaler`, `~/Upscaler`), each recorded in that folder's `.zyme-library.json` under `derived` with `how` = `zyme-upscaler realesr-general-x4v3 x2 denoise 0.5`. *Matte's names with the scale added, so a 2× and a 4× of one picture sit side by side.*
 - **A result over 8192 px on a side** prints a warning with its size to stderr and goes on.
 - **Alpha** is resampled with Lanczos3 to the new size, not run through the model (which takes colour only); an opaque picture stays opaque. **A `.zyme`** is flattened first, as Matte does.
+- **The engine is ONNX Runtime, `tract` the fallback** (the author's ruling of 27 November 2026, `decisions-log.md`). ONNX Runtime comes from `zyme-onnxruntime`, the suite's one shared copy that Zyme Lite also uses, opened at run time (`load-dynamic`): `ORT_DYLIB_PATH` when set, else `libonnxruntime.so.1` and then `libonnxruntime.so` from the system's library path, as Zyme Lite looks for it. *2–3× quicker than `tract` on this model and the pictures within 1 in 255 (§6); the library was already in the ISO, so it costs the package nothing.* When the library can't be loaded (not installed, older than 1.17, or a build without the `ort` feature), the Upscaler runs on `tract` and `--run` says so once on stderr: `running on tract, not ONNX Runtime (slower, the same pictures): <why>`. Nothing is downloaded, so no one is asked. Any other ONNX Runtime failure is reported as it is, with no fallback. The library reports its engine (`Upscaler::engine`, and `fell_back` for the reason) so [408]'s window can show it. `--engine ort|tract` (`Options::engine = Some(…)`) chooses one outright: with `ort` and no library it is an error. The package is built with the `ort` feature and depends on `zyme-onnxruntime`, as `zyme-lite` is ([409]). In cargo the feature is off by default, so CI and the workspace need no runtime.
+- **Threads, by Zyme Lite's rule ([414]):** `--threads`, else `RAYON_NUM_THREADS`, else half the physical cores, 1 to 8 (`threads::resolve`, copied from Zyme Lite rather than depending on it, which would bring candle). The rule is the same for both engines. ONNX Runtime's intra-op threads don't spin (§6).
 - **CPU only, amd64 only** until 1.0.
 
 ## 3. Leaning
 
-- **The engine stays `tract`** (the numbers are §6). `ort` is kept behind the `ort` cargo feature, off by default, for the author to rule on.
+- Nothing open on the engine since [415].
 
 ## 4. Open questions
 
-- **The engine, for the author:** ONNX Runtime was 2.1–3.2× quicker in §6's measurement. Is that worth its 29 MB C++ library in the `.deb`, which Zyme Lite would share? Left on `tract`.
 - Should Z, Promise and Deck get an "Upscale" beside "Cut out subject", and should Deck's "Deeper" experiment (#577, [333]) fold into this library?
 - Is 0.5 the right default denoise for the suite's pictures (scans, Lite's blends)?
 
@@ -89,19 +90,39 @@ updated: 2026-11-24
 - **2× costs what 4× does:** the model runs at 4× either way; the halving is a small part.
 - **Memory with tiling:** the engine's working memory for a 584² window is about 0.2–0.3 GB on either engine; the rest of a peak is the pictures (a 4× of 2048² is 8192², 268 MB in RGBA).
 
-**The choice: `tract` stays the default.** ONNX Runtime wins by enough to matter (a 2048² picture in 52 s rather than 108–114 s), but taking it means a 29 MB C++ library in the `.deb` (Debian trixie doesn't package it), the end of the pure-Rust build Matte's reason for `tract` rests on, and the same question Zyme Lite has open. Per the issue, the default is left on `tract` and **the author rules** (§4). `ort` stays in the crate behind its feature, so the measurement can be run again: `cargo run --release -p zyme-upscaler --features ort --example bench -- ort <picture> 4 out.png` with `ORT_DYLIB_PATH` set.
+**The choice ([415], the author's ruling of 27 November 2026): ONNX Runtime is the default, `tract` the fallback** (§2). [407] held back because of the 29 MB C++ library in the `.deb`. That reason went when [409] shipped it in the ISO as `zyme-onnxruntime` for Zyme Lite, so the Upscaler shares it at no extra size. `tract` stays in the binary, so the pure-Rust path that Matte's reason rests on is still there wherever the library isn't. To run the measurement again: `cargo run --release -p zyme-upscaler --features ort --example bench -- <ort|tract> <picture> 4 out.png [threads] [tile] [denoise] [repeats]`, with `ORT_DYLIB_PATH` set off Zyme OS. It prints the seconds, the peak and the process's CPU time.
+
+### ONNX Runtime as the default ([415])
+
+**Measured 27 November 2026** on the same Ryzen 9 3900X desktop, `cargo build --release -p zyme-upscaler --features ort`, ONNX Runtime 1.31.1 (the wheel's `libonnxruntime.so.1.31.1` through `ORT_DYLIB_PATH`), synthetic pictures (a disc, a 32 px checker, gradients and ±20 noise), 4×, denoise 0.5, one process per row, the median of 3 runs unless said. **Load:** no other benchmark, build or VM ran beside it; before the runs the 1-minute load was about 1 (a desktop session and an idle browser), and during them 1.6–4.5 with the bench's own threads in it, once 7.7 at 12 threads. CPU s is the process's user plus system time over all its runs; it is what spinning threads burn.
+
+- **The pictures match:** `zyme-upscaler --run` on ONNX Runtime and on `tract` (the fallback, the same binary without the library) differ by at most 1 in 255, in 0.0034% of the values (a 511² picture at 2×). A 1024 × 1040 picture differs by the same at 2× and at 4×, in 0.0040% and 0.0049% of the values. Where the library loads, `onnx_runtime_gives_tracts_picture` checks the same.
+- **ONNX Runtime has no square power-of-two trap:** whole windows of 512² took 2.41 s, 511² 2.32 s, 512 × 520 2.47 s (the same per pixel to within 4%). 1024² took 10.7 s and 1024 × 1040 10.4 s (2 runs). `tract`'s fourfold slowdown at those sizes isn't there, so the halving stays `tract`'s alone (`Network::avoids_square_powers`).
+- **Threads** (1024 × 1040, tile 512, six 584² windows):
+
+| Threads | s | CPU s (3 runs) |
+|---|---|---|
+| 2 | 28.0 | 165 |
+| 4 | 19.3 | 220 |
+| 6 | 18.1 | 283 |
+| 8 | 18.6 | 406 |
+| 12 | 18.8 | 522 |
+
+  Past 4 threads a picture gets at most 7% quicker while the CPU spent nearly doubles by 8. That is Zyme Lite's finding again, so its rule stands: half the physical cores, 1 to 8 (6 here, 4 on an 8-core laptop).
+- **Spinning** (the same picture, off, on, off again): at 4 threads, 19.3 s off and 19.4 s on, 218–220 against 227 CPU s; at 6, 18.1 and 17.9 s off, 17.8 s on, 283–284 against 313 CPU s. Off is at most 2% slower and uses 3–10% less CPU, so it stays off, as in Zyme Lite.
+- **Against `tract` at 4 threads,** the same 1024 × 1040 picture took 19.7 s on ONNX Runtime and 39–40 s on `tract`, at 2× and 4×. Peaks were 315–354 MB against 331–379 MB.
 
 ## 7. MVP
 
-**Built 24 November 2026** (`crates/zyme-upscaler/` 0.1.0, [407], #712): the library (`Upscaler::open`, `upscale`; `model`, `tile`), `--run`, and the engine measurement (`examples/bench.rs`). Packaged as `zyme-upscaler` (the binary, the two models, the licence), not yet in `zyme-desktop` and with no `.desktop` file: with no window there is nothing for the start menu to open. [408] adds both.
+**Built 24 November 2026** (`crates/zyme-upscaler/` 0.1.0, [407], #712): the library (`Upscaler::open`, `upscale`; `model`, `tile`), `--run`, and the engine measurement (`examples/bench.rs`). Packaged as `zyme-upscaler` (the binary, the two models, the licence), not yet in `zyme-desktop` and with no `.desktop` file: with no window there is nothing for the start menu to open. [408] adds both. **Since [415]** (0.2.0, 27 November 2026), it runs on ONNX Runtime by default with `tract` as the fallback, packaged with the `ort` feature on `zyme-onnxruntime`.
 
-- **Tested** (`src/tests.rs`, `src/run.rs`): a tiled picture equal to the untiled one through a stand-in network that reaches as far as the overlap allows, at 4× and 2× (and one that reaches further does show seams); a square power of two worked in halves, unchanged; the real model tiled against whole; the 2× against the 4× halved; the mix at 0.25 and 0.5, in raw and listed weights, and the real files at 0, 0.5 and 1; a damaged or missing model refused; alpha; the tile's default; the real model against PyTorch's at denoise 1 and 0.5; `--run`'s parsing, stdin, folders, a `.zyme`, names stepping aside, lineage, and a 2× and a 4× written by the real model.
+- **Tested** (`src/tests.rs`, `src/run.rs`): a tiled picture equal to the untiled one through a stand-in network that reaches as far as the overlap allows, at 4× and 2× (and one that reaches further does show seams); a square power of two worked in halves, unchanged; the real model tiled against whole; the 2× against the 4× halved; the mix at 0.25 and 0.5, in raw and listed weights, and the real files at 0, 0.5 and 1; a damaged or missing model refused; alpha; the tile's default; the real model against PyTorch's at denoise 1 and 0.5; `--run`'s parsing, stdin, folders, a `.zyme`, names stepping aside, lineage, and a 2× and a 4× written by the real model; the engine choice (ONNX Runtime the default, `tract` when its library is missing and why, `--engine` outright, `--engine ort` with no library refused, a model error not falling back), a build without `ort` refusing it and falling back, the thread rule, and the library's search order, none of them needing the runtime library. Where the library loads, ONNX Runtime's picture is also checked against `tract`'s.
 
 ## 8. Connects to
 
 - **io:** its output folder (`io.json`, `upscaler`), the stamp, `record_derived`.
 - **file-format:** flattens `.zyme` pieces; lineage in `.zyme-library.json`.
-- **matte:** the pattern: one tool in two forms, `--run`'s contract, `tract`.
-- **lite:** `ort` with `load-dynamic`, as its second engine; the chain `zyme-lite … | zyme-upscaler --run -`.
+- **matte:** the pattern: one tool in two forms, `--run`'s contract; `tract`, here the fallback.
+- **lite:** `ort` with `load-dynamic` on the shared `zyme-onnxruntime`, the library found as Zyme Lite finds it, Zyme Lite's thread rule; the chain `zyme-lite … | zyme-upscaler --run -`.
 - **deck, z, promise:** may call the library.
 - **relay:** `--run`'s contract ([50], #84).

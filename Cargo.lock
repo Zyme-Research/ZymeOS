@@ -8530,9 +8530,10 @@ dependencies = [
 
 [[package]]
 name = "zyme-upscaler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
+ "num_cpus",
  "ort",
  "prost",
  "serde_json",

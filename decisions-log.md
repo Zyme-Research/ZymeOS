@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-11-27 — the Upscaler runs on ONNX Runtime by default, tract as the fallback
+
+*The author's ruling of 27 November 2026, after using Zyme Lite on ONNX Runtime on a laptop: "everything's working with the ONNX runtime, and that's the way to go … the upscaler's default should also run on the ONNX runtime." Settles the "the Upscaler's default is the author's to rule after [407]" of the ruling of 24 November below. Carried out by [415] (#730).*
+
+- **[decided]** **The Upscaler's default engine is ONNX Runtime,** from the suite's shared `zyme-onnxruntime`, in the library and in `zyme-upscaler --run`. *2.1–3.2× quicker than `tract` on its model in [407]'s measurement, the pictures within 1 in 255; [407]'s reason to hold back, a 29 MB library in the `.deb`, went when [409] put that library in the ISO for Zyme Lite, so the Upscaler shares it at no extra size.* → `apps/upscaler.md` §2, §6; [415]
+- **[decided]** **`tract` stays in the binary as the fallback:** when ONNX Runtime's library can't be loaded, the Upscaler runs on `tract` and says so; nothing is downloaded, so no one is asked. `--engine ort|tract` chooses one outright. → `apps/upscaler.md` §2
+- What stays: Matte runs on `tract`, not moved by this ruling.
+
+---
+
 ## 2026-11-25 — Zyme Lite's ONNX engine files are hosted as GitHub release assets
 
 *The author's direction of 25 November 2026, written into #718 and carried out by [410]. Settles the **[open]** "where Zyme Lite's ONNX export is hosted" of the ruling of 24 November below, and replaces the plan to host it on Hugging Face.*

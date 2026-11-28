@@ -13,7 +13,7 @@ use tract_onnx::pb::{GraphProto, ModelProto, TensorProto, tensor_proto::DataType
 use crate::model::{self, FILES};
 use crate::net::PLANES;
 use crate::tile::{self, CONTEXT};
-use crate::{Error, Network, Options, Scale, Upscaler};
+use crate::{Engine, Error, Network, Options, Scale, Upscaler, choose};
 
 fn models() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("models")
@@ -264,7 +264,8 @@ fn the_model_matches_pytorch() {
     // shuffle and the residual too) on a 24 × 20 picture, rounded to bytes.
     let input = reference("reference.png");
     for (denoise, expected) in [(1.0, "reference-x4-dn1.png"), (0.5, "reference-x4-dn0.5.png")] {
-        let upscaler = Upscaler::open(Options { denoise, threads: Some(2), ..Options::default() }).expect("the model");
+        let options = Options { denoise, engine: Some(Engine::Tract), threads: Some(2) };
+        let upscaler = Upscaler::open(options).expect("the model");
         let out = upscaler.upscale(&input, Scale::X4, 512).expect("upscaled");
         let difference = largest_difference(&out, &reference(expected));
         assert!(difference <= 1, "denoise {denoise}: off by {difference}");
@@ -273,10 +274,84 @@ fn the_model_matches_pytorch() {
 
 #[test]
 fn the_model_tiled_is_the_model_whole() {
-    let upscaler = Upscaler::open(Options { threads: Some(2), ..Options::default() }).expect("the model");
+    let upscaler = Upscaler::open(Options { engine: Some(Engine::Tract), threads: Some(2), ..Options::default() })
+        .expect("the model");
     let image = picture(112, 24);
     let whole = upscaler.upscale(&image, Scale::X4, 512).expect("whole");
     let tiled = upscaler.upscale(&image, Scale::X4, 32).expect("tiled");
     let difference = largest_difference(&whole, &tiled);
     assert!(difference <= 1, "off by {difference}: the engine's rounding at most");
+}
+
+/// ONNX Runtime's picture against tract's, where its library loads
+/// (`ORT_DYLIB_PATH`, or `zyme-onnxruntime`); passed over where it doesn't,
+/// so the tests never need it.
+#[test]
+fn onnx_runtime_gives_tracts_picture() {
+    let on = |engine| Upscaler::open(Options { engine: Some(engine), threads: Some(2), ..Options::default() });
+    let ort = match on(Engine::Ort) {
+        Ok(ort) => ort,
+        Err(Error::Engine(reason)) => {
+            eprintln!("ONNX Runtime not here, not compared: {reason}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(ort.engine(), Engine::Ort);
+    let tract = on(Engine::Tract).expect("the model");
+    let image = picture(112, 24);
+    for scale in [Scale::X2, Scale::X4] {
+        let difference = largest_difference(
+            &ort.upscale(&image, scale, 32).expect("ort"),
+            &tract.upscale(&image, scale, 32).expect("tract"),
+        );
+        assert!(difference <= 1, "{scale:?}: off by {difference}");
+    }
+}
+
+#[test]
+fn onnx_runtime_is_the_default_and_tract_takes_over_when_it_is_missing() {
+    assert_eq!(Engine::default(), Engine::Ort);
+    assert_eq!(Options::default().engine, None);
+    let missing = |_: &u8| -> Result<&str, Error> { Err(Error::Engine("no libonnxruntime.so.1".into())) };
+    let loads = |_: &u8| -> Result<&str, Error> { Ok("ort") };
+    let tract = |_: u8| "tract";
+
+    // The default: ONNX Runtime when it loads, said as no fall-back.
+    let chosen = choose(None, 0, loads, tract).expect("chosen");
+    assert_eq!((chosen.net, chosen.engine, chosen.fell_back), ("ort", Engine::Ort, None));
+    // Without its library: tract, and why.
+    let chosen = choose(None, 0, missing, tract).expect("chosen");
+    assert_eq!((chosen.net, chosen.engine), ("tract", Engine::Tract));
+    assert_eq!(chosen.fell_back.as_deref(), Some("no libonnxruntime.so.1"));
+    // A model ONNX Runtime refuses is not a missing runtime: no fall-back.
+    let broken = |_: &u8| -> Result<&str, Error> { Err(Error::Model("bad graph".into())) };
+    assert!(matches!(choose(None, 0, broken, tract), Err(Error::Model(_))));
+}
+
+#[test]
+fn an_engine_asked_for_is_the_one_run_or_an_error() {
+    let missing = |_: &u8| -> Result<&str, Error> { Err(Error::Engine("no libonnxruntime.so.1".into())) };
+    let unused = |_: &u8| -> Result<&str, Error> { panic!("ONNX Runtime tried for --engine tract") };
+    let tract = |_: u8| "tract";
+    let chosen = choose(Some(Engine::Tract), 0, unused, tract).expect("chosen");
+    assert_eq!((chosen.net, chosen.engine, chosen.fell_back), ("tract", Engine::Tract, None));
+    let chosen = choose(Some(Engine::Ort), 0, |_: &u8| Ok("ort"), tract).expect("chosen");
+    assert_eq!((chosen.net, chosen.engine), ("ort", Engine::Ort));
+    // --engine ort without its library is refused, never tract.
+    let Err(Error::Engine(reason)) = choose(Some(Engine::Ort), 0, missing, tract) else { panic!("fell back") };
+    assert_eq!(reason, "no libonnxruntime.so.1");
+}
+
+/// Without the `ort` feature the real call says so, and the default runs.
+#[cfg(not(feature = "ort"))]
+#[test]
+fn a_build_without_onnx_runtime_refuses_it_and_falls_back() {
+    let Err(Error::Engine(reason)) = Upscaler::open(Options { engine: Some(Engine::Ort), ..Options::default() }) else {
+        panic!("ran without ONNX Runtime")
+    };
+    assert!(reason.contains("without ONNX Runtime"), "{reason}");
+    let upscaler = Upscaler::open(Options { threads: Some(1), ..Options::default() }).expect("the model");
+    assert_eq!(upscaler.engine(), Engine::Tract);
+    assert!(upscaler.fell_back().is_some_and(|why| why.contains("without ONNX Runtime")));
 }

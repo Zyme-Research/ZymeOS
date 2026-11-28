@@ -34,7 +34,7 @@ fn main() -> ExitCode {
         }
     };
     let started = Instant::now();
-    let upscaler = match Upscaler::open(Options { denoise, engine, threads: Some(threads) }) {
+    let upscaler = match Upscaler::open(Options { denoise, engine: Some(engine), threads: Some(threads) }) {
         Ok(upscaler) => upscaler,
         Err(e) => {
             eprintln!("{e}");
@@ -67,9 +67,18 @@ fn main() -> ExitCode {
             line.split_whitespace().nth(1)?.parse::<u64>().ok()
         })
         .map_or_else(|| "?".to_owned(), |kib| format!("{:.0}", kib as f64 / 1024.0));
+    // The process's CPU time, user and system, from /proc/self/stat (in
+    // clock ticks, 100 a second on Linux): what spinning threads burn.
+    let cpu = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|stat| {
+            let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+            Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
+        })
+        .map_or_else(|| "?".to_owned(), |ticks| format!("{:.1}", ticks as f64 / 100.0));
     let runs: Vec<String> = seconds.iter().map(|s| format!("{s:.2}")).collect();
     println!(
-        "engine={} picture={}x{} scale={} threads={threads} tile={tile} load_s={load:.2} upscale_s=[{}] peak_mb={peak}",
+        "engine={} picture={}x{} scale={} threads={threads} tile={tile} load_s={load:.2} upscale_s=[{}] peak_mb={peak} cpu_s={cpu}",
         engine.name(),
         image.width(),
         image.height(),

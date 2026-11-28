@@ -1,8 +1,9 @@
 //! Upscaler: makes a picture bigger on the device. Real-ESRGAN's compact
-//! general model (`realesr-general-x4v3`, BSD-3-Clause) runs on the CPU
-//! through tract, a pure-Rust ONNX runtime, as Matte's does; its two weight
-//! sets (the model and its no-denoise companion) ship beside the binary
-//! ([`model`]), so nothing is downloaded.
+//! general model (`realesr-general-x4v3`, BSD-3-Clause) runs on the CPU on
+//! ONNX Runtime, the suite's shared runtime (`zyme-onnxruntime`), or on
+//! tract, a pure-Rust ONNX runtime, when that library can't be loaded
+//! ([`Engine`]). Its two weight sets (the model and its no-denoise
+//! companion) ship beside the binary ([`model`]), so nothing is downloaded.
 //!
 //! The library is one call once loaded: [`Upscaler::upscale`], a picture in
 //! and one 2× or 4× its size out. 4× is the model's own; 2× is the 4× halved
@@ -20,6 +21,7 @@ mod net;
 mod ort;
 #[cfg(test)]
 mod tests;
+pub mod threads;
 pub mod tile;
 
 use std::fmt;
@@ -27,6 +29,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use image::RgbaImage;
+use tract_onnx::pb::ModelProto;
 
 pub use model::{FILES, MODEL, models_dir};
 pub use net::Network;
@@ -44,7 +47,8 @@ pub enum Error {
     /// The engine couldn't load or run the model.
     Model(String),
     /// The engine asked for isn't there (ONNX Runtime without the `ort`
-    /// feature, or without its library).
+    /// feature, or without its library): the one error the default engine
+    /// falls back to tract on.
     Engine(String),
 }
 
@@ -111,14 +115,21 @@ impl Scale {
 }
 
 /// Which runtime runs the model.
+///
+/// *ONNX Runtime first* (the author's ruling of 27 November 2026,
+/// `decisions-log.md`): 2–3× quicker than tract on this model, its pictures
+/// within 1 in 255 of tract's (`apps/upscaler.md` §6), and its library is
+/// already in the suite for Zyme Lite. *tract stays* in the binary so a
+/// machine without that library still gets its picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Engine {
-    /// tract, pure Rust: the default and the one packaged.
+    /// ONNX Runtime through `ort` (the `ort` feature, the packaged build),
+    /// its library opened at run time: `ORT_DYLIB_PATH`, else
+    /// `libonnxruntime.so.1`, which `zyme-onnxruntime` installs.
     #[default]
-    Tract,
-    /// ONNX Runtime through `ort`, only with the `ort` feature and its
-    /// library (`ORT_DYLIB_PATH`): kept to measure against tract.
     Ort,
+    /// tract, pure Rust: the fallback, needing nothing beside the binary.
+    Tract,
 }
 
 impl Engine {
@@ -138,6 +149,12 @@ impl Engine {
     }
 }
 
+impl fmt::Display for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// How the model is loaded: once per [`Upscaler`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
@@ -145,14 +162,19 @@ pub struct Options {
     /// denoises fully (the general model alone); between, the two weight
     /// sets are mixed in that proportion. Real-ESRGAN's own default is 0.5.
     pub denoise: f32,
-    pub engine: Engine,
-    /// The threads one picture is worked on with; `None` for every core.
+    /// `None`, the default: ONNX Runtime, or tract when its library can't
+    /// be loaded ([`Upscaler::fell_back`] says why). `Some` runs that
+    /// engine or fails: a missing library is then an error.
+    pub engine: Option<Engine>,
+    /// The threads one picture is worked on with; `None` for
+    /// [`threads::resolve`]'s default (half the physical cores, 1 to 8,
+    /// `RAYON_NUM_THREADS` overriding).
     pub threads: Option<usize>,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { denoise: 0.5, engine: Engine::Tract, threads: None }
+        Options { denoise: 0.5, engine: None, threads: None }
     }
 }
 
@@ -161,6 +183,8 @@ impl Default for Options {
 pub struct Upscaler {
     net: Box<dyn Network>,
     denoise: f32,
+    engine: Engine,
+    fell_back: Option<String>,
 }
 
 impl Upscaler {
@@ -173,30 +197,36 @@ impl Upscaler {
     pub fn load(dir: &Path, options: Options) -> Result<Upscaler, Error> {
         let denoise = options.denoise.clamp(0.0, 1.0);
         let mixed = model::mixed(dir, denoise)?;
-        let threads = options.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-        let net: Box<dyn Network> = match options.engine {
-            Engine::Tract => Box::new(net::Tract::new(mixed, threads)),
-            #[cfg(feature = "ort")]
-            Engine::Ort => Box::new(ort::Ort::new(&mixed, threads)?),
-            #[cfg(not(feature = "ort"))]
-            Engine::Ort => {
-                return Err(Error::Engine(
-                    "this zyme-upscaler was built without ONNX Runtime (cargo's `ort` feature)".to_owned(),
-                ));
-            }
-        };
-        Ok(Upscaler { net, denoise })
+        let threads = threads::resolve(options.threads);
+        let chosen = choose(
+            options.engine,
+            mixed,
+            |mixed| ort_network(mixed, threads),
+            |mixed| Box::new(net::Tract::new(mixed, threads)) as Box<dyn Network>,
+        )?;
+        Ok(Upscaler { net: chosen.net, denoise, engine: chosen.engine, fell_back: chosen.fell_back })
     }
 
     /// A stand-in network instead of the model: for tests, here and in
-    /// callers.
+    /// callers. It reports itself as tract.
     pub fn with_network(net: Box<dyn Network>) -> Upscaler {
-        Upscaler { net, denoise: 0.0 }
+        Upscaler { net, denoise: 0.0, engine: Engine::Tract, fell_back: None }
     }
 
     /// The denoise strength it was loaded at, clamped to 0–1.
     pub fn denoise(&self) -> f32 {
         self.denoise
+    }
+
+    /// The engine the model runs on, for a caller to show ([408]'s window).
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    /// Why ONNX Runtime isn't in use, when the default fell back to tract;
+    /// `None` when the engine is the one asked for. `--run` says it once.
+    pub fn fell_back(&self) -> Option<&str> {
+        self.fell_back.as_deref()
     }
 
     /// `image` made `scale` times bigger, worked in tiles of `tile` pixels
@@ -206,4 +236,46 @@ impl Upscaler {
     pub fn upscale(&self, image: &RgbaImage, scale: Scale, tile: u32) -> Result<RgbaImage, Error> {
         tile::upscale(self.net.as_ref(), image, scale, tile)
     }
+}
+
+/// The engine [`choose`] settled on.
+#[derive(Debug)]
+struct Chosen<N> {
+    net: N,
+    engine: Engine,
+    fell_back: Option<String>,
+}
+
+/// The network for `choice` ([`Options::engine`]), built from `model` by
+/// `ort` or `tract`. The default tries ONNX Runtime and takes tract only
+/// when the runtime isn't there ([`Error::Engine`]); any other failure is
+/// the model's own and is returned as it is.
+fn choose<M, N>(
+    choice: Option<Engine>,
+    model: M,
+    ort: impl FnOnce(&M) -> Result<N, Error>,
+    tract: impl FnOnce(M) -> N,
+) -> Result<Chosen<N>, Error> {
+    let on = |net, engine| Chosen { net, engine, fell_back: None };
+    match choice {
+        Some(Engine::Tract) => Ok(on(tract(model), Engine::Tract)),
+        Some(Engine::Ort) => Ok(on(ort(&model)?, Engine::Ort)),
+        None => match ort(&model) {
+            Ok(net) => Ok(on(net, Engine::Ort)),
+            Err(Error::Engine(reason)) => {
+                Ok(Chosen { net: tract(model), engine: Engine::Tract, fell_back: Some(reason) })
+            }
+            Err(e) => Err(e),
+        },
+    }
+}
+
+#[cfg(feature = "ort")]
+fn ort_network(model: &ModelProto, threads: usize) -> Result<Box<dyn Network>, Error> {
+    Ok(Box::new(ort::Ort::new(model, threads)?))
+}
+
+#[cfg(not(feature = "ort"))]
+fn ort_network(_: &ModelProto, _: usize) -> Result<Box<dyn Network>, Error> {
+    Err(Error::Engine("this zyme-upscaler was built without ONNX Runtime (cargo's `ort` feature)".to_owned()))
 }

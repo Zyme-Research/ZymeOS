@@ -43,8 +43,9 @@ recorded in the folder's .zyme-library.json, for Files' lineage.
   --denoise <0..1>   0 keeps the noise, 1 removes the most (default 0.5)
   --tile <px>        the side of the tiles a picture is worked in (default
                      from the machine's memory; smaller uses less)
-  --threads <n>      threads for one picture (default every core)
-  --engine tract|ort the runtime (ort only in a build with the `ort` feature)";
+  --threads <n>      threads for one picture (default half the cores, 1 to 8)
+  --engine ort|tract the runtime, outright (default ONNX Runtime, or tract
+                     when its library isn't installed)";
 
 /// The command line as asked: `None` for `--help`.
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, String> {
@@ -85,8 +86,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Stri
                 );
             }
             "--engine" => {
-                let text = value("--engine", "tract or ort")?;
-                options.engine = Engine::parse(&text).ok_or(format!("--engine is tract or ort, not {text}"))?;
+                let text = value("--engine", "ort or tract")?;
+                options.engine = Some(Engine::parse(&text).ok_or(format!("--engine is ort or tract, not {text}"))?);
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -175,6 +176,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(reason) = upscaler.fell_back() {
+        eprintln!("zyme-upscaler: running on tract, not ONNX Runtime (slower, the same pictures): {reason}");
+    }
     let total = inputs.len() + failed;
     for path in &inputs {
         match run::one(&upscaler, path, &out, &options, &zyme_io::stamp_now()) {
