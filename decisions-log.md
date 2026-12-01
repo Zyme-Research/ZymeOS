@@ -6,6 +6,76 @@
 
 ---
 
+## 2026-12-01 — Z and Promise: Warp, Smudge and Noise become Gwarp, Smieer and Dust, on G, S and D
+
+*The author's ruling of 30 November 2026, from #812 ([460])'s side-by-side list, and of 1 December 2026 on the D key, on #822. Carried out by [470] (#822). Amends the [decided] tool names and keys in `apps/z.md`, `apps/promise.md` and `core/app-feel.md` §3.4, and [153]'s D.*
+
+- **[decided]** **In Z and Promise, Warp is Gwarp (`G`), Smudge is Smieer (`S`) and Noise is Dust (`D`)**: Deck's names, everywhere a person reads them (tool bar, options bar, menus, the Keys sheet, Settings' tool list, the status strip, new adjustment layers' names, docs pages). *"There are no users, so there are no habits": the keys follow the names.* W and N are free. Nothing else is renamed; Soften stays Deck's alone.
+- **[decided]** **D is Dust everywhere in Z, on a mask or off it;** the mask Brush's reset to black over white moves from D to **Shift + D**.
+- **[decided]** **Only what's shown changes.** Identifiers, crate and module names, menu ids, saved settings (`z.json`, `promise.json`) and the `.zyme` format keep `warp`, `smudge` and `noise`, so a file or setting saved before reads exactly as it did. The plain word is said once, in its docs page's first line. *Amended by the author on 1 December 2026, after trying the ISO ([473], #847): the hover tip had carried it in brackets ("Gwarp (warp) — G"), which read as non-committal; a tip is the name and its key, "Gwarp — G", in Z, Promise and Impress. "People will figure it out."*
+
+---
+
+## 2026-11-30 — Every AI tool on ONNX Runtime alone; `tract` and candle leave
+
+*The author's ruling of 30 November 2026: "let's plan on moving everything to the ONNX runtime." Carried out by [459] (#803), once [455] (#804) measured Matte's cutout on both engines (1.04 s on `tract`, 0.38 s on ONNX Runtime at 2400 × 3000, the same mask).*
+
+- **[decided]** **Every AI tool in the suite runs its models on ONNX Runtime alone:** Zyme Lite, the Upscaler, and Matte's cutout (in Matte, Z, Promise and Deck), with Deeper's restore through the Upscaler's library. `tract` and candle leave the workspace with their `--engine` choices, fallbacks and comparison tests. *This amends the ruling of 24 November 2026 ("candle stays beside `ort` in Zyme Lite", "Matte runs on `tract`") and that of 27 November 2026 ("`tract` stays in the binary as the fallback" for the Upscaler).* *Why: on Zyme OS the library is always there once the apps depend on it; ONNX Runtime was 2.1–3.2× quicker than `tract` on the Upscaler's model and about 3× quicker than candle on Zyme Lite's; two engines meant two code paths, a test comparing them and `tract`'s square power-of-two workaround; both were heavy to compile.* → `apps/lite.md` §2, `apps/upscaler.md` §2, `apps/matte.md` §2, `apps/deck.md` §2
+- **[decided]** **Every package that runs a model depends on `zyme-onnxruntime`** (`zyme-lite`, `zyme-upscaler`, `zyme-matte`, `zyme-z`, `zyme-promise`, `zyme-deck`), not recommends it. Where the library can't be loaded a tool stays in the suite and says plainly that it can't run here and why (principle 10); a headless `--run` exits 1 with the same words.
+- **[decided]** **One shared crate, `zyme-onnx`,** finds the library (`ORT_DYLIB_PATH`, then `libonnxruntime.so.1`, then `libonnxruntime.so`), holds the minimum version (1.17), the thread count's default and the session's setup, for all three.
+- What stays: amd64 only; nothing is downloaded that wasn't before. ONNX Runtime has official builds for arm64 Linux, macOS and Windows, so those targets need the library packaged when they return, not a second engine.
+
+---
+
+## 2026-11-30 — Modes: 1.0 ships Floating only
+
+*The author's ruling of 30 November 2026, from the talk on #742 ([421]). Carried out by [466] (#818). Amends [355] (#608), which made Floating and Tiled both offered.*
+
+- **[decided]** **1.0 ships Floating only.** Tiled is hidden, not removed: its code and tests stay, behind one switch, `"offer_tiled": true` in `settings.json`'s `"mode"` area, off by default. Off, Settings and Hello offer no choice of mode, the generated Wayfire config carries no `[simple-tile]` binds, and a saved Tiled starts Floating with the saved word left alone. *Tiled is not yet seen in a running session, and one well-made mode is a smaller 1.0 to stand behind.* → `apps/settings.md` (the `"mode"` area), `apps/hello.md` §2
+- **[leaning]** Tiled returns after 1.0; #654 ([374]), #566 ([325]) and #539 ([311]) wait for it.
+
+---
+
+## 2026-11-30 — Updates: a signed apt repository, releases only, asked for by hand
+
+*The author's rulings of 30 November 2026, from the talk on #740 ([419]). To be carried out by [462] (#814), [463] (#815) and [464] (#816).*
+
+- **[decided]** **An installed Zyme OS gets new versions from a signed public apt repository on GitHub Pages**, its key and source shipped in the ISO. *Debian's own route; no server to keep.* → `core/distro.md`
+- **[decided]** **1.0 users get releases only**, never every merge; the author signs and publishes by hand, and the key is never in CI.
+- **[decided]** **One update brings Zyme's packages and Debian's together**, and **nothing checks by itself**: no timer, no notice. *A quiet OS that works offline.*
+- **[decided]** **The control is an Updates page in Settings**, with a documented `zyme-update` command behind it, run without a password through a sudoers rule for that one command. *One person per machine.* Hello only points to it.
+- What stays: a new Debian release comes as a new ISO.
+
+---
+
+## 2026-11-30 — Hello: no guided tour in 1.0
+
+*The author's ruling of 30 November 2026, settling the tour slot of [341] (#589) from [420] (#741). Carried out by [465] (#817).*
+
+- **[decided]** **1.0 has no guided tour.** Hello's welcome ends on the Pull step, and that last page points to Docs with one line and a button. A tour may return after 1.0. *This drops the "slot for a simple tutorial" of the ruling of 19 November 2026.* → `apps/hello.md` §2
+- **[decided]** **Nothing more is owed on Hello for 1.0.**
+
+---
+
+## 2026-11-30 — Deck: Lift is parked
+
+*The author's ruling of 30 November 2026: Lift stops working after its box is drawn in a booted session, and isn't interesting enough to keep. Carried out by [453] (#807).*
+
+- **[decided]** **Lift is parked:** out of the pool, the deck builder and every session; a saved deck naming it loads with it dropped. Its code, face and tests stay in the crate (`card::lift`, `cards::PARKED`); the drag-after-box bug is not fixed. *This reverses Lift's place in [332] and, for Lift only, the ruling of 19 November 2026 that every light Zyme Draw card comes in.* → `apps/deck.md` §2, §3, §4
+
+---
+
+## 2026-11-29 — Deck: the rest of Zyme Draw comes over, and three calls taken on the assistant's recommendation
+
+*The author's direction of 29 November 2026, after the Deck run of 28 November (PR #781): "finish off the remaining deck tasks and take recommended actions for all … all opinions are already set in zyme draw, port over to deck as faithfully as possible … without radically altering the structure of our existing app/os to accommodate. Close as possible fit to the original concept, while conforming to our new designs and structures." The calls below were the assistant's recommendations, taken on that word.*
+
+- **[decided]** **The `.zyme` format's optional layer `filter` stands** ([433]): hue-rotate, saturate, brightness and contrast on the CSS maths; old files read and write as before, the version stays 1. → `core/file-format.md`
+- **[decided]** **Deeper comes into Deck on the Upscaler's ONNX Runtime engine** ([333], #577), no longer an experiment through `tract`. *This amends the ruling of 19 November 2026 that nothing needing the ONNX runtime comes into Deck, for Deeper only: since the ruling of 27 November below the runtime is in the suite and the ISO.* Splatt and the Transfers stay out. → `apps/deck.md` §2
+- **[decided]** **The PR check's test job may run 90 minutes** (it was 60): a cold build of the workspace takes about 48 of them. → `.github/workflows/check.yml`
+- What stays: Deck's kept differences from Zyme Draw (undo reaching moves and sliders, a draw that doesn't repeat, the suite's colour picker, Docs as the guide), a web input folder out of 1.0 (#758), and Bruise's brush in Z unbuilt (#786, proposed).
+
+---
+
 ## 2026-11-27 — the Upscaler runs on ONNX Runtime by default, tract as the fallback
 
 *The author's ruling of 27 November 2026, after using Zyme Lite on ONNX Runtime on a laptop: "everything's working with the ONNX runtime, and that's the way to go … the upscaler's default should also run on the ONNX runtime." Settles the "the Upscaler's default is the author's to rule after [407]" of the ruling of 24 November below. Carried out by [415] (#730).*
@@ -72,6 +142,16 @@
 - **[decided]** **Gallery stays its own winit window with its own wgpu renderer and device choice** (Vulkan or OpenGL, `WGPU_BACKEND` honoured), with nothing of Slint between the room and the screen. *[370] found Slint's wgpu renderer Vulkan-only, so in the VM (virgl, OpenGL only) the room fell to the CPU; [364] found Slint on Qt can't hold the pointer for mouse-look.* It adds no exception to the portability rule: Gallery already was one. → `apps/gallery.md`
 - **[decided]** **It takes the look by drawing it:** `AppWindow`'s frame and title bar in both looks, its menus' look and the design system's type (Inter and JetBrains Mono, the bitmap face gone), in its own overlay, following the look, the theme and OWN TITLE BARS as the apps do; Wayfire draws no bar on it (`title_bars::KEEP_WAYFIRES` is empty). *The frame's shapes now exist twice, in `zyme-app` and in Gallery: the known cost of this route, caught by a test that holds Gallery's frame to `AppWindow`'s.* → `core/title-bar.md`, `core/tight-bevel.md`
 - **[decided]** `core/tight-bevel.md`'s "Gallery is outside it" becomes "Gallery is inside it, drawing it itself"; the places a look has to be drawn are listed there ("Where a look lives"). *The rule behind it: an app that draws 3D at frame rate keeps its own renderer, and takes the look by drawing it itself or by sitting inside a Slint window only where that was measured and accepted (Orb, [363]).*
+
+---
+
+## 2026-11-21 — Foundry comes into Deck, as Zyme Draw's own arrangement
+
+*Settled with the author on 21 November 2026 from [359] (#612), the rumination [348] (#601) having reversed "Foundry and the Plinth stay with the JS app". Carried out from [367] (#633) on, with [368] and [369] to follow.*
+
+- **[decided]** **Foundry, Zyme Draw's card maker, is built inside Deck**, as it is inside Zyme Draw: one binary, one start menu entry and one icon, its door on the opening page beside Begin session, both past the same check of the folders, and back to that page by "← setup". A session and a cast never cross, and the deck chosen isn't passed to Foundry. → `apps/deck.md` §2, §4
+- **[decided]** **Zyme Draw's code is the source; where `card_maker.md` and the code disagree, the code wins**, and what the document only plans (procedural plates, Ghost, Stain and Deeper as graffiti, direct-to-Deck export, a Recast card, a forced-Press card, a user font folder, bleed export) isn't built. → `apps/deck.md` §4
+- **[decided]** **All of it is Deck's own code:** nothing is added to `zyme-canvas`, Z or Promise for it.
 
 ---
 

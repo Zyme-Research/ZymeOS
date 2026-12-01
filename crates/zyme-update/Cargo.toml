@@ -1,0 +1,26 @@
+[package]
+name = "zyme-update"
+version = "0.1.0"
+description = "Updates Zyme OS, Zyme's packages and Debian's together, only when asked: check, then apply"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# A root tool with no window and no toolkit: it runs apt-get and reads what
+# apt-get says. serde_json only for `--json`.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# Root's own program, in /usr/sbin, with the sudoers drop-in that lets the
+# person run exactly its four command lines without a password, and its Docs
+# page. sudo reads a drop-in only when it is 0440 and root's; cargo-deb makes
+# everything root's and marks the /etc file a conffile.
+[package.metadata.deb]
+depends = "$auto, apt, sudo"
+section = "admin"
+assets = [
+    ["target/release/zyme-update", "usr/sbin/", "755"],
+    ["sudoers", "etc/sudoers.d/zyme-update", "440"],
+    ["docs/update/*", "usr/share/zyme/docs/update/", "644"],
+]

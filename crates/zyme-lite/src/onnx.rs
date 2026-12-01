@@ -1,35 +1,43 @@
-//! The ONNX Runtime engine ([`crate::Backend::Ort`], the `ort` feature): the
-//! three models run from ONNX files, exported once from the same weights
-//! (the export's contract: the VAE's encoder giving the latent
-//! distribution's mean and standard deviation, the UNet with the LCM LoRA
-//! fused, TAESD's decoder giving a picture in [0, 1]).
+//! The three models on ONNX Runtime ([405]; the one engine since [459]),
+//! run from ONNX files exported once from the real weights (the export's
+//! contract: the VAE's encoder giving the latent distribution's mean and
+//! standard deviation, the UNet with the LCM LoRA fused, TAESD's decoder
+//! giving a picture in [0, 1]).
 //!
-//! *Why beside candle:* candle's CPU kernels made a picture about 2.8×
-//! slower than PyTorch's (`apps/lite.md` §6); ONNX Runtime's MLAS kernels
-//! are an inference engine's own. Both engines stay, so they can be
-//! compared on the same machine.
+//! *Why ONNX Runtime:* candle's CPU kernels made a picture about 2.8×
+//! slower than PyTorch's, ONNX Runtime's matched it (`apps/lite.md` §6), and
+//! every AI tool in the suite runs on the one runtime (the author's ruling,
+//! 30 November 2026). The library is found and each session set up by
+//! `zyme-onnx`, as the Upscaler's and Matte's are: from `ORT_DYLIB_PATH`,
+//! else `libonnxruntime.so.1`, which Zyme OS's `zyme-onnxruntime` package
+//! installs; nothing is downloaded at build time.
 //!
-//! *The library is opened at run time* (`load-dynamic`): from
-//! `ORT_DYLIB_PATH`, as `ort` itself reads it, else from the system's
-//! library path, where Zyme OS's `zyme-onnxruntime` package puts it
-//! (`libonnxruntime.so.1`, [409]). Nothing is downloaded at build time, and
-//! the library can be that package's, the onnxruntime wheel's, or a GPU build.
-//!
-//! Tensors cross between candle and ONNX Runtime as plain `Vec<f32>`s at
-//! the three calls: a copy of a few megabytes, nothing next to the models.
+//! Tensors go in and come out as plain `Vec<f32>`s ([`Planes`]): a copy of
+//! a few megabytes at each call, nothing next to the models.
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use candle_core::{Device, Tensor};
-use ort::environment::Environment;
-use ort::ep::{self, ExecutionProviderDispatch};
-use ort::inputs;
-use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
-use ort::value::Tensor as OrtTensor;
+use zyme_onnx::Source;
+use zyme_onnx::ort::inputs;
+use zyme_onnx::ort::session::{Session, SessionOutputs};
+use zyme_onnx::ort::value::Tensor;
 
 use crate::{Error, models};
+
+/// A tensor between the models: its four dimensions (batch, channels,
+/// height, width) and its values, row-major.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Planes {
+    pub dims: [usize; 4],
+    pub values: Vec<f32>,
+}
+
+impl Planes {
+    fn tensor(&self) -> Result<Tensor<f32>, Error> {
+        Tensor::from_array((self.dims.map(|dim| dim as i64), self.values.clone())).map_err(model)
+    }
+}
 
 /// The three sessions. `run` needs each mutably, so each is behind a lock:
 /// the engine stays `Send` and `Sync` with `&self` calls, and a picture
@@ -41,9 +49,8 @@ pub(crate) struct Sessions {
 }
 
 impl Sessions {
-    /// Opens ONNX Runtime (once per process) and the three ONNX files in
-    /// `dir`, checked against their pins first ([`models::verify_onnx`]),
-    /// each to run on `threads` intra-op threads.
+    /// The three ONNX files in `dir`, checked against their pins first
+    /// ([`models::verify_onnx`]), each to run on `threads` intra-op threads.
     pub(crate) fn load(dir: &Path, threads: usize) -> Result<Sessions, Error> {
         models::verify_onnx(dir)?;
         Sessions::open(dir, threads)
@@ -52,8 +59,9 @@ impl Sessions {
     /// [`Sessions::load`] unchecked: for the export's self-test graphs,
     /// which have random weights and so no pins.
     fn open(dir: &Path, threads: usize) -> Result<Sessions, Error> {
-        let environment = environment()?;
-        let open = |name: &str| session(&environment, &dir.join(name), threads).map(Mutex::new);
+        let open = |name: &str| {
+            zyme_onnx::session(Source::File(&dir.join(name)), threads).map(Mutex::new).map_err(Error::from)
+        };
         Ok(Sessions {
             encoder: open("vae_encoder.onnx")?,
             unet: open("unet.onnx")?,
@@ -63,190 +71,77 @@ impl Sessions {
 
     /// The VAE's encoder: `pixels` (1, 3, H, W) in [-1, 1] to the latent
     /// distribution's `mean` and `std`, each (1, 4, H/8, W/8), unscaled.
-    pub(crate) fn encode(&self, picture: &Tensor) -> Result<(Tensor, Tensor), Error> {
+    pub(crate) fn encode(&self, picture: &Planes) -> Result<(Planes, Planes), Error> {
         // Said here, before any model runs, though it's the UNet that needs it.
-        let (_, _, h, w) = picture.dims4()?;
+        let [_, _, h, w] = picture.dims;
         latent_sides(h / 8, w / 8)?;
-        let mut session = lock(&self.encoder)?;
-        let outputs = session.run(inputs!["pixels" => to_ort(picture)?]).map_err(model)?;
-        Ok((from_ort(&outputs, "mean")?, from_ort(&outputs, "std")?))
+        let mut session = lock(&self.encoder);
+        let outputs = session.run(inputs!["pixels" => picture.tensor()?]).map_err(model)?;
+        Ok((output(&outputs, "mean")?, output(&outputs, "std")?))
     }
 
     /// The UNet: `sample` (1, 4, h, w) at `timestep` (i64 [1]), with
-    /// `encoder_hidden_states` (1, 77, 768), to `noise_pred` (1, 4, h, w).
-    pub(crate) fn unet(&self, latents: &Tensor, t: usize, context: &Tensor) -> Result<Tensor, Error> {
-        let (_, _, h, w) = latents.dims4()?;
+    /// `encoder_hidden_states` (1, `tokens`, 768: the prompt's
+    /// embedding, `context`), to `noise_pred` (1, 4, h, w).
+    pub(crate) fn unet(&self, latents: &Planes, t: usize, context: &[f32], tokens: usize) -> Result<Planes, Error> {
+        let [_, _, h, w] = latents.dims;
         latent_sides(h, w)?;
-        let timestep = OrtTensor::from_array(([1usize], vec![t as i64])).map_err(model)?;
-        let mut session = lock(&self.unet)?;
+        let timestep = Tensor::from_array(([1usize], vec![t as i64])).map_err(model)?;
+        let width = context.len() / tokens.max(1);
+        let context = Tensor::from_array(([1usize, tokens, width], context.to_vec())).map_err(model)?;
+        let mut session = lock(&self.unet);
         let outputs = session
             .run(inputs![
-                "sample" => to_ort(latents)?,
+                "sample" => latents.tensor()?,
                 "timestep" => timestep,
-                "encoder_hidden_states" => to_ort(context)?,
+                "encoder_hidden_states" => context,
             ])
             .map_err(model)?;
-        from_ort(&outputs, "noise_pred")
+        output(&outputs, "noise_pred")
     }
 
     /// TAESD's decoder: `latents` (1, 4, h, w), already scaled, to `pixels`
     /// (1, 3, 8h, 8w) in [0, 1].
-    pub(crate) fn decode(&self, latents: &Tensor) -> Result<Tensor, Error> {
-        let mut session = lock(&self.decoder)?;
-        let outputs = session.run(inputs!["latents" => to_ort(latents)?]).map_err(model)?;
-        from_ort(&outputs, "pixels")
+    pub(crate) fn decode(&self, latents: &Planes) -> Result<Planes, Error> {
+        let mut session = lock(&self.decoder);
+        let outputs = session.run(inputs!["latents" => latents.tensor()?]).map_err(model)?;
+        output(&outputs, "pixels")
     }
 }
 
 /// The exported UNet takes latents whose sides are multiples of 8 (its
 /// three downsamplings each halve them, and the export traced no padding):
-/// pictures in multiples of 64. candle's UNet takes any multiple of 8 in
-/// pixels; this engine says plainly that it can't.
+/// pictures in multiples of 64. Said plainly rather than left to fail.
 fn latent_sides(h: usize, w: usize) -> Result<(), Error> {
     if h.is_multiple_of(8) && w.is_multiple_of(8) {
         return Ok(());
     }
-    Err(Error::Picture(format!(
-        "the ONNX Runtime engine takes pictures whose sides are multiples of 64, not {} × {}",
-        8 * w,
-        8 * h
-    )))
+    Err(Error::Picture(format!("Zyme Lite takes pictures whose sides are multiples of 64, not {} × {}", 8 * w, 8 * h)))
 }
 
-/// ONNX Runtime's environment: one per process (`ort` refuses a second),
-/// made on the first load and kept.
-fn environment() -> Result<Environment, Error> {
-    static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
-    let mut held =
-        ENVIRONMENT.lock().map_err(|_| Error::Model("ONNX Runtime's environment lock was poisoned".into()))?;
-    if let Some(environment) = held.as_ref() {
-        return Ok(environment.clone());
-    }
-    let mut failures = Vec::new();
-    for path in library_candidates() {
-        match ort::init_from(&path) {
-            Ok(builder) => {
-                let environment = builder.with_name("zyme-lite").build().map_err(model)?;
-                *held = Some(environment.clone());
-                return Ok(environment);
-            }
-            Err(e) => failures.push(e.to_string()),
-        }
-    }
-    Err(Error::Engine(format!(
-        "can't load ONNX Runtime ({}). On Zyme OS, `sudo apt install zyme-onnxruntime`; elsewhere set \
-         ORT_DYLIB_PATH to its library, version 1.17 or later: `pip install onnxruntime` puts one under \
-         site-packages/onnxruntime/capi/ (libonnxruntime.so.1.*)",
-        failures.join("; ")
-    )))
-}
-
-/// Where the library is looked for: `ORT_DYLIB_PATH` alone when set (as
-/// `ort` reads it), else the system's library path. On Linux, first by
-/// Microsoft's soname, `libonnxruntime.so.1`, the one `zyme-onnxruntime`
-/// installs (a runtime package ships no `-dev` symlink), then by the
-/// name `ort` uses. *Soname first:* a `libonnxruntime.so` from another
-/// package (Debian's `libonnxruntime-dev` points it at its own 1.21) must
-/// not win over the runtime Zyme ships and tested.
-fn library_candidates() -> Vec<PathBuf> {
-    if let Some(path) = std::env::var_os("ORT_DYLIB_PATH").filter(|path| !path.is_empty()) {
-        return vec![PathBuf::from(path)];
-    }
-    let name = format!("{}onnxruntime{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    let mut candidates = Vec::new();
-    if cfg!(target_os = "linux") {
-        candidates.push(PathBuf::from(format!("{name}.1")));
-    }
-    candidates.push(PathBuf::from(name));
-    candidates
-}
-
-/// The execution providers a session asks for, in order: the one place a
-/// GPU or another accelerator would be added (each needs its `ort` feature
-/// and a runtime built with it). For now the CPU's alone.
-///
-/// *Its memory arena off* (ONNX Runtime has it on): measured on the
-/// full-size UNet at 512 × 512, 4 threads, ONNX Runtime 1.31.1, the arena
-/// held its peak at 6.5 GB, off it is 4.9 GB, a step the same 2.1–2.3 s.
-/// The memory pattern (planned buffers) stays on: off, it saved nothing
-/// more and made a step about 30% slower.
-fn execution_providers() -> Vec<ExecutionProviderDispatch> {
-    vec![ep::CPU::default().with_arena_allocator(false).build()]
-}
-
-/// A session on the model at `path`, every graph optimisation on, on
-/// `threads` intra-op threads (the count [`crate::threads`] settles; ONNX
-/// Runtime's own default would be one per physical core).
-fn session(environment: &Environment, path: &Path, threads: usize) -> Result<Session, Error> {
-    let failed = |e: ort::Error<_>| Error::Model(format!("{}: {e}", path.display()));
-    Session::builder(environment)
-        .map_err(|e| Error::Model(format!("{}: {e}", path.display())))?
-        .with_optimization_level(GraphOptimizationLevel::All)
-        .map_err(failed)?
-        .with_execution_providers(execution_providers())
-        .map_err(failed)?
-        .with_intra_threads(threads.max(1))
-        .map_err(failed)?
-        .with_intra_op_spinning(SPINNING)
-        .map_err(failed)?
-        .commit_from_file(path)
-        .map_err(|e| Error::Model(format!("{}: {e}", path.display())))
-}
-
-/// Whether the intra-op threads spin while they wait for work: off ([414]),
-/// where ONNX Runtime has it on. A spinning thread shows as a busy core
-/// and burns its cycles. Measured on the Ryzen desktop, 4 and 6 threads,
-/// ONNX Runtime 1.31.1 (`apps/lite.md` §6): off, a picture is 2–3% slower
-/// (within the 3% the issue allowed) and the process uses 6–12% less CPU.
-const SPINNING: bool = false;
-
-fn lock(session: &Mutex<Session>) -> Result<std::sync::MutexGuard<'_, Session>, Error> {
-    session.lock().map_err(|_| Error::Model("an ONNX Runtime session's lock was poisoned".into()))
+fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
+    session.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn model(e: impl std::fmt::Display) -> Error {
     Error::Model(e.to_string())
 }
 
-/// A candle tensor as ONNX Runtime's, f32, same shape.
-fn to_ort(tensor: &Tensor) -> Result<OrtTensor<f32>, Error> {
-    let shape: Vec<i64> = tensor.dims().iter().map(|&dim| dim as i64).collect();
-    let values = tensor.flatten_all()?.to_vec1::<f32>()?;
-    OrtTensor::from_array((shape, values)).map_err(model)
-}
-
-/// The output `name` as a candle tensor.
-fn from_ort(outputs: &ort::session::SessionOutputs<'_>, name: &str) -> Result<Tensor, Error> {
+/// The output `name`, a four-dimensional f32 tensor.
+fn output(outputs: &SessionOutputs<'_>, name: &str) -> Result<Planes, Error> {
     let value = outputs.get(name).ok_or_else(|| Error::Model(format!("the model gave no output {name:?}")))?;
     let (shape, values) = value.try_extract_tensor::<f32>().map_err(model)?;
-    let dims = shape
-        .iter()
-        .map(|&dim| usize::try_from(dim))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| Error::Model(format!("{name} came out with the shape {shape:?}")))?;
-    Ok(Tensor::from_slice(values, dims, &Device::Cpu)?)
+    let dims: Vec<usize> = shape.iter().filter_map(|&dim| usize::try_from(dim).ok()).collect();
+    let dims: [usize; 4] =
+        dims.try_into().map_err(|_| Error::Model(format!("{name} came out with the shape {shape:?}")))?;
+    Ok(Planes { dims, values: values.to_vec() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
-
-    #[test]
-    fn the_library_is_looked_for_where_ort_looks() {
-        // Not set in the test run unless the reference test is wanted:
-        // either way the list is never empty and starts where ort looks.
-        let candidates = library_candidates();
-        assert!(!candidates.is_empty());
-        if std::env::var_os("ORT_DYLIB_PATH").is_none_or(|path| path.is_empty()) {
-            assert!(candidates[0].to_string_lossy().contains("onnxruntime"));
-            if cfg!(target_os = "linux") {
-                // zyme-onnxruntime's soname before any bare libonnxruntime.so.
-                assert_eq!(candidates[0], PathBuf::from("libonnxruntime.so.1"));
-                assert_eq!(candidates[1], PathBuf::from("libonnxruntime.so"));
-            }
-        }
-    }
+    use std::path::PathBuf;
 
     #[test]
     fn pictures_in_multiples_of_64() {
@@ -267,19 +162,20 @@ mod tests {
         bytes.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect()
     }
 
-    fn tensor(dir: &Path, entry: &Value) -> Tensor {
+    fn planes(dir: &Path, entry: &Value) -> Planes {
         let (shape, bytes) = reference(dir, entry);
-        Tensor::from_vec(floats(&bytes), shape, &Device::Cpu).expect("tensor")
+        let mut dims = [1; 4];
+        dims[4 - shape.len()..].copy_from_slice(&shape);
+        Planes { dims, values: floats(&bytes) }
     }
 
     /// The largest absolute difference from the reference, and the
     /// reference's own largest magnitude.
-    fn compare(dir: &Path, entry: &Value, found: &Tensor) -> (f32, f32) {
+    fn compare(dir: &Path, entry: &Value, found: &Planes) -> (f32, f32) {
         let (shape, bytes) = reference(dir, entry);
-        assert_eq!(found.dims(), shape.as_slice());
+        assert_eq!(&found.dims[4 - shape.len()..], shape.as_slice());
         let expected = floats(&bytes);
-        let found = found.flatten_all().and_then(|t| t.to_vec1::<f32>()).expect("values");
-        let diff = expected.iter().zip(&found).map(|(e, f)| (e - f).abs()).fold(0f32, f32::max);
+        let diff = expected.iter().zip(&found.values).map(|(e, f)| (e - f).abs()).fold(0f32, f32::max);
         (diff, expected.iter().map(|e| e.abs()).fold(0f32, f32::max))
     }
 
@@ -298,17 +194,19 @@ mod tests {
         let sessions = Sessions::open(&dir.join("onnx"), crate::threads::resolve(None))?;
 
         let vae = &index["vae_encoder"];
-        let (mean, std) = sessions.encode(&tensor(&dir, &vae["inputs"]["pixels"]))?;
+        let (mean, std) = sessions.encode(&planes(&dir, &vae["inputs"]["pixels"]))?;
         let unet = &index["unet"];
         let (_, t) = reference(&dir, &unet["inputs"]["timestep"]);
         let t = i64::from_le_bytes(t[..8].try_into().expect("an i64"));
+        let context = planes(&dir, &unet["inputs"]["encoder_hidden_states"]);
         let noise = sessions.unet(
-            &tensor(&dir, &unet["inputs"]["sample"]),
+            &planes(&dir, &unet["inputs"]["sample"]),
             usize::try_from(t).expect("a timestep"),
-            &tensor(&dir, &unet["inputs"]["encoder_hidden_states"]),
+            &context.values,
+            context.dims[2],
         )?;
         let taesd = &index["taesd_decoder"];
-        let pixels = sessions.decode(&tensor(&dir, &taesd["inputs"]["latents"]))?;
+        let pixels = sessions.decode(&planes(&dir, &taesd["inputs"]["latents"]))?;
 
         let mut failures = Vec::new();
         for (name, entry, found, relative) in [

@@ -12,6 +12,807 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [474] #848 — Hello: say which apps need the network once to set up (1 December 2026)
+
+**What:** In Hello's app list, Zyme Lite and Matte say "needs the network once, to set up" beside their verdict, read from a new `.desktop` key, `X-Zyme-Needs-Network=true`. A note, not a warning: verdicts, order and summary are unchanged.
+
+**Where:** `fix/473-hints-and-hello-network`, with [473].
+
+**Choices:**
+- The Upscaler declares nothing: its model ships in its package and it never asks the network. Matte does, since its only feature is the cut and its model downloads at the first one.
+- Z, Promise and Deck declare nothing: the cutout is one feature of each, not the core.
+- Hello doesn't test for a network; the note is always shown, since a machine online today may not be tomorrow.
+- The words are the orchestrator's, shorter than the author's "(requires network connection to initialize)"; muted, after the reason where there is one.
+
+**Files:** `crates/zyme-io/src/installed.rs`, `crates/zyme-hello/` (`verdict.rs`, `main.rs`, `ui/hello.slint`), `crates/zyme-lite/zyme-lite.desktop`, `crates/zyme-matte/zyme-matte.desktop`, `apps/hello.md`, `apps/lite.md`
+
+## [473] #847 — Z, Promise and Impress: a tool's hover tip says its name and key, no plain word (1 December 2026)
+
+**What:** Gwarp's, Smieer's and Dust's hover tips are "Gwarp — G", "Smieer — S" and "Dust — D", as any tool's; the plain word in brackets is gone. The author's word after trying the ISO, amending the 30 November answer.
+
+**Where:** `fix/473-hints-and-hello-network`, with [474].
+
+**Choices:**
+- `plain` is removed from all three apps, not left unused.
+- Each docs page's first line still says the plain word once: the author spoke of the bracketed form.
+- Done by the orchestrator directly, both issues filed as approved on the author's request in conversation.
+
+**Files:** `crates/zyme-z/src/tools.rs`, `crates/zyme-promise/src/tools.rs`, `crates/zyme-impress/src/bench.rs`, the three `ui/app.slint`, `apps/z.md`, `apps/promise.md`, `apps/impress.md`, `core/app-feel.md`, `decisions-log.md`
+
+## [469] #821 — Z: Image ▸ Deeper, crop to a frame and upscale in place (1 December 2026)
+
+**What:** Z gains Image ▸ Deeper, Deck's Deeper card as a command: a frame in the canvas's proportions is laid over it, Enter flattens the visible document, crops it to the frame and brings it back to the canvas's size through the Upscaler's Real-ESRGAN, as one layer and one undo step. Promise's waits.
+
+**Where:** `feature/469-z-deeper`, landed with wave 6.
+
+**Choices:**
+- The frame is the canvas's own frame route (Deck's Closer's): 70% each way and centred, upright, scaled by its corners, never past the canvas nor under a quarter of it each way, the most the model's ×4 brings back. `zyme-canvas` gained a least size and an upright frame (`Framing`, `lay_frame_with`) and `Canvas::replace_with`, the document replaced by one layer in one step.
+- No key: Image ▸ Deeper only. With the frame laid, Enter commits and Esc drops it, in a key scope ahead of the tool's; a press on the frame lets both through to the tool.
+- The work runs on a thread of its own and Esc cancels the wait; the model always enlarges ×4 and the answer is drawn back to the canvas's size with Lanczos3.
+- Z links `zyme-upscaler` as a library and its package only recommends it: without the model or ONNX Runtime the crop is enlarged plainly (Lanczos3) and the status line says why. Nothing is downloaded.
+- The executor stopped before committing; the orchestrator finished it (two clippy lines in the tests, Z's piece file) and committed. Not seen in a booted session.
+
+**Files:** `crates/zyme-z/` (`src/deeper.rs` new; `main.rs`, `keys.rs`, `menus.rs`, `tests.rs`, `ui/app.slint`, `docs/z/index.md`, `Cargo.toml`), `crates/zyme-canvas/` (`canvas.rs`, `canvas/stencils.rs`, `piece.rs`, `shapes.rs`), `apps/z.md`, `core/canvas.md`, `components.md`, `Cargo.lock`
+
+## [472] #842 — Impress: Gwarp, Smieer and Dust, keys G, S and D, as Z and Promise (1 December 2026)
+
+**What:** Impress shows Z's and Promise's names ([470]) for Warp, Smudge and Noise: Gwarp (`G`), Smieer (`S`) and Dust (`D`), on the tool bar, the menus, the Minimal line and the shipped docs; `W` and `N` are free, `D` is Dust on a mask too and the mask Brush's reset is `Shift + D`.
+
+**Where:** `fix/472-impress-names`, via this PR.
+
+**Choices:**
+- Impress keeps its own table in `bench.rs` (with `plain` and `hint`, as [470]'s `tools.rs`): `zyme-z` is a binary, so its table can't be linked.
+- Impress had no hover tips, so a tool button's hint ("Gwarp (warp) — G") takes the top status line's place while the pointer is on it, on the building screen only.
+- The effect is renamed with the tool, as [470] did in Z and Promise: Image ▸ Dust… and New Dust layer. Their ids (`effect.noise`, `adjustment.noise`) and every `tool.*` id, the wire and `impress.json` are unchanged.
+- An adjustment layer's name and Promise's sheet title still come from `zyme_canvas::piece::adjustment_name`, untouched here; they say Dust once [470] lands.
+- No Keys sheet in Impress, so none to change; the tool bar is text labels, not `zyme-app`'s key-to-icon table.
+
+**Files:** `crates/zyme-impress/src/{bench,building,window,wire}.rs`, `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/docs/impress/index.md`, `apps/impress.md`, `components.md`.
+
+## [386] #673 — Settings: the first change to window opacity or blur drops the title bar of apps already open (1 December 2026)
+
+**What:** A second look, still recorded and not fixed. Slint's Qt backend is now ruled out: replayed headless, a change of the window's background leaves the native window and its flags untouched. Wayfire 0.9.0's source shows how an open window can lose its bar. Both are in `core/title-bar.md` §4. The issue stays open.
+**Where:** fix/386-title-bar-opacity, via this PR
+**Choices:**
+- Tested suspect (b) with a scratch Qt probe, not kept in the repo: on a shown, translucent `QWidget` (Qt 6.12, offscreen), it replays `update_window_properties` from `i-slint-backend-qt` 1.18.1 call for call, on the first and later opacity changes, with the frameless flag off and on. Nothing was hidden, recreated or re-flagged. A control that flips the flag does all three, so the probe can see a recreation.
+- Settled suspect (a) by reading Wayfire 0.9.0's `decoration.cpp`, `blur.cpp` and `plugin-loader.cpp` rather than booting a session. Loading blur never re-initialises `decoration`. A window's bar comes off only when the plugin starts, when the client sends a new decoration mode, or when the window is tiled or untiled, never on a config reload.
+- Recorded the remaining lead without acting on it. A window opened with OWN TITLE BARS off, and still open after the switch went on, loses Wayfire's bar at its next maximise or snap and is left with no bar. The steps to check this in `zvm` are in the piece file.
+- Changed no code: neither lead can be confirmed without a booted session.
+
+**Files:** `core/title-bar.md`
+
+This branch is based on `land/wave6`, so the diff also shows that landing branch's commits until it lands on `burn/2026-11-28-deck-mirror`.
+
+## [464] #816 — Settings: an Updates page, Check for updates and Update now (1 December 2026)
+
+**What:** Settings gains an Updates page (Linux): the installed Zyme OS version, Check for updates, and the list of what will change with Update now, running `zyme-update check|apply --json` through its sudoers rule on a worker thread, progress line by line, failures in plain words, a restart offered after the kernel, session or shell changed. Hello's last welcome step gains one line pointing to it.
+
+**Where:** `feature/464-settings-updates`, via this PR.
+
+**Choices:**
+- Place and layout: after Gallery, before About, so the machine's version and its updates sit together at the foot; the page is Date & Time's shape, with the changes taking what's left of the column and scrolling.
+- Update now runs `check`, then `apply` only if something still waits, then `check` and the version again, so the page ends on what apt says ("up to date"). Run as `sudo -n /usr/sbin/zyme-update …`, so sudo never waits on a prompt.
+- Closing mid-update keeps the window and shows an UPDATING sheet with Keep open and Close when done; with Settings gone, the pipe would break and take zyme-update and apt-get down mid-dpkg. A check can be closed on.
+- A restart is needed for `linux-image-*`, `wayfire`, `zyme-session` and `zyme-shell` (installed or upgraded, read from the plan checked just before apply); Restart… asks a second time, then runs `systemctl reboot`, since the shell has no way yet for another program to ask for its polite Restart.
+- Failures are matched against a short table of apt's and sudo's own lines (sudo refused, not installed, dpkg interrupted, apt busy, disk full, clock wrong, not trusted, offline, unreachable); the plain line shows in ink with apt's lines under it. Hello's pointer is a line with no button, on Linux only.
+
+**Files:** `crates/zyme-settings/src/update.rs` (new), `crates/zyme-settings/src/update_page.rs` (new), `crates/zyme-settings/src/main.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/src/tests.rs`, `crates/zyme-settings/docs/settings/index.md`, `crates/zyme-hello/src/welcome.rs`, `crates/zyme-hello/src/main.rs`, `crates/zyme-hello/ui/hello.slint`, `crates/zyme-hello/src/tests.rs`, `apps/settings.md`, `apps/hello.md`, `components.md`, `core/distro.md`
+
+## [424] #745 — Print: scanning, a second mode beside printing (1 December 2026)
+
+**What:** Print gains a Scan mode beside Print (a switch along the top, opening on Print as before): the scanners `scanimage -L` lists, colour or grey, resolution and flatbed or feeder where offered, Preview and Scan with Cancel, one page a scan written as its own PNG in Print's io.json output. SANE through `scanimage` only (`src/sane.rs`), tested against a stand-in; `zyme-print` depends on `sane-utils`.
+
+**Where:** `feature/424-print-scanning`, via this PR.
+
+**Choices:**
+- The folder is Print's own io.json output, `~/Print` by default (`Config::join`, joined on the first scan, not on open); the `.desktop` file declares `X-Zyme-Output=true` so Nodes shows it. Files are `scan-YYYYMMDD-HHMMSS.png` (`-2`, `-3`… when taken), written hidden beside their place and renamed in. No lineage: a scan has no source.
+- `scanimage -d DEV --format=png [--resolution N] [--mode M] [--source S] -o FILE`, the scanner's own words sent back; no `--batch`, so the feeder takes one sheet. A range of resolutions is offered as the usual stops (75–1200); 300 where offered, else the scanner's default.
+- Preview runs at the lowest resolution from 75 dpi up, to a temporary file that's read and removed, and only on the flatbed: from the feeder it would take the sheet.
+- The two modes share the window's shape: the middle on the void shows the last preview or scan, each mode has its own 300 px column, status line and rail words; Open image… and Print's keys belong to Print mode. The minimum size is unchanged. SANE is asked nothing until Scan is first chosen.
+- **Print this scan** puts the last scan on the sheet in Print mode, so scan in and print out are one window. The scanner last used (preview or scan) is kept in `print.json` as `scanner`.
+
+**Files:** `crates/zyme-print/src/sane.rs`, `desk.rs`, `scanning.rs` (new), `src/main.rs`, `src/tests.rs`, `ui/app.slint`, `Cargo.toml`, `zyme-print.desktop`, `docs/print/index.md`, `apps/print.md`, `core/distro.md`, `components.md`
+
+## [470] #822 — Z and Promise: Warp, Smudge and Noise become Gwarp, Smieer and Dust, keys G, S and D (1 December 2026)
+
+**What:** In Z and Promise the three tools take Deck's names wherever they're read (tool bar, Keys sheet, Settings' list, status strip, menus, new adjustment layers, docs pages) on keys G, S and D; W and N are free. In Z, D is Dust on a mask too, and the mask Brush's reset moved to Shift + D (the author's ruling of 1 December 2026, amending [153]).
+
+**Where:** `feature/470-gwarp-smieer-dust-2`, via this PR.
+
+**Choices:**
+- The hover tip is "Gwarp (warp) — G", "Smieer (smudge) — S", "Dust (noise) — D" (others unchanged, "Blur — B"), built in Rust (`tools::hint`, `Tool::hint`) and passed in a new `hint` field on each app's `ToolButton`.
+- Docs pages are named as the tool is on screen (`z/gwarp`, `promise/dust`, …) through their own mapping (`tools::page`, `Tool::docs`), so `id()` and the settings files keep `warp`, `smudge`, `noise`. Each page says the plain word once in its first line.
+- The adjustment layer name comes from `zyme_canvas::piece::adjustment_name`, which only Z and Promise read (Deck names its own cards), so it now says Dust; a layer saved as "Noise" keeps that name. Menu ids (`layer.new-adjustment.noise`, `image.noise`) stay.
+- `zyme-app`'s key-to-icon table maps D and G to the same `noise` and `warp` icons (`icons.rs` `TOOLS`, `icons.slint` regenerated by `build/gen-icons`). The options bar's line on a Blur adjustment layer with Smieer in hand says "Smearing … edge", a verb rather than a tool name.
+- Impress and the Brush Designer are left alone. The Brush Designer shows none of these names as tools. Impress keeps its own copy of the tool table (`bench.rs`, Warp on W and Noise on N, with D as its mask reset) and is outside this issue's footprint, so following it is left for its own issue.
+
+**Files:** `crates/zyme-z/src/{tools,toolbar,keys,main,effects,tests}.rs`, `crates/zyme-z/ui/app.slint`, `crates/zyme-z/docs/z/` (`gwarp.md`, `smieer.md`, `dust.md` renamed from `warp`, `smudge`, `noise`; `index.md`, `brush.md`), `crates/zyme-promise/src/{tools,keys,main}.rs`, `crates/zyme-promise/ui/app.slint`, `crates/zyme-promise/docs/promise/` (the same three renamed; `index.md`), `crates/zyme-canvas/src/piece.rs` (and comments in `canvas.rs`, `mask.rs`; a test), `crates/zyme-app/src/icons.rs`, `crates/zyme-app/ui/icons.slint`, `apps/z.md`, `apps/promise.md`, `core/app-feel.md`, `components.md`, `decisions-log.md`.
+
+## [463] #815 — Updates: zyme-update, one command that checks and upgrades everything (30 November 2026)
+
+**What:** A new root tool, `zyme-update` (`/usr/sbin`, in `zyme-desktop`): `check` refreshes the lists and lists each change with its versions and download (exit 0 / 10), `apply` runs `apt-get full-upgrade` asking nothing and keeping changed conffiles, `--json` for a window. A sudoers drop-in lets `%sudo` run exactly its four command lines without a password; a Docs page, "Updating Zyme OS".
+
+**Where:** `feature/463-zyme-update`, via this PR.
+
+**Choices:**
+- Rust, a crate made by hand (`crates/zyme-update`, serde_json only, no Slint or `zyme-app`; `zbuild new` scaffolds a windowed app). The plan is read from `apt-get -s full-upgrade`'s `Inst`/`Remv` lines and each download's size from `--print-uris`; `apply --json` turns apt's status fd (`APT::Status-Fd=1`) and every other line of stdout and stderr into one JSON event a line, ending with `done`.
+- `check` refreshes with `--error-on=any`: without it an unreachable source is only a warning and apt-get exits 0, so an offline check said "up to date" (seen in the container). `apply` doesn't refresh: it installs what the last `check` showed.
+- The grammar is exactly `check|apply [--json]`, and the sudoers rule names those four command lines, not the bare program, so sudo itself refuses anything else. The rule is for `%sudo` (whoever may already sudo: `user`), not `user` by name.
+- apt-get runs in an environment of zyme-update's own (`env_clear`; `PATH`, `LC_ALL=C`, `DEBIAN_FRONTEND=noninteractive`, `APT_LISTCHANGES_FRONTEND=none`; stdin closed). As root its `PATH` is the system folders; without root it is the caller's, so a stand-in `apt-get` answers by hand, and zyme-update says it needs sudo when apt-get fails.
+- The effective uid is read from `/proc/self/status` rather than adding `libc`. `zyme-desktop`'s `Version` is left for the orchestrator to bump (its Depends gained `zyme-update`).
+
+**Files:** `crates/zyme-update/` (new: `Cargo.toml`, `sudoers`, `src/main.rs`, `src/args.rs`, `src/plan.rs`, `src/status.rs`, `docs/update/index.md`), `Cargo.lock`, `build/meta/zyme-desktop/DEBIAN/control`, `core/distro.md`, `components.md`
+
+This branch is cut from `land/wave4`, which is about to land on `burn/2026-11-28-deck-mirror`; until it does, this diff also shows that landing branch's commits.
+
+## [459] #803 — Workspace: every AI tool on ONNX Runtime alone, tract and candle removed (30 November 2026)
+
+**What:** Zyme Lite, the Upscaler and Matte's cutout (in Matte, Z, Promise and Deck) run on ONNX Runtime alone through a new shared crate, `zyme-onnx`; `tract` and candle leave the workspace with their features, `--engine` choices, fallbacks, comparison tests and the square power-of-two halving. Every package that runs a model depends on `zyme-onnxruntime`, and each tool says plainly that it can't run where the library can't load (`--run` exits 1).
+
+
+**Choices:**
+- The shared crate is `zyme-onnx`: `library_candidates`, `MINIMUM` (1.17), `threads` (Zyme Lite's rule, moved from Lite and the Upscaler's copy), `session(Source::File|Memory, threads)` with the suite's setup, and `Unavailable` with the words a tool shows. Matte keeps its own cap of 4, counted from `physical_cores` (where it took half the hardware threads: the same count with two threads a core).
+- Zyme Lite's prompt, which candle encoded for both engines, is now encoded by a CLIP text encoder written out in Rust (`clip.rs`), not a new ONNX file in the release. Checked against candle's on the real weights before candle left: largest difference 1.5e-5 at a scale of 33; a whole blend against the binary before differs by 0.0001 of 255 (89.8 dB). The scheduler on plain f32s keeps candle's arithmetic to the bit.
+- The Upscaler mixes its two weight sets in the ONNX file's own bytes (`src/onnx.rs` finds each initializer), so no protobuf library replaces `tract_onnx::pb` and `prost`.
+- Zyme Lite still takes `--engine ort` (a no-op) so blendbench's chain L runs unchanged; `--engine candle` is refused in words. `models::FILES` keeps all seven of stack B's pins, as `blendbench/tools/bundle_onnx.py` reads them and Remove clears a copy candle fetched.
+- #801 ([449])'s unused-dependency sweep is not folded in beyond what left with the engines (`num_cpus` in Lite and the Upscaler, `prost`); `BlueOak-1.0.0` leaves `deny.toml`, no longer met.
+
+**Files:** `Cargo.toml`, `Cargo.lock`, `deny.toml`, `crates/zyme-onnx/` (new), `crates/zyme-lite/` (`clip.rs` new; `conv.rs`, `vae.rs`, `taesd.rs`, `threads.rs` gone), `crates/zyme-upscaler/` (`onnx.rs`, `session.rs` new; `ort.rs`, `threads.rs` gone), `crates/zyme-matte/` (`ort.rs` gone), `crates/zyme-deck/` (`Cargo.toml`, `card/deeper.rs`), `crates/zyme-z/Cargo.toml`, `crates/zyme-promise/Cargo.toml`, `apps/lite.md`, `apps/upscaler.md`, `apps/matte.md`, `apps/deck.md`, `components.md`, `decisions-log.md`.
+
+
+
+
+## [462] #814 — Build: a signed public apt repository on GitHub Pages, published by hand at each release (30 November 2026)
+
+**What:** `build/zbuild publish` makes the signed release repository (suite `release`, `main`, amd64) from the release `.debs` into `dist/pages`, the Pages branch ready for the author to push, signed with their own gpg and checked against the shipped key. The ISO carries a new `zyme-archive-keyring` package with the key and a `zyme.sources` `Signed-By` it.
+
+**Where:** `feature/462-signed-apt-repo`, via PR #835.
+
+**Choices:**
+- Index by `dpkg-scanpackages` (already in the build container), with `Release` written in a few lines of shell (SHA256) on the host and signed there (`InRelease`, `Release.gpg`, SHA-512). The container has no `apt-ftparchive` or `reprepro`, and one suite of one component needs neither.
+- Layout: `dist/pages` is the whole Pages branch (`.nojekyll`; `apt/pool/main`, `apt/dists/release`, `apt/zyme-archive-keyring.gpg`), so the URL is `https://stewratt.github.io/ZymeOS/apt`, one constant in `zyme.sources`. It holds only the current release, and a `.git` in `dist/pages` (a worktree of the Pages branch) is kept.
+- The key is a committed text placeholder beginning `PLACEHOLDER`. While it is there, `zbuild` builds the package from a staged copy with `Enabled: no` added to its source, so `apt update` on a dev ISO never fails, and `publish` refuses. A real key is committed in its place, so every ISO builds the same way with no setting.
+- `publish` checks both signatures with `gpgv` against the shipped keyring alone, so a release the ISO's key can't verify is never left ready to push. It signs with `ZYME_SIGNING_KEY` or gpg's default key, and pushes nothing.
+- The ordering rule (`VERSION~git… < VERSION-1`) is checked with `dpkg --compare-versions` for every crate in each package build and again by `publish`. The keyring package is in the live package list, not in `zyme-desktop`, so a dev VM keeps its own unsigned source alone.
+
+**Files:** `build/zbuild`, `build/meta/zyme-archive-keyring/` (new), `build/live/config/package-lists/zyme.list.chroot`, `core/distro.md`, `components.md`
+
+
+
+
+## [457] #810 — Deck: the card back in the system's colour with the Zyme blob, the ZYME png retired (30 November 2026)
+
+**What:** The one card back is now the theme's ground a step lighter with the Zyme blob centred on it, a vector traced from `zymeOS_logo_only.png`; Zyme Draw's ZYME png is gone from the opening page, the header and the back, and `faces/back-mark.png` and `BACK_MARK` are deleted.
+
+**Where:** `fix/457-deck-card-back`, via PR #834.
+
+**Choices:**
+- The field is `Theme.ground` at Oklch lightness +0.05 (the pasteboard's step the other way, capped at white): the solid ground, not the window's see-through one, so the back stays opaque.
+- The blob is half the card's width, in `Theme.muted`, which holds 4.5 : 1 on the ground in light and dark.
+- Traced with potrace (already on the machine) at 2× after a 1.5 px blur: 4 contours, 37 curves, filled even-odd, IoU 0.994 against the source mask. It is a Slint `Path`, so no PNG is embedded. The source PNG is kept in `faces/` but not built in.
+- The header's ZYME mark went too, because it was the same file. The header keeps the 42 px the mark gave it, so the window's 700 px minimum (and its test) stands.
+- The deck overlay and Foundry draw no back of their own, so `CardBack` is the only back. Nothing else needed changing for them.
+
+**Files:** `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/src/faces.rs`, `crates/zyme-deck/src/main.rs` (the `set_back_mark` call removed), `crates/zyme-deck/faces/back-mark.png` (deleted), `crates/zyme-deck/faces/zymeOS_logo_only.png` (added), `apps/deck.md`, `components.md` (Deck row text only).
+
+
+
+
+
+## [466] #818 — Modes: 1.0 ships Floating only, Tiled hidden behind a switch (30 November 2026)
+
+**What:** Tiled is held back from 1.0 behind `"mode": {"offer_tiled": true}` in `settings.json`, off by default. Off, Settings has no MODE row, Hello skips its mode step, the generated Wayfire config has no `[simple-tile]` section, and a saved Tiled starts Floating with the word left in the file.
+
+**Where:** `feature/466-floating-only`, on `burn/2026-11-28-deck-mirror` via PR #833.
+
+**Choices:**
+- The switch is a key in the `"mode"` area (`Mode::offer_tiled`), not a build-time constant. The author can then try Tiled on a built machine, and Tiled's tests run in every build with the key set. No UI turns it on.
+- `Mode::preset()` is now the mode in effect: Floating while Tiled isn't offered. `Mode::saved()` is the stored word. The generator and the follower read the mode in effect, so a saved Tiled loads no plugin and tiles no window, and nothing rewrites it.
+- Off, the generator drops the base's whole `[simple-tile]` section, including the comment that introduces it (`wayfire::without_section`). The base file and its section stay as they are for when Tiled returns.
+- The Keys sheet never listed a tiling bind (`keys::BINDS` has none), so it is unchanged. Settings' and Hello's shipped docs drop Tiled and the tiling drag.
+- The Settings page refuses `tiled` while it isn't offered. Hello's steps are worked out per welcome (`welcome::steps`), so a first boot has three steps on Linux and two elsewhere.
+
+**Files:** `crates/zyme-settings/src/{mode.rs, wayfire.rs, keys.rs, keys_page.rs, tests.rs}`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/docs/settings/index.md`, `crates/zyme-hello/src/{welcome.rs, tests.rs}`, `crates/zyme-hello/docs/hello/index.md`, `apps/settings.md`, `apps/hello.md`, `components.md`, `decisions-log.md`
+
+## [456] #809 — Deck: Skim's turned card shown large in the panel, click to enlarge (30 November 2026)
+
+**What:** While Skim's card is turned, its face lies large in the right-hand panel above Keep and Bury, named under it, and opens in the card zoom on a click; the deck keeps a back on top. A departure from Zyme Draw on the author's word.
+
+**Where:** `fix/456-deck-skim-panel`, via PR #831.
+
+**Choices:**
+- The face is at the panel's width (292 × 407 px) where the room allows, else as tall as the room the round's other rows leave above the dock, never under 96 px: about 305 px on Qt at both 700 and 880 px tall, so Keep and Bury never scroll.
+- The panel's scroll gets a preferred and maximum size and a width of its own, rather than a Flickable's default of its rows' (which made the face's height a binding loop). Other panels lay out as before; the minimum-size tests pass unchanged.
+- The tools block is split into a head, the turned face and a body, the gaps moved into padding so every other panel spaces exactly as before.
+- The zoom is a new `studio::Zoom::Turned` (a small edit outside the footprint), so `Zoom::Panel` keeps meaning the Coda and the Stash Return.
+- The room test turns Skim's card and tries seeds from 440 until one leaves a card on top to turn, so Skim's tallest form is measured.
+
+**Files:** `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/src/main.rs`, `crates/zyme-deck/src/studio.rs`, `crates/zyme-deck/src/card.rs` (a doc comment), `crates/zyme-deck/src/card/deckwise.rs`, `crates/zyme-deck/src/tests.rs`, `crates/zyme-deck/src/tests/room.rs`, `crates/zyme-deck/docs/deck/session.md`, `apps/deck.md`, `components.md`
+
+
+
+
+## [455] #804 — Matte: the cutout on ONNX Runtime, for Deck's Stamp and Reverberate, Z and Promise (30 November 2026)
+
+**What:** `zyme-matte` now runs U²-Net-p on ONNX Runtime from `zyme-onnxruntime` where the library loads, the same way the Upscaler does (`ort` with `load-dynamic`, behind an `ort` feature). Where it doesn't load, the unchanged `tract` path runs. Matte, Z, Promise and Deck are packaged with the feature and recommend `zyme-onnxruntime`. At Stamp's size a cutout takes 0.38 s instead of 1.04 s, and the masks are identical; the timings are in `apps/matte.md` §7.
+
+**Where:** `feature/455-matte-ort`, on `burn/2026-11-28-deck-mirror` via PR #829.
+
+**Choices:**
+- The engine choice is the Upscaler's `choose` rule, and it lives in the library: `Options { engine, threads }` and `Matte::load_with`, with `Matte::engine` and `fell_back` reporting what ran. Only `Error::Engine` falls back to `tract`. The fallback is said once on stderr, by `--run` and by `zyme_matte::subject` (Z, Promise, Deck).
+- Threads: half of `available_parallelism`, from 1 to 4 (`default_threads`). `num_cpus` would have been a new dependency of this crate, and past 4 threads the gain at Stamp's size is under 10%. Spinning is off and the CPU arena is off, as in the Upscaler. `tract` stays on the calling thread, as before.
+- ONNX Runtime is handed the cached model file itself (`commit_from_file`): same weights, same hash, nothing new downloaded. `ort` is pinned to the Upscaler's `=2.0.0-rc.15`, so `Cargo.lock` only gains one dependency line.
+- The packages *recommend* `zyme-onnxruntime` rather than depend on it, since each one still cuts without it. Matte's own package is built with `ort` too. Z's and Promise's new `ort` features turn on Matte's, and Deck's `ort` now turns on both the Upscaler's and Matte's.
+- The engine comparison (`onnx_runtime_gives_tracts_mask`, within 1 in 255) is `#[ignore]` like the crate's other model tests, because it needs the downloaded weights. Where the library doesn't load, it is passed over. A `bench` example measures both engines.
+
+**Files:** `crates/zyme-matte/{Cargo.toml,README.md,src/engine.rs,src/ort.rs,src/lib.rs,src/main.rs,src/subject.rs,src/tests.rs,examples/bench.rs}`, `crates/zyme-{z,promise,deck}/Cargo.toml`, `Cargo.lock`, `apps/matte.md`, `apps/deck.md`, `components.md`.
+
+
+
+
+## [454] #808 — Deck: remove Splatt's last traces (30 November 2026)
+
+**What:** Splatt is out of `cards::DESIGNS`, so no list, deck builder, face or deck file offers it; a saved deck naming it loads with it dropped. `apps/deck.md` keeps one line saying it's left out and why.
+
+**Where:** `fix/454-deck-splatt`, via PR #830.
+
+**Choices:**
+- Transfer and Shattered Transfer had no leftovers in the crate (never listed, no face, no test); only the doc comment on `DESIGNS` names them, as cards Zyme Draw stashed, and it stays.
+- The unbuilt-card path (`editor::available`, the "not on this machine" tag, the turn-back notice) is kept, dormant, since every design is now built: removing it would touch `main.rs` and `ui/app.slint`, outside the issue. Its notice keeps a unit test with a built card standing in.
+- The window test that turned a Splatt deck back is now `a_deck_naming_a_card_left_out_begins_without_it`: the carried deck begins, and the editor still fits at the minimum size with an error and an illegal deck.
+- The zoom and text-face tests that used Splatt as the one card without art now use Ghost's text face and Foundry's Proof (no face).
+- The shipped `deck/editor` page drops its paragraph on cards not on this machine; the other heavy-card mentions in `apps/deck.md` say "the heavy cards".
+
+**Files:** `crates/zyme-deck/src/cards.rs`, `crates/zyme-deck/src/faces.rs`, `crates/zyme-deck/src/tests.rs`, `crates/zyme-deck/src/editor/tests.rs`, `crates/zyme-deck/docs/deck/editor.md`, `apps/deck.md`
+
+## [452] #806 — Deck: smooth strokes and warps while dragging, measured first (30 November 2026)
+
+**What:** `zyme-deck --bench` times Deck's drags at 2400 × 3000 as `zyme-z --bench` times Z's; the four over a frame (Smieer at its largest, Gwarp's node, the Hue and Bruise sliders) now take Z's and Promise's routes, and every gesture measured is within 16.7 ms a move on the dev box, the committed piece unchanged.
+
+**Where:** `feature/452-deck-smooth-drag`, on `burn/2026-11-28-deck-mirror` via PR #828.
+
+**Choices:**
+- Gwarp's drag and the Hue and Bruise sliders are shown through [179]'s overlay, exposed as one opt-in route on `Piece`: `hold_view`, `stand_view` and `let_go_view`. With nothing standing in it, the held layer is drawn through its mask with its filter, adjust and opacity put on at the view's size each frame (`Overlay::live`). Z and Promise never call it, a gesture's press lets it go, and no existing canvas test changed.
+- Smieer's dabs and Reverberate's impressions work their rows on threads in [180]'s bands (at most 8, at least 64 K pixels). Each row reads and writes only its own, so the pixels are the ones laid one by one, and two tests hold it against the old loops. A Smieer dab no longer keeps its pickup up where the dab is clear, since nothing is ever laid there.
+- The bench's shape: a fresh session of the one card per gesture, both opening pictures placed, brushes at their Size slider's top (300 px), a 1 ms tick a move, and a stand-in cutter so no model loads. It plays no sound, opens no guide, prints the table, and `ZYME_BENCH_ONLY` filters the gestures. Lift isn't measured: it's parked ([453]) and no deck deals it.
+- The cost moved to the ends, as rule 4 has it: a slider's release flattens the piece whole (about 30 ms, from nothing), and Gwarp's press holds the view (about 20 ms, from nothing).
+- The mask brush, Bruise's paint-in, Move and its handle were already on the canvas's routes and within the frame, so they're unchanged.
+
+**Files:** `crates/zyme-deck/src/bench.rs` (new), `src/main.rs`, `src/card/{gwarp,hue,bruise,smieer,reverberate}.rs`; `crates/zyme-canvas/src/{piece.rs,overlay.rs,canvas/tests.rs}`; `apps/deck.md`, `core/performance.md`, `components.md`.
+
+
+
+
+## [467] #819 — Impress: a headless round of 12 over loopback, timed (30 November 2026)
+
+**What:** `rehearsal::run` plays a whole round of twelve over loopback with no window, checks what must hold, and returns the timings. A player drops mid-showing and another joins late. The test `a_round_of_twelve_over_loopback` and `zyme-impress --rehearse` share it, and the timings are in `apps/impress.md` §3.
+
+**Where:** `feature/467-impress-twelve`, on `burn/2026-11-28-deck-mirror` via PR #826.
+
+**Choices:**
+- Players run in the same process: one thread each, with its own `Player` over real TCP sockets. Every note is timed against one `Instant`, so the gaps between machines carry no clock skew, and no binary needs building beside the test.
+- The tolerances are the clock's ticks on all twelve machines within 250 ms (`CLOCK_TOLERANCE`; the window shows whole seconds) and the whole showing over before one picture's 15 s, so neither the drop nor the late join made any picture wait.
+- The drop happens at the fourth picture, before its vote. To keep the late join deterministic, one player holds their stars until the newcomer is seated, so the newcomer always arrives mid-showing and twelve pictures are still shown.
+- The bytes are seeded, not images: 1 MB per dealt picture and 4 MB per hand-in, because the wire never decodes. The clock runs 3 s; collecting and showing keep the game's 10 s and 15 s.
+- The flag is `--rehearse`, not `--bench`, because `bench.rs` already names the toolsets. It returns before `zyme_app::init` and reads no settings.
+
+**Files:** `crates/zyme-impress/src/rehearsal.rs` (new), `src/lib.rs`, `src/main.rs`, `src/tests.rs`; `apps/impress.md`, `components.md` (row text).
+
+
+
+
+## [465] #817 — Hello: the tour step removed, the last page points to Docs (30 November 2026)
+
+**What:** the welcome's "A tour is coming" step is gone, so it ends on the Pull step. That last page now has one line and an **open Docs** button, which opens Docs' front page. The ruling is recorded in `decisions-log.md` and `apps/hello.md`.
+
+**Where:** `fix/465-hello-no-tour`, on `burn/2026-11-28-deck-mirror` via PR #825.
+
+**Choices:**
+- The line: "Every app in Zyme has a page in Docs. Start there whenever you want to know more." The button is "open Docs", lowercase like Hello's other buttons.
+- The button opens `docs/index` (Docs' own page, which lists every app), not Hello's own entry. A new person's next question is about the apps.
+- The line and button go with whichever step is last (`Welcome::docs`), so outside Linux, where there is no network step, the welcome ends the same way. They sit under Pull's own button and note. Opening Docs leaves the welcome open; **finish** still ends it.
+- Docs is started through `zyme_app::docs::show` behind a `start_docs` test seam, as Deck does. The window test presses the button and checks that `docs/index` was asked for, without starting any program.
+- `the_welcome_rendered_step_by_step` is an ignored test you run by hand (`ZYME_LOOK_SHOT`). It renders every step offscreen in each look through `zyme_app::testing::render_each_look`, with no new dependency.
+
+**Files:** `crates/zyme-hello/src/{welcome.rs,main.rs,tests.rs}`, `ui/hello.slint`, `docs/hello/index.md`; `apps/hello.md`, `components.md`, `decisions-log.md`.
+
+## [458] #811 — Deck: Foundry's description text re-wraps when its box is reshaped (30 November 2026)
+
+**What:** The description's side handles now reshape its box: its width changes, and the text re-wraps at the same type size, with the height following the lines. A word longer than the box stands out past its edge, whole. The wrap is worked out once, from the face's own advances, and serves the face, the cast and the editing field alike.
+
+**Where:** `feature/458-foundry-text-wrap`, on `burn/2026-11-28-deck-mirror` via PR #824.
+
+**Choices:**
+- The editing field never wraps with its own font. Rust gives it the face's lines, with each wrap as U+2028 (a hard break to Slint's layout), which becomes a space again in the text that is kept. After each keystroke the field takes the re-wrapped lines, and its caret is mapped across (`setting::plain_offset`, `shown_offset`).
+- A word longer than the box overflows the box's right edge, drawn whole, instead of widening the box as Fabric's `Textbox` does. The minimum width is one em of the description's type, 26 face pixels at scale 1 (`setting::MIN_WIDTH`).
+- Old casts: a learned home opens at least as wide as its text's longest word, which is the width Fabric gave it. So a plate sealed before this change opens unchanged. There is no format marker: the width is still the home's `width` in `deck.json`'s `foundry.slot_homes`.
+- The side handles are the same squares as the corners. The name and type line keep their corners only, because they are single lines (Zyme Draw's `IText`).
+- The corner handles still scale the type, and the lines are kept, since the wrap is worked out at scale 1.
+
+**Files:** `crates/zyme-deck/src/foundry/{setting.rs,tests.rs}`, `src/studio/typeset.rs`, `src/main.rs`, `ui/app.slint`, `docs/deck/foundry.md`; `apps/deck.md`.
+
+
+
+
+## [453] #807 — Deck: park Lift (30 November 2026)
+
+**What.** Lift is parked by the author's word: it's out of the pool, the deck builder, Foundry's commissions and every session, and a saved deck that names it loads without it. Its code, face and tests stay in the crate. The drag-after-box bug is not fixed.
+
+**Where.** `fix/453-deck-park-lift`, via PR #823.
+
+**Choices.**
+- Parked designs go in their own list, `cards::PARKED`, rather than carrying a flag in `cards::DESIGNS`. `cards::design` never reads that list, so `resolve`, the editor's `counts_of` and `Chosen::unbuilt` all drop Lift the way they drop a retired id, and every pool index stays as it was.
+- Lift is out of `registry::BUILT` and the registry's match, so no id makes the card.
+- `tests/pool.rs` plays `card::lift::Lift` directly: the kit makes it in Fracture's place, the way [438] makes its test cards. All the assertions are unchanged.
+- Foundry follows the pool, so Lift can't be commissioned. Its tests use Fracture (also scarce) where they used Lift, and now also check that Lift can't be commissioned.
+- A saved deck keeps its stored label count (Lift copies included) until it is loaded. Loading drops Lift and shows no notice.
+
+**Files.** `crates/zyme-deck/src/cards.rs`, `crates/zyme-deck/src/registry.rs`, `crates/zyme-deck/src/editor/tests.rs`, `crates/zyme-deck/src/tests/pool.rs`, `crates/zyme-deck/src/foundry/tests.rs`, `crates/zyme-deck/docs/deck/editor.md`, `crates/zyme-deck/docs/deck/session.md`, `apps/deck.md`, `components.md`, `decisions-log.md`
+
+## [443] #783 — Deck: the ground picker (29 November 2026)
+
+**What:** Zyme Draw's `GroundPicker` in the opening's placement: GROUND, its eight swatches and Custom (the suite's colour picker), painted live onto the piece's ground layer and baked in at the opening's commit, so every round and the export carry it.
+
+**Where:** `feature/443-deck-ground-picker`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #799).
+
+**Choices:**
+- The ground is the piece's ground layer repainted in place, with no undo step (`Studio::set_ground`), as `fillMaster` floods the master outside the mask history. Nothing new in `zyme-canvas`.
+- It isn't kept: Zyme Draw holds it in `useState` and resets it on restart, so each new composition and each return to setup opens on Paper, and nothing goes in `deck.json`.
+- The picker sits in the panel's tools under the brush, inside the block `tests/room.rs` checks at the 700 px minimum. Custom reuses the colour row's picker by its target (`"ground"`), so the picker opens on the ground.
+- The picker isn't carried by `Panel`, so Foundry's `casting.rs` is left as it is; the window reads `Studio::ground()`.
+- Left as Zyme Draw has them: Closer fills past the piece with its own white, and Foundry's face stays white. `Setup.jsx`'s "background" (an install) and `BgTextureSwitcher.jsx` and `tokens.css`'s backdrop aren't the piece's, so they aren't ported.
+
+**Files:** `crates/zyme-deck/src/ground.rs` (new), `src/lib.rs`, `src/studio.rs`, `src/main.rs`, `ui/app.slint`, `src/tests.rs`, `src/tests/ground.rs` (new), `docs/deck/session.md`; `apps/deck.md`.
+
+## [444] #784 — Deck: the card flip's sound, and a reduced-motion flip (29 November 2026)
+
+**What:** each card that turns over plays Zyme Draw's `cardflip.mp3` at half volume through PipeWire's `pw-play`, run as a program and never waited on by the window; `deck.json`'s `reduced_motion` makes the four turns Zyme Draw's `prefers-reduced-motion` blocks drop instant.
+
+**Where:** `fix/444-deck-flip-sound-reduced-motion`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #798).
+
+**Choices:**
+- The file ships as Zyme Draw's mp3, unconverted (3 KB), at `/usr/share/zyme/deck/sounds/`, found from the binary with the crate's `sounds/` as fallback (as the plates): trixie's `pw-play` reads mp3 through libsndfile 1.2.2, built with mpg123.
+- The sound rides the turn, not the click: `main.rs`'s `flip_sounds` plays once for each rise in the deal count, the panel's beat count, and the top card shown in place, as Zyme Draw's plays on each flip's mount (`DealtCard`, `Card`'s `flip`); a falling count (a new session) is silent. The sound plays with reduced motion on too, as Zyme Draw's does.
+- `pw-play` (`pipewire-bin`, already in the image through `pipewire-audio`) is recommended, not depended on: without it the flip is silent and Deck runs. A thread waits on each player so the window never does and no child is left unreaped.
+- The suite has no reduced-motion setting, so it's `deck.json`'s `reduced_motion` (false, read when the window opens, nothing in Settings). On, the four animate blocks in `app.slint` that map to Zyme Draw's three CSS blocks take 0 ms: the deal flip, the in-place turn (both `.deal-flip-inner`), the panel's card (`.card--flip`) and the dock's one-shot line (`.dock-notice`).
+- One test seam, `play_flip` (as `start_docs`), and an `out` property `dealt-flip` so a test can see the flip is instant.
+
+**Files:** `crates/zyme-deck/src/sound.rs` (new), `crates/zyme-deck/sounds/cardflip.mp3` (new, from Zyme Draw), `crates/zyme-deck/src/lib.rs`, `crates/zyme-deck/src/main.rs`, `crates/zyme-deck/src/tests.rs`, `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/Cargo.toml` (assets, recommends), `crates/zyme-deck/docs/deck/session.md`, `apps/deck.md`.
+
+## [442] #782 — Deck: Soften, the mask brush's third mode (29 November 2026)
+
+**What**: Soften (S) is built into the standing mask brush as `brushCore.js` has it: under the stroke the mask moves towards its own blur, the blur's sigma half the dab's radius. It is in the mode row wherever Zyme Draw's is (placements, the stash's return, the graft and Stencil cards, Fracture, Foundry's panel art), and on the Keys sheet and the hover names.
+
+**Where**: `feature/442-deck-soften`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #795).
+
+**Choices**
+- The blur staging lives in `zyme-canvas` as one more reveal effect (`Effect::Soften`), opted into with `Canvas::soften` (off unless an app sets it; Z and Promise never do). It reuses the reveal brush's tiles: the mask's blur is made a tile at a time, only where the brush reaches, from the mask as the press found it. So a stroke costs what a Blur stroke on a mask costs, and nothing is staged for the whole picture. It is one stroke, so one undo step, and it exports as shown.
+- The mix is `applyMaskOp`'s three canvas passes worked out in concealment (1 − grey): s·a·b + c·(1 − s·a)·(1 − s·a·b), with nothing past the mask's edge concealed. That is Zyme Draw's `source-over` after its `destination-out`, which is not a plain lerp. A unit test holds `soften` to hand-worked values, and a canvas test holds a whole stroke to it within a level.
+- Soften's icon is `zyme-app`'s Blur, because `zyme-app` has nothing like Zyme Draw's feathered dot and an icon of its own would mean editing `zyme-app`. The hint is `brush.soften`, with no subject.
+- From Soften, X does nothing, as in `sessionBindings.js`. Every brush's opening and the round's end clear `Canvas::soften`, so it never outlives the mode.
+- The Keys sheet's row is now "W  E  R  S", with Zyme Draw's words joined, so the sheet keeps its height.
+
+**Files**: `crates/zyme-canvas/src/{canvas.rs,reveal.rs,canvas/tests.rs}`; `crates/zyme-deck/src/card/{graft.rs,reveal.rs}`, `src/foundry/panel.rs`, `src/main.rs`, `src/tests.rs`, `docs/deck/{session,foundry}.md`; `apps/deck.md`, `core/canvas.md`.
+
+## [447] #790 — Deck: Bruise as an adjustment under a painted mask (29 November 2026)
+
+**What**: Bruise is now what the author describes: the piece flattened into a layer over itself carrying `hsvFilterString`'s CSS filter, its mask black. The mask Brush paints it back in white, the sliders stay live over what was painted, and the deck's flatten bakes it. `Canvas::recolour` and Noise's `Effect::Shift` are removed from `zyme-canvas`, with their tests and their `core/canvas.md` paragraph.
+
+**Where**: `fix/447-deck-bruise-adjustment`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #794).
+
+**Choices**
+- The adjustment is Hue's arrangement (a flattened copy with `LayerProps::filter`) plus Fracture's black-to-white mask route (`Card::placed`, the studio's `target_mask`), not a true adjustment layer. The canvas's adjustment layers carry `Effect::Hsv`, not the CSS filter, and making them carry it would be a structural change. So Zyme Draw's numbers hold exactly, and `zyme-canvas` changes only by the removal.
+- Bruise keeps Zyme Draw's `BrushControls`, with Influence 0–100% (not the mask brush's Strength 5–100%). `reveal::Brush::effect` now gives Influence whatever the tool. Influence is the mask Brush's strength, capped per stroke as Zyme Draw's `globalAlpha` is.
+- Zyme Draw's Bruise has no Erase, so there is no mode row, and X, E and R do nothing. The brush only paints white.
+- A slider move sets the layer's filter in place and is not an undo step, as before and as in Zyme Draw. A stroke is one canvas undo step. The sliders now change what is already painted (the issue's spec), where Zyme Draw locks each stroke's shift.
+- Restart (cleanup) takes the adjustment layer away, as Hue's does. Nothing is kept beside the layer (no `keep_source`).
+
+**Files**: `crates/zyme-deck/src/card/bruise.rs`, `card/reveal.rs`, `src/tests.rs`, `docs/deck/session.md`; `crates/zyme-canvas/src/{canvas.rs,reveal.rs,canvas/tests.rs}`; `apps/deck.md`; `core/canvas.md`.
+
+## [369] #635 — Deck: Foundry's graffiti rounds, Proof and casts (29 November 2026)
+
+**What**: Foundry finished: after the Press, Zyme Draw's working deck (14 of Deck's own cards) is dealt a round at a time on the face until a Proof ends the cast, which writes the 745 × 1040 face and its master, corners cut, to the casts folder; a run gives its impressions from the one base.
+
+**Where**: `feature/369-deck-foundry-rounds-casts`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #797).
+
+**Choices**
+- The rounds reuse the session's round machinery unchanged (`take_up`, `draw_pressed`, `committed`): the studio's phase checks treat a cast's rounds as a session's, and only the deal, the end of a round and the dock are Foundry's (`studio::rounds`). The ten cards are unchanged; none reads the page's size, and their pictures now land fitted to the canvas they're read for (`Work::Pictures`' `size`).
+- The working deck is shuffled at the Press rather than when the cast opens (nothing reads it before, and the dealt commission keeps its seed). A cast keeps no Plinth states.
+- Casts go to `deck.json`'s `foundry.casts`, else `foundry/` in the output folder, named as Zyme Draw's server names them; a name already taken moves on to `-2` as the composition's does. The face is drawn down by a triangle filter; each corner pixel keeps its coverage of the 5% radius. Open output folder opens the casts folder.
+- The Proof's drop-in words point at a set in the card faces folder (`<id>.png`, `<id>.<N>.png` past the first impression), Deck's counterpart of `assets/cards/`. The Proof wears Zyme Draw's text face, the Coda's kind.
+- Shift+R already reached the dispatcher in a cast (the earlier test set Shift on the press, not on the canvas); the keys now take the focus back whenever a slot's edit ends. "Continue to the type" lets the picture go, its handles away, since Zyme Draw never picks it by itself.
+
+**Files**: `crates/zyme-deck/src/foundry.rs`, `src/foundry/casts.rs` (new), `src/foundry/tests.rs`, `src/studio.rs`, `src/studio/rounds.rs` (new), `src/studio/casting.rs`, `src/studio/typeset.rs`, `src/faces.rs`, `src/main.rs`, `ui/app.slint`, `src/tests.rs`, `docs/deck/{foundry,index}.md`; `apps/deck.md`.
+
+## [368] #634 — Deck: Foundry's type and the Press (29 November 2026)
+
+**What**: Foundry's THE TYPE and the Press, ported from Zyme Draw's `typeLayer.js`, `fonts.js`, `rarity.js` and `slotHomes.js`: after Continue to the type (or Enter), a dealt style pair sets the name, type line, description and rarity mark over the plate, live (picked, dragged, sized, nudged, edited, inked, re-dealt with N) until the Press seals art, plate and type into the master, keeps the base and remembers the homes per plate.
+
+**Where**: `feature/368-deck-foundry-type-press`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #793).
+
+**Choices**
+- The rasterising route: Deck draws each slot itself with `ab_glyph` (already in the workspace) at the master's scale, laid out as Fabric lays `IText` and `Textbox`. The window shows those pictures over the face in a Slint `TypeLayer`, and the Press lays the same pictures into the master. The sealed face matches the screen at 3× because both use the same pictures, so there are no two renderers to keep in step. Nothing is added to `zyme-canvas`.
+- A slot is edited in a Slint field in its place, set in the house font at the slot's size and ink, because Slint 1.18's Qt backend has no route to register a face at run time. On Enter, Esc or a press elsewhere the slot is drawn again in its dealt face.
+- Not ported: turning a slot (Fabric's `mtr` and `, .`) and its one-axis edge stretch. The issue's spec is drag, resize and edit. `angle` is stored as 0 so the remembered homes keep Zyme Draw's record shape. With no slot picked, the arranging keys move the picture, not Fabric's topmost object (the mark). The type has no undo, as Zyme Draw binds none there.
+- Homes live under `deck.json`'s `foundry.slot_homes` by plate file name (Zyme Draw's localStorage). The seven faces ship as package files at `/usr/share/zyme/deck/fonts/<style>/<role>/`, with their licences beside them and again under the package's doc, and fall back to the crate's `fonts/` in a source build, as the plates do.
+- The test speed: Foundry's tests cast on a 1× face (`Foundry::master`, kept across Shift+R), and `contain`'s test fits into the face rather than the master. The cast test runs in about 3 s, the panel test went from 14 s to well under 1 s, and the new type test takes about 5 s. The window test that walks a cast now goes on to the Press.
+
+**Files**: `crates/zyme-deck/src/foundry/{fonts,setting}.rs` (new), `src/studio/typeset.rs` (new), `src/foundry.rs`, `src/foundry/{plates,tests}.rs`, `src/studio.rs`, `src/studio/casting.rs`, `src/card.rs`, `src/main.rs`, `src/tests.rs`, `ui/app.slint`, `fonts/` (7 faces and their licences), `docs/deck/{foundry,index}.md`, `Cargo.toml`; `apps/deck.md`; `Cargo.lock`.
+
+## [333] #577 — Deck: Deeper, on the Upscaler's engine (29 November 2026)
+
+**What**: Deeper, Zyme Draw's inward re-frame with detail restored, built as `deeper.jsx` on `frameCardFactory.jsx` has it: Closer's frame session, the crop always smoothed and laid at once, then past a zoom of 1.05 Real-ESRGAN ×4 through `zyme-upscaler`'s library on the worker, drawn back at the master. A pool card with Zyme Draw's face; without the model the plain re-frame stands.
+
+**Where**: `feature/333-deck-deeper-2`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #791).
+
+**Choices**
+- The seam is `Kit::upscaler`, a `fn(Options) -> Result<Upscaler, Error>` (`Upscaler::open` in the program). The tests run the library's real tiling through `Upscaler::with_network` on a stand-in network, and stand in for a missing model with `Error::Missing`, so no test loads the model. `zyme-upscaler` needed no new entry.
+- The crop is laid in `commit` on the UI thread, as Zyme Draw's `showMaster` comes before the restore is asked for. Only the restore goes to the worker (`commit_work`), so the dock says "Committing…" and the canvas shows `cardHints.deeper.restoring` meanwhile. At 1.05 and under there's no worker job.
+- The Upscaler is opened at denoise 1 (`realesr-general-x4v3` alone, the model Zyme Draw's sidecar runs) for each restore, with its own threads, tiles and engine choice (ONNX Runtime, `tract` without it). Both resamples are Lanczos3 where the browser's are its high-quality smoothing.
+- Without the model, or when a run fails, nothing more is said: Zyme Draw's `catch` is silent, so Deck writes one line to stderr only. The package recommends `zyme-upscaler` and `zyme-onnxruntime` (Deeper degrades without them) and is built with Deck's new `ort` feature, as the Upscaler's is.
+- `closer::reframe` is now `reframe_with(master, frame, smoothing)`, `frameCardFactory.jsx`'s `smoothing(zoom)` knob, with Closer's behaviour unchanged.
+
+**Files**: `crates/zyme-deck/src/card/deeper.rs` (new), `src/card/closer.rs`, `src/card.rs`, `src/registry.rs`, `src/faces.rs`, `faces/deeper.png` (Zyme Draw's), `src/tests.rs`, `src/tests/{frames,registry,room}.rs`, `docs/deck/{session,editor}.md`, `crates/zyme-deck/Cargo.toml`; `Cargo.toml`, `Cargo.lock`; `apps/deck.md`, `apps/upscaler.md`, `components.md`.
+
+## [445] #785 — Deck: an undo step for every stroke; Char's grey on Zyme Draw's weights (29 November 2026)
+
+**What**: every stroke that reaches its target now leaves an undo step in Deck, even one that changes no pixel, as `brushCore.js`'s `onMouseUp` records it; Char's scorch greys toward Rec. 601 as `char.jsx`'s `scorch` does (pure green at the defaults is (37, 101, 37), the JS's numbers).
+
+**Where**: `fix/445-deck-undo-char-grey`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #792).
+
+**Choices**
+- The empty step lives in `zyme-canvas`'s history and is opt-in. `Canvas::steps_every_stroke` (off by default, on only in Deck's `Studio::new`) keeps a `Step::Many(vec![])` for a brush stroke whose dabs reached the picture (`touched`) and changed nothing. `Piece::keep_unchanged_step` is public for an app's own strokes, and Smieer's and Reverberate's releases call it when their layer comes back unchanged. Z and Promise leave it off; `Piece::end_step` now returns whether it recorded.
+- "Reaches its target" is the canvas's own `touched` (the dabs met the layer as the press found it), the nearest fit to `resolveTarget`. A stroke that reaches nothing is still no step, in Deck as in Zyme Draw. Lift and Etch are left alone because they don't use the stroke engine.
+- Char's grey is a weights choice on the layer filter: `zyme_format::Luma` (`Rec709`, CSS's and the default; `Rec601`), the `Filter::luma` field, which only `saturate()` reads and which is left out of a manifest at the default. Only Char sets it. There is no raw copy and no dependence on `Canvas::recolour`. This is an edit to `zyme-format`, outside the issue's Touches: the filter maths lives there, not in `zyme-canvas`.
+- The issue says Rec. 601 for `char.jsx`/`shatter.js`, but `shatter.js`'s `computeLum` reads in Rec. 709, so Deck's shatter reading keeps 709. Only the scorch moves.
+- The session test's allowance is gone. Every worked card that offers Undo must hold a step after its work, changed or not, and Closer stays the one that offers none.
+
+**Files**: `crates/zyme-format/src/{filter.rs,lib.rs}`; `crates/zyme-canvas/src/{canvas.rs,piece.rs,canvas/tests.rs}`; `crates/zyme-deck/src/{studio.rs,tests.rs,tests/pool.rs,card/stencil.rs,card/smieer.rs,card/reverberate.rs}`, `docs/deck/session.md`; `apps/deck.md`; `core/canvas.md`.
+
+## [440] #765 — Deck: the panel leaves a card's tools almost no room at small window sizes (29 November 2026)
+
+**What**: the window is 700 px tall at its smallest, and under 880 px the dock takes a small form, so every built card's tools show whole above it at the minimum size, no scrolling. A test deals each built card at its tallest and holds it.
+
+**Where**: `fix/440-deck-panel-room`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #789).
+
+**Choices**
+- Measured on Qt's fonts, every built card at its tallest (graft cards with Erase in hand): Fracture with its brush is the tallest at 452 px, which needs an 877 px window beside the full dock. That's over what a 1366 × 768 screen holds, so the minimum is 700 px and the dock shrinks below 880 px instead.
+- The small form: the deck and the dealt card at 72 px tall, side by side, with the count and the standing line beside them, not under. Delay's token is 32 px wide in it. Every line Zyme Draw's dock carries is still there. Above 880 px the dock is Zyme Draw's, unchanged.
+- The dock no longer stretches (`vertical-stretch: 0`): the room past its own goes to the tools. Before, the layout split the spare room between the two.
+- The form changes with the window's height (`changed height`) rather than through a binding. A binding loops through the window's minimum, and Slint warns that this may panic.
+- The panel's title, card and tools are one block (`tools`), measured by `tools-height` / `tools-room`. The layers list under it may still go below the fold.
+
+**Files**: `crates/zyme-deck/ui/app.slint`, `src/tests.rs` (`table_in`), `src/tests/room.rs` (new); `apps/deck.md`; `components.md`.
+
+## [439] #762 — Deck: --screenshot crashes on exit after saving, and needs QT_QPA_PLATFORMTHEME cleared to run without a display (29 November 2026)
+
+**What**: the crash at exit was the session's fcitx5 Qt input method (`QT_IM_MODULE=fcitx`). It deletes a window from Qt's posted events after Qt's thread data is gone. `zyme_app::init` now clears the input method and the platform theme when `QT_QPA_PLATFORM=offscreen`, so `--screenshot` exits 0 with no other variable set.
+
+**Where**: `fix/440-deck-panel-room`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #789).
+
+**Choices**
+- The fix is in `zyme-app` (`qt::headless_alone`) because the cause is shared: Terminal's `--screenshot` dumped core the same way, and it exits 0 now too. Z and Gallery go through the same `init`.
+- It applies only when the platform is offscreen, so a window on a real display is untouched. The environment is changed with `set_var`/`remove_var` at the top of `init`, before Qt or any app thread starts.
+- `QT_IM_MODULES` (Qt 6.7's list) is cleared along with `QT_IM_MODULE`.
+
+**Files**: `crates/zyme-app/src/qt.rs`; `apps/deck.md`; `components.md`; `crates/zyme-deck/src/tests/room.rs` (its run line).
+
+## [441] #780 — Deck: Gwarp, with a port of warpMesh.js (29 November 2026)
+
+**What**: Gwarp, the last light pool card, built as Zyme Draw's `gwarp.jsx`: a 2 × 2 to 5 × 5 lattice over the piece, a node or a cell's four corners dragged, the sheet bent by a port of `warpMesh.js` held to `warpMesh.test.mjs`'s cases, its own undo, Grid, Reset, G and Esc, with Zyme Draw's face. The commit bakes the warp at the master's size.
+
+**Where**: `feature/441-deck-gwarp`, on `burn/2026-11-28-deck-mirror` via PR #800 (built in PR #787).
+
+**Choices**
+- The mesh warp is Deck's own (`mesh`), and `zyme-canvas` is unchanged. Its blit fills each oversize triangle's pixel centres, reading back through the inverted affine, bilinear and in Zyme Draw's order. The padded texture is read as the picture clamped at its edge, which gives the same pixels. Row bands run on up to 8 threads and the result is the same whatever the thread count.
+- The lattice is Deck's to show: a new `Card::lattice` hook (`card::Guides`), which `main.rs` lays into the canvas view's own warp lattice (`nodes`, `guides`). It's drawn as Z's warp lattice is, square nodes and black-under-white lines, where Zyme Draw draws round handles and highlights the one held.
+- The proxy is Zyme Draw's `VIEW_DRAG`: a third of the master (800 × 1000), laid into the layer as 3 × 3 blocks while a drag is under way. At rest the warp is drawn at the master's own size, not Zyme Draw's 2× artboard, so the layer at rest is what the flatten bakes. The commit draws again only if the last drawing was the proxy.
+- Esc backing a drag out needed a card's own key to reach it during its stroke. `Studio::control` now lets `Input::Hotkey` through while a card lays a stroke, so Lift's Esc also clears a marquee mid-drag, as its docs already said.
+- Reset is a Button row of its own above Undo and Redo, where Zyme Draw puts it beside them, so `ui/app.slint` is untouched. Grid's "3×3" comes from a unit for each value (`×2` to `×5`).
+
+**Files**: `crates/zyme-deck/src/mesh.rs` (new), `src/card/gwarp.rs` (new), `src/card.rs`, `src/lib.rs`, `src/registry.rs`, `src/faces.rs`, `faces/gwarp.png` (Zyme Draw's, byte for byte), `src/studio.rs`, `src/main.rs`, `src/tests/pool.rs`, `docs/deck/{session,editor}.md`; `apps/deck.md`; `components.md`.
+
+## [367] #633 — Deck: Foundry's entry, Commission, Plate and Panel (29 November 2026)
+
+**What**: Foundry, Zyme Draw's card maker, opens inside Deck from a door beside Begin session. It runs THE COMMISSION (chosen or dealt, carrying name, type line and rarity), THE PLATE (Zyme Draw's eight, the run, the tint) and THE PANEL (twelve dealt, one under the plate with the standing mask brush, put back). Its rules (`foundry::Cast`) are tested with no window.
+
+**Where**: `feature/367-deck-foundry-entry`, on `burn/2026-11-28-deck-mirror` via PR #788.
+
+**Choices**
+- Layout for [368] and [369]: `src/foundry.rs` holds the rules (`Cast`, a port of `foundryReducer`) and what the studio keeps of a cast. `foundry/{commission,plates,panel}.rs` are the steps so far, and `studio/casting.rs` is the table (canvas, worker, panel). The panel picture is a card in hand (`foundry::panel::Art`), so picking, Move, the mask brush, the arranging keys and undo are the placement's own, unchanged.
+- The plates ship as package files (`/usr/share/zyme/deck/plates`, 19 MB, through `package.metadata.deb`), found beside the binary as the Upscaler's models are, else the crate's `plates/`. They are not built in, so the binary's size is unchanged. A chosen plates folder and a panel-art folder are kept in `deck.json`'s `foundry`.
+- The plate is the face's topmost layer. Its tint is the layer's CSS filter, written straight to that layer in no history, as Zyme Draw's sits outside the mask brush's undo. Undo reaches the picture's moves as well as its strokes, as a placement's does in Deck.
+- Not drawn yet: "Continue to the type" (with the type, [368]). Also not ported: the face's fixed, unzoomable view and its rounded CSS corners. The face sits under Deck's camera, and the plate's transparent corners show the white ground.
+- New in Deck's own code: `Control::Stepper` (Run), `guide::Area::Foundry` (`deck/foundry`, opened by itself the first time), `Work::Plates` / `Work::Plate`, Work::Pictures' `contain`, N re-dealing the panel grid, and `--screenshot … --foundry`. `decisions-log.md` gains the ruling of 21 November ("Foundry inside Deck"), which no entry recorded.
+
+**Files**: `crates/zyme-deck/src/foundry.rs`, `src/foundry/{commission,plates,panel,tests}.rs`, `src/studio/casting.rs` (new); `src/studio.rs`, `src/card.rs`, `src/guide.rs`, `src/lib.rs`, `src/main.rs`, `src/tests.rs`, `ui/app.slint`, `plates/01–08.png` (Zyme Draw's, byte for byte), `Cargo.toml` (deb assets), `docs/deck/{foundry,index,opening}.md`; `apps/deck.md`, `components.md`, `decisions-log.md`.
+
+## [332] #576 — Deck: Smieer, Fracture, Lift and Subliminal Etch (29 November 2026)
+
+**What**: four of the five light pool cards ported from Zyme Draw and dealt from a deck spec (Smieer, Fracture, Lift, Subliminal Etch), each with its face, panel, keys, tests and docs, plus the card-undo hook Zyme Draw's own-history cards need. Gwarp is not built: it waits on a mesh warp at the master and a lattice Deck can show (`apps/deck.md` §5).
+
+**Where**: `feature/332-deck-light-pool`, via PR #779.
+
+**Choices**
+- Order: Smieer, Fracture, Lift, Etch, with Gwarp left out. Gwarp needs a renderer (`warpMesh.js`'s surface, skirt and blit) and a lattice overlay the canvas only draws for its own warp. Lift and Etch fit the trait once three small hooks were added. The issue's "Gwarp and Smieer are the canvas's warp and smudge" is set aside: both canvas tools differ from Zyme Draw's maths, so Deck lays its own (Smieer) or waits (Gwarp), and `zyme-canvas` is unchanged.
+- The card-undo hook is `Card::history` (None means the canvas's history, `Some((can undo, can redo))` means the card's) with `Card::step`. Ctrl+Z and Ctrl+Shift+Z now go through `Studio::undo`. Lift holds both while a copy is in hand; Etch keeps its glyph's own 50 snapshots. Lift also brought `Card::follows`, which hands the pointer's moves with no press to the card, and `Card::marquee`, a rectangle drawn as the canvas's ants (Lift's marquee, Etch's frame).
+- Smieer and Lift work in a layer laid over the piece, and each stroke or stamp is one canvas undo step, where Zyme Draw replays strokes from the master. Fracture's new seed or scale is laid into its layer with no undo step, as Zyme Draw's redraw in place is none, and it is made where the slider is let go, not on a 120 ms debounce.
+- Etch's keys share the rows their keys already have on the Keys sheet (`[ ]` and `Enter  N`), with Zyme Draw's words joined, so the sheet still fits. Esc's row takes "discard a copy in hand". A button row gets a hover name (Zoom in, "Enter").
+- Tests that used Fracture as their unbuilt card now use Splatt, which is left out for good.
+
+**Files**: `crates/zyme-deck/src/card/{smieer,fracture,lift,etch}.rs`, `card.rs`, `card/reveal.rs`, `registry.rs`, `faces.rs`, `studio.rs`, `main.rs`, `ui/app.slint`, `tests/pool.rs`, `tests/registry.rs`, `tests.rs`, `editor/tests.rs`, `faces/{smieer,fracture,lift,etch}.png`, `docs/deck/{session,editor}.md`, `Cargo.toml`; `apps/deck.md`; `components.md`; `Cargo.lock`.
+
+## [331] #575 — Deck: Closer and Reverberate (29 November 2026)
+
+**What.** Closer (a 4 : 5 frame laid over the piece, committed to Zyme Draw's crop, the round held open on it for Continue) and Reverberate (the cut-out subject laid as `brushCore.js`'s impressions along each stroke) are built as Zyme Draw has them, with their faces. The house deck is now Zyme Draw's whole 20 cards.
+
+**Where.** `feature/331-deck-closer-reverberate`, via PR #778.
+
+**Choices.**
+- Closer's frame is the canvas's Shape placement laid by the card through a new route Deck opts into (`Canvas::lay_frame` / `lift_frame`, zyme-canvas 0.56.0). It behaves like Fabric's frame rect: corners keep the aspect, there are no edge handles, it stops full size where it last fitted, and a press off it drags nothing out. With nothing laid, Z's and Promise's Shape is unchanged. It is drawn as the canvas draws a placement (frame line, marching ants, square handles, a knob 28 px up), not with Fabric's white 6/4 dashes and a control 40 px up.
+- Closer's crop is Zyme Draw's `commit` arithmetic, run on the worker (`commit_work`, so the dock says "Committing…" for a moment where Zyme Draw's is instant). Up to `CRISP_ZOOM` it reads by Catmull-Rom, the canvas's own enlargement and its nearest to the browser's high-quality smoothing; past it, nearest pixel. Closer offers no Undo (`Card::undoes`), as Zyme Draw's offers none.
+- Reverberate's strokes are laid by Deck into a layer the size of the piece (`Card::strokes` / `Card::stroke`, a `Touch` routed by the studio), because the canvas has no colour stamp tip. The Brush is held only for its ring, `[` `]` and Shift + drag. Each stroke is one `set_layer_pixels` step, so undo and redo use the canvas's history.
+- `mulberry32` and `impressionsFor` are ported bit for bit, and the tests check them against values Node printed from the JS. Each stroke's seed comes from the card's own dice, which the studio's dice seed at the deal (`randomize`). Impressions are drawn bilinear (the browser's default smoothing), source over, at the stroke's opacity.
+- Departures from the issue's text: the crop fills the piece's own size (2400 × 3000) rather than going through `resize_canvas`, and the stamp is Deck's, not a canvas tip (#127's). Tests that used "closer" or "reverberate" as an unbuilt or faceless card now use "fracture" and "splatt". The editor's tests are rebased onto a 20-card house deck, and the whole-session test now works all nine image cards.
+
+**Files.** `crates/zyme-canvas/src/{canvas.rs,canvas/stencils.rs,canvas/tests.rs,shapes.rs}`, `crates/zyme-canvas/Cargo.toml`; `crates/zyme-deck/src/card/{closer.rs,reverberate.rs}` (new), `src/card.rs`, `src/registry.rs`, `src/faces.rs`, `faces/{closer,reverberate}.png` (Zyme Draw's, byte for byte), `src/studio.rs`, `src/tests.rs`, `src/tests/frames.rs` (new), `src/editor/tests.rs`, `docs/deck/session.md`, `Cargo.toml`; `apps/deck.md`, `core/canvas.md`, `components.md`, `Cargo.lock`.
+
+## [330] #574 — Deck: Rails and Char, a port of shatter.js (29 November 2026)
+
+**What:** Rails and Char, Zyme Draw's Stencil family, built in Deck: one picture dealt at random with no grid, read on the worker for its most shattered mask (`shatter`, a port of `shatter.js`), and the mask cut from it as a stencil placed on the graft chassis, Rails in one colour, Char the photo scorched. Each joins the house deck at one copy (18 cards), with its face.
+
+**Where:** `feature/330-deck-rails-char`, via PR #778.
+
+**Choices:**
+- `shatter.js` breaks nothing into pieces. It reads the picture as one alpha mask (ten threshold, band and edge candidates scored by their 4-connected fragments on a 256-wide proxy). So "the fragments" are that mask's islands, and the test holds the scores, the winner and each fragment's bounds and order. The issue's wording suggested geometric shards; there are none.
+- Two hooks on the card trait, `sample` (Zyme Draw's `sampleImages(n)`: pictures dealt with no grid, read on the worker) and `shatters` (the reading done there at the picture's own size, then fitted with it). This needs `Picture::reading` and nothing in `zyme-canvas`.
+- Rails' new colour goes into the stencil's pixels as they stand, with their alpha kept. A stencil already turned or scaled keeps its place, as Fabric's object keeps its transform.
+- Char's scorch is the layer's CSS filter (`saturate()` then `brightness()`), not Zyme Draw's own pixel maths. Deck's Move bakes a turn into the pixels, so scorching again from the photo as dealt would undo the arrangement. The price: CSS greys toward Rec. 709's luma where `scorch` uses Rec. 601's. That's a quarter of the difference at the defaults (8 levels on pure green, about 1 on skin tones) and all of it at Saturation 0. Side by side is the check.
+- Rails and Char go in `registry::BUILT` after Stamp, in Zyme Draw's order. That changed the house deck's count in the editor and deck-line tests (16 → 18), the floor and cap arithmetic in two editor tests, and the "no built card takes N" test, which now expects N wherever a card has a colour.
+
+**Files:** `crates/zyme-deck/src/shatter.rs` (new), `src/card/stencil.rs` (new), `src/card.rs`, `src/card/graft.rs`, `src/studio.rs`, `src/registry.rs`, `src/faces.rs`, `src/lib.rs`, `faces/rails.png`, `faces/char.png`, `src/tests.rs`, `src/tests/registry.rs`, `src/editor/tests.rs`, `docs/deck/session.md`, `Cargo.toml` (0.24.0), `Cargo.lock`, `apps/deck.md`, `components.md`.
+
+## [329] #573 — Deck: Steep's colour wash and Cure (29 November 2026)
+
+**What:** Steep and Cure, Zyme Draw's two washes, built in Deck with its controls, defaults and blends, and in the house deck at one copy each (16 cards). Steep's Dye is the first colour row in the panel: `zyme-app`'s swatch and colour picker, the hex beside it, N on the Keys sheet.
+
+**Where:** `feature/329-deck-steep-cure`, via PR #776.
+
+**Choices:**
+- The blends live in `zyme-deck` (`card::wash`), not `zyme-format` or `zyme-canvas`. Overlay, color and soft light aren't among `Blend`'s five, and Z and Promise match that enum exhaustively. Each wash works out the W3C blend over the flattened piece as Cs′ = (1 − αb)·Cs + αb·B(Cb, Cs). It goes into a layer the piece's normal blend lays down at the influence's opacity, which gives exactly the spec's result, and the commit's flatten bakes it in, as Hue's layer does. The format and canvas are unchanged. A test holds Deck's multiply and screen to the format's own `Blend::Multiply` and `Blend::Screen`, within a byte.
+- Departs from the issue's text. Steep's blends are Zyme Draw's four (`multiply`, `screen`, `overlay`, `color`), not "the existing five". Cure is a layer like Steep's, not a canvas effect.
+- The colour row reuses `zyme-app`'s `ZColourSwatch` (opens) and `ZColourPicker`, as they are, where Zyme Draw has a native colour input. It reads label, swatch, hex, named "N — new hue" on hover. The picker's choice goes through `Input::Colour`, as N's does. Changing the dye or the blend is one undo step (`set_layer_pixels`), as Hue's slider releases are.
+- N shares the grid's Enter row on the Keys sheet ("Enter  N": "Confirm a grid pick; a new hue on any color control."). A row of its own put the sheet 5 px past the window's minimum height.
+- Tests that counted the house deck were moved from 14 to 16: the editor's counts, the custom and lean decks, and the pool's order. The unbuilt card the editor tests carry is now Closer, not Cure. The stash test's commit no longer assumes the next card adds no layer.
+
+**Files:** `crates/zyme-deck/src/card/{wash,steep,cure}.rs` (new), `crates/zyme-deck/src/card.rs`, `registry.rs`, `faces.rs`, `studio.rs`, `main.rs`, `tests.rs`, `editor/tests.rs`, `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/faces/{steep,cure}.png` (Zyme Draw's, byte for byte), `crates/zyme-deck/docs/deck/session.md`, `crates/zyme-deck/Cargo.toml` (0.23.0), `Cargo.lock`, `apps/deck.md`, `components.md`.
+
+## [328] #572 — Deck: Bruise, an HSV brush painted in (29 November 2026)
+
+**What:** Bruise is built: Zyme Draw's `bruise.jsx`, the third reveal brush, painting `hsvFilterString`'s hue, saturation and brightness in from the piece as dealt, each stroke keeping the shift it was pressed with. The canvas's Noise can now reveal an app's recolouring (a `zyme_format::Filter`) in place of its grain, and Bruise joins the house deck at one copy (14 cards) with its face.
+
+**Where:** `feature/328-deck-bruise`, via PR #775.
+
+**Choices:**
+- The HSV brush is carried by Noise, not a thirteenth `Kind`: `Canvas::recolour: Option<Filter>` (beside `grain`), read at the press into `reveal::Effect::Shift(Filter)`, made a tile at a time from the kept source (else the press's pixels) and mixed in as the grain is. A new `Kind` would have forced edits to every exhaustive match in Z and Impress. Unset (the default, Z's and Promise's), Noise is grain exactly as before, and no existing canvas test changed.
+- Z is unchanged. Exposing the brush in Z would take a thirteenth kind with its name, key, settings id, toolbar icon and order, three new sliders on the options bar wired both ways, and Impress's three tool tables. That is more than a small addition, so it's left for its own issue (`core/canvas.md` says what it would take). Departs from the issue's "Z gets it too" and "Z offers the brush".
+- The painted effect is `Filter`'s W3C maths (Hue's since [433]), not `Effect::Hsv`, which departs from the issue's text. Bruise shares `card::hue::hsv_sliders` with Hue, as Zyme Draw's `HsvSliders` is shared.
+- `randomize` reproduces `Math.round(Math.random() * 40) - 20` exactly (whole degrees, ±20 drawn half as often), not a uniform `i32` range. Each deal (`Brush::opened`) and each commit or cleanup (`reveal::let_go`) clears the recolouring, so a Dust after a Bruise lays grain.
+- A run of one colour is filtered once (`reveal::shifted`), because `Filter::filter` works its matrices out on every call and `zyme-format` stays untouched.
+
+**Files:** `crates/zyme-canvas/src/{canvas.rs, canvas/tests.rs, reveal.rs}`, `crates/zyme-canvas/Cargo.toml` (0.55.0); `crates/zyme-deck/src/card/bruise.rs` (new), `src/{card.rs, card/hue.rs, card/reveal.rs, registry.rs, faces.rs, tests.rs, tests/registry.rs, editor/tests.rs}`, `faces/bruise.png` (Zyme Draw's, byte for byte, 446 KB), `docs/deck/session.md`, `Cargo.toml` (0.22.0); `Cargo.lock`; `apps/deck.md`, `core/canvas.md`, `components.md`.
+
+## [431] #752 — Deck: arranging keys (29 November 2026)
+
+**What:** Zyme Draw's arranging keys in Deck (G-40): with a picture on Arrange, the arrows nudge it 1 px (10 with Shift), `,` `.` turn it 1° (15°), `-` `=` scale it 2% (10%), each press one undo step, and an Arranging row on the Keys sheet. `zyme-canvas` gains `nudge`, `rotate_by` and `scale_by` on the current layer; Z and Promise bind nothing new.
+
+**Where:** `feature/431-deck-arranging-keys`, via PR #775.
+
+**Choices:**
+- **Units and pivot follow `sessionBindings.js`.** Fabric's `left`/`top` are on Zyme Draw's 800 × 1000 working proxy, so a nudge is 3 master pixels (30 with Shift). Turns and scales go about the picture's centre (`originX: 'center'`). Scale multiplies as `scaleX *= f` does (× 0.98 / × 1.02, × 0.9 / × 1.1), so down then up doesn't land exactly where it started, as in Zyme Draw. The turn and the scale go through a turn's own commit, from the kept pose, so neither compounds blur.
+- **When they apply, where the JS and the issue differ, the JS wins.** The keys apply where Zyme Draw's `arranging` does: a placement or a graft card on Arrange, its pictures landed, never with Erase or Restore in hand. With no picture picked (Esc, or a click off every picture), `transformArrangeTarget` falls back to the topmost interactive object, so Deck's keys reach the topmost placed picture and leave its handles away. The brief read "arrangeable" as a picture picked, so this differs from it.
+- **Undo: each press is one step.** Zyme Draw's undo reaches strokes only, so there a key press is in no history at all. Deck's history takes a dragged move or turn as one step, so a key press is one step too, and Ctrl+Z takes back the last key and then the drag before it, as Photoshop's nudges do. A held key's repeats are a step each and are not merged into one.
+- **The sheet fits by sharing rows, as W E R already do.** Zyme Draw's four Arranging rows came to 71 px past the window's minimum height (the sheet doesn't scroll, at 22 px a row). Arranging's three key rows are now one ("Nudge 1px (10 with Shift); rotate 1° (15°); scale 2% (10%)."), X shares H's row and 0 shares Ctrl + scroll's, their words Zyme Draw's joined.
+- **The key table lives in Deck (`main.rs`'s `arranging`), not `keys.rs`.** The amounts are Zyme Draw's opinion. Adding `CanvasKey` variants would break the exhaustive matches in Z and Promise. Shift's characters (`<` `>`, `_` `+`) are matched too, because Zyme Draw matches the physical key.
+
+**Files:** `crates/zyme-canvas/src/canvas/poses.rs`, `crates/zyme-canvas/src/canvas/tests.rs`, `crates/zyme-canvas/Cargo.toml`, `crates/zyme-deck/src/main.rs`, `crates/zyme-deck/src/studio.rs`, `crates/zyme-deck/src/tests.rs`, `crates/zyme-deck/docs/deck/session.md`, `crates/zyme-deck/Cargo.toml`, `apps/deck.md`, `core/canvas.md`, `components.md`, `Cargo.lock`
+
+## [438] #759 — Deck: the card trait gains the rest of Zyme Draw's registry (28 November 2026)
+
+**What.** Deck's `Card` trait and the studio now carry the rest of Zyme Draw's registry: a round held open on the commit's result with Continue on the canvas (and a slow commit's work on the worker, with its wait line), `randomize`, the colour seed with N, the card's own keys ahead of the shared ones, a mask brush with no Arrange and the brush block alone, and camera commands (`Camera::focus`, `set_zoom_bounds` in `zyme-canvas`). Each is proved by a test card in `src/tests/registry.rs`. No card is built on them, and the house deck and every built card behave as before.
+
+**Where.** `feature/438-deck-card-trait`, via PR #775.
+
+**Choices.**
+- Test cards reach the studio through the kit: `Kit::cards` is the registry (`registry::card` by default), and a test swaps in its own card for the image cards' ids. That way the real deal, commit and restart paths run, and no test-only method goes onto `Studio`.
+- I took the review's wait line literally: an async commit is `Card::commit_work` (a boxed job for the worker, `Work::Card`) plus `landed`. While it runs the deck says "Committing…", and its answer is dropped by ticket on a restart, as Deck's other worker answers are. No built card uses it, so their commits stay synchronous.
+- The colour control is the trait methods `colour` and `seed_colour`, with `Input::Colour` for N. There is no colour row or picker: Steep, Rails and Etch bring the picker when they're built. The seed and `randomize` are drawn from a studio RNG seeded with the session, so tests replay them.
+- Card keys are declarative (`Card::hotkeys` returns what the card takes right now). This keeps `dispatch` pure, and a key the card would pass along is simply not listed. The Keys-sheet test still plays the house deck and holds every key to the sheet, but a `Hotkey` with `sheet: false` is exempt (one Zyme Draw's own sheet leaves out: Gwarp's G, Lift's Esc). Etch's `[ ]` and Enter, and N, join the sheet with the first built card that binds them.
+- The camera's default band comes back in `card::reopen` (every commit's flatten, the restart's ground) and at each deal, matching Zyme Draw's re-fit at each change of phase. `Camera::focus` isn't held to the band but keeps the soft clamp.
+
+**Files.** `crates/zyme-canvas/src/camera.rs`, `crates/zyme-canvas/Cargo.toml` (0.53.0); `crates/zyme-deck/src/card.rs`, `src/card/graft.rs`, `src/card/reveal.rs`, `src/registry.rs`, `src/studio.rs`, `src/main.rs`, `src/tests.rs`, `src/tests/registry.rs` (new), `ui/app.slint`, `Cargo.toml` (0.20.0); `apps/deck.md`, `core/canvas.md`, `components.md`, `Cargo.lock`.
+
+## [428] #749 — Deck: placement's layers list, single-click pick, and the brush on the picture under it (28 November 2026)
+
+**What:** Zyme Draw's placement layers list (a row per placed picture, topmost first, thumbnail and file name, dragged to restack), one click picking a placed picture and dragging it in the same press, the mask brush on the topmost picture its circle touches (a stroke begun off them going to the first it reaches), and two pictures landing centred as a pair, 108 master px apart. Deck 0.19.0.
+
+**Where:** `feature/428-deck-placement`, via PR #772.
+
+**Choices:**
+- All of it from Deck's side, nothing added to `zyme-canvas`: `Studio::press` / `moved` / `release` pick the picture (`graft::under`, Zyme Draw's `resolveTarget`) before the press reaches the canvas, and the window's move goes through the studio so a deferred mask stroke can attach mid-drag. The double-click handler is gone. [430]'s Esc workaround (the studio puts Move down) stays: the canvas still has no public way to hide Move's handles, and a click off every picture now uses the same route.
+- Move's press order: the current picture's handles, then the topmost picture whose bounds hold the press, then the turn just outside a corner, then deselect. Fabric's controls come first, and the turn zone gives way to a picture under it. A turned picture is its turned pixels' bounds, where Fabric uses its own rotated rectangle.
+- The JS beats the issue on the thumbnail: in `editor.css`, `.layer-row img` (28 px, `cover`, surface-2) outranks `.layer-thumb` (32 px, checker), so Deck draws 28 px cropped on the well with no checker. The 44 px is only `layerThumbUrl`'s box, and the list sits after the stash's tone, as `DeckPanel.jsx` has it.
+- The drag is a `TouchArea` over the rows (the dragged row dimmed, the drop target lit), and the panel's `Flickable` scrolls by the wheel only (`mouse-drag-pan-enabled: false`, as Zyme Draw's `panel-scroll` is CSS overflow), so a vertical drag on the list or a slider never scrolls the panel.
+- `--screenshot … --both` places both of the opening's pictures, to see the list. The restack uses `Canvas::arrange`, one undo step per place moved, and the picture being arranged stays current.
+
+**Files:** `crates/zyme-deck/src/{card.rs, card/graft.rs, studio.rs, main.rs, tests.rs}`, `crates/zyme-deck/ui/app.slint`, `crates/zyme-deck/docs/deck/index.md`, `crates/zyme-deck/Cargo.toml`, `Cargo.lock`, `apps/deck.md`, `components.md`
+
+## [435] #756 — Deck: the guide inside a session, opening itself the first time (28 November 2026)
+
+**What:** The header's `guide` now opens a new Docs page, `deck/session`, which carries Zyme Draw's session guide in Deck's name. A first session opens it by itself and so does a first visit to the deck editor (`deck/editor`), once per machine. "Seen" is kept in `deck.json`'s `guide_seen` (0.18.0).
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #772, branch `fix/435-deck-session-guide`.
+
+**Choices:**
+- The behaviour follows `GuideSheet.jsx`:
+  - The opening page never opens its page by itself.
+  - A page counts as seen once Docs is started on it, whether by itself or from its link.
+  - The keys are Zyme Draw's page ids (`session`, `deckEditor`).
+  - With no settings file, or one that can't be read, every page counts as seen, as Zyme Draw errs quiet without storage. A file not yet written has seen nothing.
+- How the pages split:
+  - `deck/session` holds `uiText.json`'s six session sections, with what Deck has built folded in: the opening grid, the stash's page, the export and the Plinth under the arc, plus a "Cards that work the piece" section Zyme Draw's sheet doesn't have. Splatt, the Transfers and unbuilt cards are left out.
+  - `deck/index` shrinks to the way in to the three pages and `--deal`, so nothing is said twice.
+- Docs is started through one seam, `start_docs` in `main.rs`. The tests swap it under `cfg(test)` for a recorder, so no test ever starts a program, the existing guide links included. `--screenshot` sets `Studio::greet` off: it opens nothing by itself and writes no seen flags.
+- G-48 needed no change to the words. Zyme Draw's subtitle "Choose your folders" is uppercased by its `.setup .muted` CSS, so Deck's "CHOOSE YOUR FOLDERS" already matches. "How Deck works: the guide" is Zyme Draw's "How Zyme works: the guide" with the app's own name. `ui/app.slint` is untouched.
+- The editor's greeting also fires when Begin turns a deck back to the editor, because Zyme Draw's `DeckEditor` mounts the same way. If Docs can't be started, the room says so where it says what went wrong: the editor's error line, or the notice.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `src/guide.rs` (new, with its test), `src/{lib,studio,main,tests}.rs`, `docs/deck/{session (new),index,opening,editor}.md`), `Cargo.lock` (the one version line), `apps/deck.md`, `components.md`
+
+## [429] #750 — Deck: the deck overlay and card zoom (28 November 2026)
+
+**What:** Zyme Draw's deck overlay (`HistoryOverlay`: spent in sequence with the card in hand dimmed, what remains in no order with ×count chips and no Codas, its three end states), opened by the header's `deck` and the nothing-in-hand panel's View the deck, and its card zoom (`CardZoom`) from the six places Zyme Draw allows, with the text face for a card with no art (0.17.0, over [430]'s 0.16.0 and [426]'s 0.14.0, merged in).
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #772, branch `feature/429-deck-overlay-zoom`.
+
+**Choices:**
+- The zoom's face is decoded on demand at the face's own 745 px and the one open image kept while it's up (3.1 MB), not kept beside the 300 px faces (46 MB for all fifteen). The overlay is a solid `Theme.ground` sheet on `Theme.scrim`, Desktop language v0 chrome around Zyme Draw's tiles, words and sizes.
+- The JS wins over the issue in three places: the overlay's tiles and the pool's faces wear each design's first face and open at it (Zyme Draw passes no variant there); Skim's turned card and Delay's token don't open larger; the pool's faces go to Zyme Draw's 38 px icon (G-52), from 48 × 67.
+- The overlay and a zoom are modal as the Keys sheet is: the dispatcher swallows every key behind them, Shift+R included (Zyme Draw's capture-phase listeners stop it reaching the keymap), and Esc closes the topmost only (zoom, then overlay or sheet). The stash's notice keeps [426]'s page and its one card in the panel, which opens larger.
+- What a faceless card is (and its tint) comes from its id everywhere (`faces::text_face`); Zyme Draw passes it per call, so its overlay calls a remaining Stash Return "modification". The pool's 38 px icons keep the name and tint and drop the kind line. "Only the Coda remains." is read off `codas_shuffled` (once in, a Coda always stays in the deck), so `deck` gains no accessor.
+- No `zoom-in` cursor in Slint: a face that opens shows the pointer hand, lights its edge and is named "View larger" on hover in [430]'s form (over the face's top; above the pool's small icons). `--screenshot` gains `--open deck|zoom|deck-zoom`.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `ui/app.slint`, `src/{studio,main,faces,tests}.rs` with `the_deck_overlay_lists_what_is_spent_and_what_remains`, `a_face_opens_larger_from_each_place_and_closes`, `a_card_with_no_face_says_what_it_is`, `docs/deck/{index,editor}.md`), `Cargo.lock` (the one version line), `apps/deck.md`, `components.md`
+
+## [430] #751 — Deck: the missing keys, hover names, and the Keys sheet (28 November 2026)
+
+**What.** Deck takes Zyme Draw's missing keys (Shift+R restarts with the same deck from anywhere in a session, X swaps Erase and Restore, Esc deselects), opens the Keys sheet from the header's `keys`, held against the dispatcher by a test, and names its controls on hover with their keys, so the standing "— Enter" line under the deck is gone.
+
+**Where.** `feature/430-deck-keys-sheet`, via PR #772.
+
+**Choices.**
+- Shift+R during an export or a cutout restarts at once, as Zyme Draw's `handleRestart` does, and cuts nothing short: the worker runs on and the export is written whole, while its answer, asked under the old ticket, is dropped. Zyme Draw's late export answer lands in its new session; Deck's doesn't.
+- Esc's "deselect" puts Move down (Move's handles away, no press taken) through the studio, as nothing in hand does, because `zyme-canvas` has no public way to hide the handles and this issue doesn't touch it. A double-click picks a picture again, and so do the card's next key or mode (the canvas's own [129] rule for taking Move up).
+- `ZKeysSheet` is one list that doesn't scroll, so each of `uiText.json`'s section titles is a row of its own, with its keys column empty. To fit the window at its minimum size (761 × 523), Always's keys come first under KEYS with no title of their own, and W, E and R share one row. The words are Zyme Draw's, trimmed clause by clause to what Deck binds (S, a copy in hand's Esc, Etch's keys and N are out; Arranging comes with [431]). "Cmd/Ctrl" is written `zyme_canvas::keys::MOD` (Ctrl here, Cmd on a Mac). The issue says "five sections", but Deck binds no arranging key yet, so the sheet shows four.
+- Hover names reuse the mode row's label ([432]), now a `HoverName` component in Deck's `app.slint`. Nothing is added to `zyme-app`. A slider's tip comes from `Control::tip` (Size and Softness, keyed on the brush block's keys), so the `Control` enum is unchanged for the parallel [426]. The deck's tip shows even while the deck can't be drawn, so its touch area stays enabled and a press does nothing then. Searcher's "Take it" is drawn over the face's top, so the first row's tip isn't clipped by the page's scroll.
+- The dispatcher now passes a card only the letters Zyme Draw's brush grammar binds (W, E, R, X, H), so every key it takes can be checked against the sheet.
+
+**Files.** `crates/zyme-deck/src/main.rs`, `src/studio.rs`, `src/card.rs`, `src/card/graft.rs`, `src/card/reveal.rs`, `src/tests.rs`, `ui/app.slint`, `docs/deck/index.md`, `Cargo.toml` (0.16.0), `Cargo.lock`, `apps/deck.md`, `components.md`.
+
+## [426] #747 — Deck: the stash's return, its preview page and tone sliders (28 November 2026)
+
+**What:** Drawing the Stash Return now covers the canvas with Zyme Draw's `StashReturnPreview`. The page shows the stashed picture whole, with "Bring it in" on the page and click-only, and the panel lays the card face up with no dock. The stash's placement gains Zyme Draw's Hue (−180…180°) and Saturation (0…200%) as the picture's CSS filter, kept at the commit (Deck 0.14.0).
+
+**Where:** `feature/426-deck-stash-return` via PR #768.
+
+**Choices:**
+- The studio builds the page for `Phase::StashReturnNotice` itself (`stash_page`, `card::Body::Picture`) instead of giving the notice a hand. This matches Zyme Draw, where the preview is a phase view and not a card's overlay. The stash is read on the worker as its card is drawn, so the page can show it, and Bring it in begins the placement with the picture already read.
+- Click-only, as the JS says ("Enter has no binding in this phase"). Enter and Esc do nothing on the page. The panel loses its "Bring it in" row: the page owns the action and the panel only reports. Where the issue and the JS differ, I followed the JS.
+- The picture is contained in the page and never shown larger than itself, with a 2 px edge, following `.stash-preview`'s `object-fit: contain` and max sizes.
+- The tone is `Filter { hue_rotate, saturate }` through `Piece::filter_layer`, which is `Editor.jsx`'s `hue-rotate() saturate()`. I used it instead of the issue's `Adjust`, so Saturation is `saturate()`'s own percent and needs no mapping. It sits under the brush, as `stash-tone` does, and resets to 0° / 100% at each return.
+- A release is one undo step, the same as Ghost's sliders.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `ui/app.slint`, `src/{card,studio,main,tests}.rs`, `src/card/graft.rs`, `docs/deck/index.md`), `Cargo.lock` (the one version line), `apps/deck.md`, `components.md`
+
+## [436] #757 — Deck: small parity (square grid tiles, three-row grids, the input caret, the export's name) (28 November 2026)
+
+**What:** Deck's grids are Zyme Draw's `.grid-thumbs` (square tiles 8 px apart, cropped to fill, the grid centred) with `gridShape`'s three rows from 9 pictures. The opening page puts the caret in the input folder whenever it shows. The Coda writes `composition_YYYYMMDD_HHMMSS.png` in local time (0.13.0).
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #768, branch `fix/436-deck-small-parity`.
+
+**Choices:**
+- Local time comes from `chrono::Local`. `chrono` is already a workspace dependency (with `clock`) and is already in Deck's tree through Slint, and Settings, Files and the shell read local time the same way. So the only change to `Cargo.lock` is one dependency line on `zyme-deck`, and no crate is added.
+- Deck writes the export itself (`studio::Export`) instead of using `zyme_canvas::export::Job`, whose `<name>-<stamp>.png` can't produce Zyme Draw's underscore. It reuses that module's `encode`, plus `zyme_io::unclaimed` and `write_whole`. `zyme-io` and `zyme-canvas` are unchanged.
+- This is the one place where the JS isn't followed. A name already taken in the same second becomes `…-2.png`, where Zyme Draw's `fs.writeFile` would overwrite a finished piece.
+- The caret goes at the end of the path with nothing selected, as Chromium leaves a React-filled input on `autoFocus`. It is put there by the page's `init`, so it lands both at launch and on "← setup".
+- The tile's picture fills to just inside its border (Zyme Draw's `overflow: hidden`), with the place/stash border colours unchanged. The opening keeps its fixed 6 × 4. Only card grids take `gridShape`, as the JS does.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `src/studio.rs`, `ui/app.slint`, `src/tests.rs`: `a_grid_of_twelve_lays_out_in_three_rows`, `the_input_folder_has_the_caret_when_the_page_shows`, `a_finished_piece_is_written_under_zyme_draws_name`, `docs/deck/{index,opening}.md`), `Cargo.lock`, `apps/deck.md`, `components.md`
+
+## [433] #754 — Deck: colour controls as Zyme Draw's (28 November 2026)
+
+**What:** Ghost and Stain's Brightness and Contrast (25…200%, from 100) and Hue's Hue, Saturation (0…200%), Brightness (25…200%) and Influence are Zyme Draw's, multiplying as CSS's `brightness()`, `contrast()`, `saturate()` and `hue-rotate()` do. `zyme-format` carries them as a new optional per-layer `filter`, so the `.zyme` version stays 1 and existing files mean what they meant.
+
+**Where:** `feature/433-deck-colour-controls`, via PR #768.
+
+**Choices:**
+- The multiplying forms are a new optional `filter` entry on a layer of pixels (`LayerProps::filter`: `hue_rotate`, `saturate`, `brightness`, `contrast`, each left out at "no change"), applied after the layer's Adjust, not new fields in `Adjust` or `Effect::Hsv`: both are built field by field in Z, Promise, Impress and the existing tests, so adding a field there would change them. No format-version change: an old reader skips the entry and shows the layer unfiltered.
+- Hue is no longer an HSV adjustment layer. As Zyme Draw's `hue.jsx`, the piece is flattened into a layer over itself carrying the filter, its opacity the influence; that also means no new `Effect` type, which Z's, Promise's and Impress's effect panels would have had to learn. Where this and the issue disagree, the JS wins: the issue's "Saturation 0…200%" is CSS's `saturate()` matrix, not HSL saturation, and Hue's hue is CSS's `hue-rotate()` matrix too, so both changed maths, not just range.
+- The order is Zyme Draw's: `hue-rotate`, `saturate`, `brightness`, `contrast` (`hsvFilterString`, `drawFiltered`), each function held to 0…1 before the next, in sRGB values on the colour without its alpha, rounded once at the end, as the W3C spec and a canvas `filter` give.
+- Percentages are held to 0…1000 in the format (CSS sets no top; the sliders stop at 200); a value that isn't a number reads as "no change".
+- `zyme-format` 0.13.0 and `zyme-canvas` 0.52.0 (`Filter`, `LayerProps::{is_plain, looks, adjust_pixel}`, `Piece::filter_layer`; the canvas's kept and Move-preview pixels go through the filter too); Deck 0.12.0.
+
+**Files:** `crates/zyme-format/src/{filter.rs,lib.rs,composite.rs}`, `crates/zyme-canvas/src/{piece.rs,canvas.rs,overlay.rs}`, `crates/zyme-deck/src/card/{graft.rs,hue.rs}`, `crates/zyme-deck/docs/deck/index.md`, `apps/deck.md`, `core/file-format.md`, `core/canvas.md`, `components.md`, the three `Cargo.toml`s, `Cargo.lock`.
+
+## [427] #748 — Deck: Searcher's page over the canvas (28 November 2026)
+
+**What:** Searcher now lays Zyme Draw's `SearcherOverlay` over the canvas. Its words are Zyme Draw's, the piece as it stands ("Image Status") sits beside the cards left, and each tile carries a ×count chip and its name. A click chooses a card, a second click puts it back, Esc puts it back too, and the card is taken only on "Continue with chosen card" or Enter. An empty deck says "The deck is empty." This takes Deck to 0.11.0, over [432]'s 0.10.0.
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #763, branch `feature/427-deck-searcher-page`.
+
+**Choices:**
+- **How a card declares a page:** `Card::page(&Session) -> Option<card::Page>`. A page has a title, a hint, a `Body` (`Empty` or `Cards`), two foot lines (nothing chosen, a tile chosen) and a confirm. The studio keeps which tile is chosen, as it keeps a grid's takes, and hands the card the take as `Input::Choose { key: card::PAGE, .. }`. The stash's return ([426]) can add its own body variant to the same page. The choice is stamped with the deal it was made in, so no reset is needed in `take_up` or `deal` (the brush block's ground), and `registry.rs` is untouched.
+- **The picture of the piece:** Zyme Draw's `workUrl`, the last state kept, which is `State`'s 960 px plate.
+- **Where the JS wins over the issue:**
+  - Zyme Draw shows a ×count chip on every tile, ×1 included.
+  - With nothing chosen, Enter is the deck's key. It only draws when there is nothing to take, which is Zyme Draw's empty round.
+- **Deck's own colour:** the chosen tile uses Deck's existing place green (`#5fb56d`, the grid's), not Zyme Draw's `#7da869`.
+- **The old panel picker is gone:** `Control::Cards` and its three-across faces in the panel are removed, and nothing else used them. The panel says only `SearcherTools`' line. The tile's hover name ("Take it") isn't ported, since Deck has no hover names yet.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `src/{card,studio,main,tests}.rs`, `src/card/deckwise.rs`, `ui/app.slint`, `docs/deck/index.md`), `Cargo.lock` (the one version line), `apps/deck.md`, `components.md`
+
+## [432] #753 — Deck: the brush block as Zyme Draw's (28 November 2026)
+
+**What:** Deck's brush block is now Zyme Draw's, one shared block (`reveal::Brush`) for the mask brush and for Blur and Dust. The mode row is `zyme-app` icons named on hover. Blur's Radius comes first, in working pixels. Strength is called Influence on the effects. There is a Soft / Hard switch that H swaps, and every deal or placement opens the brush at Zyme Draw's defaults.
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #764, branch `feature/432-deck-brush-block`.
+
+**Choices:**
+- **Scale rule:** brush Size is screen pixels in both apps, since `brushCore.js` divides the zoom out at the stroke as the canvas does, so Size passes through unscaled. Only Blur's Radius is scaled. The slider shows Zyme Draw's 2–40 (opening at 10), and the canvas gets ×3 (`MASTER_SCALE`), the sigma in master pixels that `blur.jsx`'s `blur(radius × 3)` draws. `GRAIN` is now `MASTER_SCALE`.
+- **Opening values:** Deck sets them from its own side. `Brush::open` writes Zyme Draw's defaults into the canvas's settings in each card's `begin`, so placements, Ghost/Stain/Stamp, Blur and Dust all reset on every deal. The values are 40 px Soft 50% at 100% for the mask, 180 px at 70% with radius 10 for Blur, and 180 px at 15% for Dust. `zyme-canvas`'s defaults for Z and Promise are untouched.
+- **Soft and Hard:** Hard is the canvas's softness 0. Soft at 0% goes to the canvas as 0.001. In Zyme Draw that setting is still its plain soft dab, but the canvas would read 0 as hard. Softness keeps its value while Hard. H works in any mode, Arrange included, as Zyme Draw's `hasHardness` does on a placement.
+- **Where the JS wins over the issue:** the mask brush keeps the name **Strength** with a range of 5–100%, as in `maskControls.jsx`; only the effects say Influence (0–100%). The standing line of keys under the modes is gone, and "Double-click a picture to arrange it" now lives in the docs only, since Zyme Draw has no such line. The icons are Move, Erase and Brush. Soften stays out and goes fourth once the canvas can feather a mask. The hover names are Zyme Draw's ("Arrange — W", "H toggles soft / hard"), drawn just above the button.
+- **Not ported:** X (Erase ↔ Restore), which is listed under "Not yet" in `apps/deck.md`. The panel's own Undo/Redo row stays where it is, pinned under the tools.
+
+**Files:** `crates/zyme-deck/src/card/reveal.rs`, `src/card/graft.rs`, `src/card.rs` (`Choice`), `src/main.rs` (`control_row`), `ui/app.slint` (the modes row), `src/tests.rs`, `docs/deck/index.md`, `Cargo.toml` (0.10.0), `apps/deck.md`, `components.md`, `Cargo.lock`.
+
+## [425] #746 — Deck: the panel and the dock read as Zyme Draw's (28 November 2026)
+
+**What:** Deck's header, panel and dock now follow Zyme Draw's `Editor.jsx`, `DeckPanel.jsx` and `DeckDock.jsx`. That covers the header ("← setup", the ZYME mark, `guide`), THIS ROUND with the card's name, no arc meter, one-shot dock lines (Act II, the Coda, Delay spent) and Delay's token drawn as a card. It also covers Skim turning its card in place, the Coda shown in the panel with no dock, the opening's error states, and Zyme Draw's words throughout (0.8.0, over [434]'s 0.7.0).
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #761, branch `feature/425-deck-panel-dock`.
+
+**Choices:**
+- The header runs across the window, as Zyme Draw's does. The ZYME mark is the cards' back mark at 22 px and sits beside "← setup", which is where Zyme Draw's CSS puts it. The JS wins over the issue's "centre". `guide` opens Docs' `deck/index`. `deck` and `keys` slot in before it with [429] and [430].
+- The JS wins over the issue in three more places:
+  - **Dock:** it is drawn only where Zyme Draw's panel has one: a placement and a round. It is not drawn at the opening, the stash's notice, the Coda's choice or the finished piece.
+  - **Skim:** its turned card goes face down again on Keep, as `skimDockCard` does.
+  - **Wording:** "Input folder is not configured." and "Cannot read input folder: …" are the server's words.
+- The panel is 340 px with 24 px padding, and it fits at the minimum size. Its title, card, name, lines and tools scroll above the pinned dock. The two dock columns are 140 px each. Accepting the Coda and Start a new composition move to one primary button at the panel's foot (`Studio::primary`, the `primary-pressed` callback).
+- The animations are parity-counter turns in the plane, like the existing deal flip:
+  - the Coda flips into the panel (480 ms, Zyme Draw's curve);
+  - the one-shot line slides in (320 ms);
+  - Skim's card turns in place (560 ms, no travel).
+  
+  The one-shot lines are read off what each draw changed (`Studio::arc`) and cleared by the next draw.
+- Two of Zyme Draw's lines have no moment in Deck. "Committing…" never shows because a commit runs at once on the press. "Loading input folder…" never shows because the folder is listed at once. An opening with no pictures opens no grid.
+
+**Files:** `crates/zyme-deck/` (`Cargo.toml`, `ui/app.slint`, `src/{studio,main,registry,tests}.rs`, `src/card/{deckwise,graft}.rs`, `docs/deck/{index,opening}.md`), `Cargo.lock` (the one version line), `apps/deck.md`, `components.md`
+
+## [434] #755 — Deck: Blur and Dust work from the piece as dealt, and Dust's grain at working scale (28 November 2026)
+
+**What:** Both gaps were real (a second Blur blurred the first's blur, up to 30 levels a channel off; a second Dust laid fresh grain over the first's; the grain was one master pixel). `zyme-canvas` 0.51.0 gains an opt-in kept source for Blur and Noise and a grain size; Deck 0.7.0 keeps the piece as dealt at each Blur and Dust card, with Dust's grain a 3 × 3 block of the master, as `brushCore.js` and `dust.jsx`.
+
+**Where:** `burn/2026-11-28-deck-mirror` via PR #760, branch `feature/434-deck-reveal-from-dealt`.
+
+**Choices:**
+- The JS wins over the issue's done-when on partial strength: Zyme Draw's strokes go source-over into one accumulation layer, so two strokes at 70% are one at 91%, not one at 70%. Deck does the same (each stroke mixes the piece as it stands towards the blur or grain of the piece as dealt); at full strength a second stroke changes nothing, which is the issue's test.
+- The route is `Canvas::keep_source` / `drop_source` (an `Arc` copy of the current layer, 28.8 MB at 2400 × 3000, let go by `clear` and `open` too) and `Canvas::grain` (1 by default). A stroke uses the copy only on the layer it was kept from, at the same place and size and off its mask; everywhere else, and in Z and Promise, the press's pixels as before.
+- Dust draws one seed at the keep, so the round has one grain, as Zyme Draw's effect cache does (its Dust params never change); the seed for a stroke without a kept source is drawn only for Noise, so the random draws are as they were.
+- Deck's card keeps the copy in `begin` (called after the commit's reopen) and lets it go, with the grain back to 1, in `commit` and `cleanup`; `studio.rs` is untouched.
+- Bruise ([328]) should use the same route; noted in `core/canvas.md`. The Blur radius's scale against Zyme Draw's (its 10 display px is 30 master px; Deck opens at 20) is left to [432].
+
+**Files:** `crates/zyme-canvas/` (`Cargo.toml`, `src/reveal.rs`, `src/canvas.rs`, `src/canvas/tests.rs`: `a_kept_source_covers_and_doesnt_compound`, `a_kept_source_goes_with_its_piece`, `grain_is_as_many_pixels_across_as_the_app_asks`), `crates/zyme-deck/` (`Cargo.toml`, `src/card/reveal.rs` with `blur_and_dust_work_from_the_piece_as_dealt`, `dust_s_grain_is_three_master_pixels_across`, `docs/deck/index.md`), `Cargo.lock` (two version lines), `apps/deck.md`, `core/canvas.md`, `components.md`
+
 ## [417] #734 — Files: the grid's SIZE slider in the pickers (28 November 2026)
 
 **What:** The open, folder and save dialogs (`zyme-files --pick`, `--pick --folder`, `--save`) show the SIZE slider in their bottom bar in the grid view, same range as browsing (0.37.0). A picker opens at the size browsing left in `files.json` and writes nothing, so a size set in one lasts for that picker only.

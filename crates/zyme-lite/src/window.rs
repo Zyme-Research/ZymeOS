@@ -1,7 +1,8 @@
 //! Zyme Lite's window ([404], `apps/lite.md`): [`Lite`] on screen, its
 //! worker on a thread of its own ([`crate::app::work`]). At open it checks
-//! the engine's files and either goes straight to Start or asks to
-//! download them; Start draws two pictures from the input folder, blends,
+//! that ONNX Runtime loads and the engine's files are in place, and either
+//! goes straight to Start or asks to download them (or says why it can't
+//! run); Start draws two pictures from the input folder, blends,
 //! saves into the output folder and goes again until Stop; Threads is kept
 //! in the session's settings (`zyme_settings::lite`). Its folders are its
 //! own entry in `io.json` (`lite`), followed within a second, as Matte's.
@@ -23,7 +24,7 @@ use futures_core::Stream;
 use image::RgbImage;
 use slint::{ComponentHandle, Rgb8Pixel, SharedPixelBuffer, SharedString};
 use zyme_io::{AppIo, Config};
-use zyme_lite::{Backend, models, threads};
+use zyme_lite::{models, threads};
 use zyme_settings::Store;
 
 use crate::SLUG;
@@ -133,7 +134,6 @@ fn show(app: &App, w: &Window) {
     app.set_heading(heading.into());
     app.set_words(words.into());
     app.set_primary_text(lite.primary_text().into());
-    app.set_secondary_text(if lite.offers_fallback() { "Use candle instead" } else { "" }.into());
     let (name, bytes, fraction) = app::progress_lines(match &lite.phase {
         Phase::Fetching(progress) => progress.as_ref(),
         _ => None,
@@ -150,7 +150,7 @@ fn show(app: &App, w: &Window) {
     app.set_picture_name(lite.last.as_deref().map(pretty).unwrap_or_default().into());
     app.set_threads(lite.threads as f32);
     app.set_threads_note(lite.threads_note(w.default_threads).into());
-    app.set_engine(app::engine_line(lite.engine).into());
+    app.set_engine(lite.engine_line().into());
     let (input, output) = folders(w.io.as_ref());
     app.set_input_folder(input.into());
     app.set_output_folder(output.into());
@@ -222,20 +222,12 @@ pub fn run() -> ExitCode {
 }
 
 fn window() -> Result<(), slint::PlatformError> {
-    // The thread count first, on the main thread, before Qt, the worker or
-    // an engine exist: candle takes its count from RAYON_NUM_THREADS, and
-    // the environment is written here once, while nothing else can read it
-    // ([414]). A Threads changed later reaches candle at the next open;
-    // ONNX Runtime takes it at each load.
+    // The thread count as saved, or this machine's default; ONNX Runtime
+    // takes it at each load, so a change reaches the next Start.
     let settings = Store::open();
     let saved = settings.as_ref().and_then(|store| store.read().ok());
     let chosen = saved.as_ref().and_then(zyme_settings::lite::threads);
     let count = threads::resolve(chosen);
-    threads::hold_candle_to(count);
-    let engine = match saved.as_ref().is_some_and(zyme_settings::lite::uses_candle) {
-        true => Backend::Candle,
-        false => app::default_engine(),
-    };
 
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
     let app = App::new()?;
@@ -245,7 +237,7 @@ fn window() -> Result<(), slint::PlatformError> {
     let most = std::thread::available_parallelism().map_or(8, usize::from).max(count);
     app.set_threads_most(most as f32);
 
-    let mut lite = Lite::new(engine, count);
+    let mut lite = Lite::new(count);
     // Joining adds Lite's entry at the defaults the first time (~/Zyme in,
     // ~/Lite out), and makes its folders.
     let io = match Config::open() {
@@ -303,8 +295,7 @@ fn window() -> Result<(), slint::PlatformError> {
                 }
                 let next = w.lite.heard(event);
                 if next.is_some() {
-                    // Removed: back to the default engine, saved so.
-                    w.save(|settings| zyme_settings::lite::set_uses_candle(settings, false));
+                    // Removed: nothing left to show.
                     app.set_has_picture(false);
                 }
                 w.send(next);
@@ -318,15 +309,6 @@ fn window() -> Result<(), slint::PlatformError> {
         let job = w.lite.download();
         w.send(job);
         app.set_licence(-1);
-        show(app, &w);
-    }));
-    app.on_secondary(on(&app, &shared, |app, shared| {
-        let mut w = shared.borrow_mut();
-        let job = w.lite.take_fallback();
-        if job.is_some() {
-            w.save(|settings| zyme_settings::lite::set_uses_candle(settings, true));
-        }
-        w.send(job);
         show(app, &w);
     }));
     app.on_stop_download(on(&app, &shared, |app, shared| {
@@ -450,7 +432,7 @@ mod tests {
     fn nothing_is_cut_off_at_the_minimum_size() {
         i_slint_backend_testing::init_no_event_loop();
         let app = App::new().expect("window");
-        let mut w = window_for(Lite::new(Backend::Ort, 4));
+        let mut w = window_for(Lite::new(4));
         show(&app, &w);
         assert_eq!(app.get_phase(), 0);
         zyme_app::testing::assert_fits_at_minimum(&app);
@@ -486,8 +468,18 @@ mod tests {
         };
         w.lite.heard(Event::Fetched(Err(refused)));
         show(&app, &w);
-        assert_eq!((app.get_phase(), app.get_secondary_text().as_str()), (3, "Use candle instead"));
+        assert_eq!(app.get_phase(), 3);
         zyme_app::testing::assert_fits_at_minimum(&app);
+        // Without ONNX Runtime: the whole reason under ENGINE, and still whole.
+        w.lite.heard(Event::Runtime(Err(
+            "ONNX Runtime can't be loaded (libonnxruntime.so.1: cannot open shared object file: No such file or \
+             directory; libonnxruntime.so: cannot open shared object file: No such file or directory)"
+                .into(),
+        )));
+        show(&app, &w);
+        assert!(app.get_engine().contains("can't be loaded"));
+        zyme_app::testing::assert_fits_at_minimum(&app);
+        w.lite.heard(Event::Runtime(Ok(())));
         w.lite.heard(Event::Checked(Ok(OnDisk::default())));
         w.lite.phase = Phase::Ready;
         w.lite.status = "Saved a picture with a very long name that runs past the top bar and then some more".into();

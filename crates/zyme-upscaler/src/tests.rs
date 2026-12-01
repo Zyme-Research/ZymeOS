@@ -1,6 +1,7 @@
 //! The library: tiling against the untiled result, the 2× path, the
 //! denoise mix, the model's pins, alpha, and the real model against
-//! PyTorch's own output (`tests/`, written by `tools/convert.py`).
+//! PyTorch's own output (`tests/`, written by `tools/convert.py`) on ONNX
+//! Runtime, where its library loads.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,12 +9,12 @@ use std::sync::Mutex;
 
 use image::imageops::{self, FilterType};
 use image::{Rgba, RgbaImage};
-use tract_onnx::pb::{GraphProto, ModelProto, TensorProto, tensor_proto::DataType};
 
 use crate::model::{self, FILES};
 use crate::net::PLANES;
+use crate::onnx::{self, write};
 use crate::tile::{self, CONTEXT};
-use crate::{Engine, Error, Network, Options, Scale, Upscaler, choose};
+use crate::{Error, Network, Options, Scale, Upscaler};
 
 fn models() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("models")
@@ -109,28 +110,6 @@ fn a_tiled_picture_is_the_untiled_one() {
 }
 
 #[test]
-fn a_square_power_of_two_is_split_for_an_engine_that_asks() {
-    struct Splits(Local);
-    impl Network for Splits {
-        fn features(&self, input: Vec<f32>, height: usize, width: usize) -> Result<Vec<f32>, Error> {
-            self.0.features(input, height, width)
-        }
-        fn avoids_square_powers(&self) -> bool {
-            true
-        }
-    }
-    let image = picture(256, 256);
-    let plain = Local::new();
-    let whole = tile::upscale(&plain, &image, Scale::X2, 512).expect("whole");
-    assert_eq!(*plain.sizes.lock().expect("sizes"), HashSet::from([(256, 256)]));
-    let split = Splits(Local::new());
-    let halves = tile::upscale(&split, &image, Scale::X2, 512).expect("in halves");
-    let tall = (128 + 2 * CONTEXT) as usize;
-    assert_eq!(*split.0.sizes.lock().expect("sizes"), HashSet::from([(tall, 256)]));
-    assert_eq!(largest_difference(&whole, &halves), 0);
-}
-
-#[test]
 fn too_little_context_would_show_the_seams() {
     // The check above is worth something: a stand-in that reaches past
     // CONTEXT does differ when tiled.
@@ -193,47 +172,36 @@ fn the_tile_follows_the_memory() {
     assert_eq!(*net.sizes.lock().expect("sizes"), HashSet::from([(side, side)]));
 }
 
-/// A one-initializer model, its values as raw f32s.
-fn proto(name: &str, values: &[f32]) -> ModelProto {
-    let tensor = TensorProto {
-        name: name.to_owned(),
-        dims: vec![values.len() as i64],
-        data_type: DataType::Float as i32,
-        raw_data: values.iter().flat_map(|value| value.to_le_bytes()).collect(),
-        ..TensorProto::default()
-    };
-    ModelProto {
-        graph: Some(GraphProto { initializer: vec![tensor], ..GraphProto::default() }),
-        ..ModelProto::default()
-    }
-}
-
-fn values(proto: &ModelProto, index: usize) -> Vec<f32> {
-    let tensor = &proto.graph.as_ref().expect("a graph").initializer[index];
-    tensor.raw_data.as_chunks::<4>().0.iter().map(|&bytes| f32::from_le_bytes(bytes)).collect()
+/// The values of the `index`th weight of the model in `bytes`.
+fn values(bytes: &[u8], index: usize) -> Vec<f32> {
+    let tensor = &onnx::initializers(bytes).expect("read")[index];
+    bytes[tensor.data.clone()].as_chunks::<4>().0.iter().map(|&bytes| f32::from_le_bytes(bytes)).collect()
 }
 
 #[test]
 fn denoise_mixes_the_two_weight_sets() {
-    let mut a = proto("w", &[1.0, 2.0, -4.0]);
-    model::mix(&mut a, &proto("w", &[3.0, 2.0, 4.0]), 0.25).expect("mixed");
+    let model = |name: &str, values: &[f32], raw: bool| write::model(&[write::tensor(name, values, raw)]);
+    let a = model::mix(&model("w", &[1.0, 2.0, -4.0], true), &model("w", &[3.0, 2.0, 4.0], true), 0.25).expect("mixed");
     assert_eq!(values(&a, 0), [2.5, 2.0, 2.0], "0.25 × a + 0.75 × b");
-    // Weights in float_data mix the same, and come out raw.
-    let mut listed = proto("w", &[]);
-    let tensor = &mut listed.graph.as_mut().expect("a graph").initializer[0];
-    tensor.float_data = vec![1.0, 2.0, -4.0];
-    tensor.dims = vec![3];
-    model::mix(&mut listed, &proto("w", &[3.0, 2.0, 4.0]), 0.5).expect("mixed");
+    // Weights in float_data mix the same, in place.
+    let listed =
+        model::mix(&model("w", &[1.0, 2.0, -4.0], false), &model("w", &[3.0, 2.0, 4.0], false), 0.5).expect("mixed");
     assert_eq!(values(&listed, 0), [2.0, 2.0, 0.0]);
     // Two graphs that aren't the same are refused.
-    assert!(model::mix(&mut proto("w", &[1.0]), &proto("v", &[1.0]), 0.5).is_err());
-    assert!(model::mix(&mut proto("w", &[1.0]), &proto("w", &[1.0, 2.0]), 0.5).is_err());
+    assert!(model::mix(&model("w", &[1.0], true), &model("v", &[1.0], true), 0.5).is_err());
+    assert!(model::mix(&model("w", &[1.0], true), &model("w", &[1.0, 2.0], true), 0.5).is_err());
+    assert!(model::mix(&model("w", &[1.0], true), &model("w", &[1.0], false), 0.5).is_err());
+    // Two weights in one graph: each mixed, nothing else in the file moved.
+    let two = |x: f32| write::model(&[write::tensor("w", &[x, x], true), write::tensor("b", &[x], false)]);
+    let mixed = model::mix(&two(1.0), &two(3.0), 0.5).expect("mixed");
+    assert_eq!((values(&mixed, 0), values(&mixed, 1)), (vec![2.0, 2.0], vec![2.0]));
+    assert_eq!(mixed.len(), two(1.0).len());
 
     // The real files: either end is one file alone, between is the mix.
     let strong = model::mixed(&models(), 1.0).expect("x4v3");
     let weak = model::mixed(&models(), 0.0).expect("wdn");
     let half = model::mixed(&models(), 0.5).expect("mixed");
-    let count = half.graph.as_ref().expect("a graph").initializer.len();
+    let count = onnx::initializers(&half).expect("read").len();
     assert_eq!(count, 101, "34 convolutions' weights and biases, 33 PReLUs");
     for index in [0, 50, count - 1] {
         let (s, w, h) = (values(&strong, index), values(&weak, index), values(&half, index));
@@ -242,6 +210,15 @@ fn denoise_mixes_the_two_weight_sets() {
             assert!((0.5 * s + 0.5 * w - h).abs() <= 1e-6);
         }
     }
+    // Everything but the weights is the strong file's, byte for byte.
+    assert_eq!(half.len(), strong.len());
+    let mut weight = vec![false; strong.len()];
+    for tensor in onnx::initializers(&strong).expect("read") {
+        weight[tensor.data].fill(true);
+    }
+    let outside =
+        |bytes: &[u8]| -> Vec<u8> { bytes.iter().zip(&weight).filter(|(_, w)| !**w).map(|(b, _)| *b).collect() };
+    assert_eq!(outside(&half), outside(&strong));
 }
 
 #[test]
@@ -258,14 +235,27 @@ fn a_model_file_that_isnt_pinned_isnt_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The real model on ONNX Runtime at `options`, or `None` (said on
+/// stderr) where its library can't be loaded: CI has none, and the tests
+/// that need it are passed over there.
+fn on_onnx_runtime(options: Options) -> Option<Upscaler> {
+    match Upscaler::open(options) {
+        Ok(upscaler) => Some(upscaler),
+        Err(Error::Unavailable(why)) => {
+            eprintln!("not run: {why}");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
 #[test]
 fn the_model_matches_pytorch() {
     // tools/convert.py's reference: PyTorch's whole SRVGGNetCompact (the
     // shuffle and the residual too) on a 24 × 20 picture, rounded to bytes.
     let input = reference("reference.png");
     for (denoise, expected) in [(1.0, "reference-x4-dn1.png"), (0.5, "reference-x4-dn0.5.png")] {
-        let options = Options { denoise, engine: Some(Engine::Tract), threads: Some(2) };
-        let upscaler = Upscaler::open(options).expect("the model");
+        let Some(upscaler) = on_onnx_runtime(Options { denoise, threads: Some(2) }) else { return };
         let out = upscaler.upscale(&input, Scale::X4, 512).expect("upscaled");
         let difference = largest_difference(&out, &reference(expected));
         assert!(difference <= 1, "denoise {denoise}: off by {difference}");
@@ -274,84 +264,31 @@ fn the_model_matches_pytorch() {
 
 #[test]
 fn the_model_tiled_is_the_model_whole() {
-    let upscaler = Upscaler::open(Options { engine: Some(Engine::Tract), threads: Some(2), ..Options::default() })
-        .expect("the model");
-    let image = picture(112, 24);
-    let whole = upscaler.upscale(&image, Scale::X4, 512).expect("whole");
-    let tiled = upscaler.upscale(&image, Scale::X4, 32).expect("tiled");
-    let difference = largest_difference(&whole, &tiled);
-    assert!(difference <= 1, "off by {difference}: the engine's rounding at most");
-}
-
-/// ONNX Runtime's picture against tract's, where its library loads
-/// (`ORT_DYLIB_PATH`, or `zyme-onnxruntime`); passed over where it doesn't,
-/// so the tests never need it.
-#[test]
-fn onnx_runtime_gives_tracts_picture() {
-    let on = |engine| Upscaler::open(Options { engine: Some(engine), threads: Some(2), ..Options::default() });
-    let ort = match on(Engine::Ort) {
-        Ok(ort) => ort,
-        Err(Error::Engine(reason)) => {
-            eprintln!("ONNX Runtime not here, not compared: {reason}");
-            return;
-        }
-        Err(e) => panic!("{e}"),
-    };
-    assert_eq!(ort.engine(), Engine::Ort);
-    let tract = on(Engine::Tract).expect("the model");
+    let Some(upscaler) = on_onnx_runtime(Options { threads: Some(2), ..Options::default() }) else { return };
     let image = picture(112, 24);
     for scale in [Scale::X2, Scale::X4] {
-        let difference = largest_difference(
-            &ort.upscale(&image, scale, 32).expect("ort"),
-            &tract.upscale(&image, scale, 32).expect("tract"),
-        );
-        assert!(difference <= 1, "{scale:?}: off by {difference}");
+        let whole = upscaler.upscale(&image, scale, 512).expect("whole");
+        let tiled = upscaler.upscale(&image, scale, 32).expect("tiled");
+        let difference = largest_difference(&whole, &tiled);
+        assert!(difference <= 1, "{scale:?}: off by {difference}: the engine's rounding at most");
     }
 }
 
+/// Without ONNX Runtime's library the Upscaler says it can't run here and
+/// why; with it, it loads. Either way, no other engine is tried.
 #[test]
-fn onnx_runtime_is_the_default_and_tract_takes_over_when_it_is_missing() {
-    assert_eq!(Engine::default(), Engine::Ort);
-    assert_eq!(Options::default().engine, None);
-    let missing = |_: &u8| -> Result<&str, Error> { Err(Error::Engine("no libonnxruntime.so.1".into())) };
-    let loads = |_: &u8| -> Result<&str, Error> { Ok("ort") };
-    let tract = |_: u8| "tract";
-
-    // The default: ONNX Runtime when it loads, said as no fall-back.
-    let chosen = choose(None, 0, loads, tract).expect("chosen");
-    assert_eq!((chosen.net, chosen.engine, chosen.fell_back), ("ort", Engine::Ort, None));
-    // Without its library: tract, and why.
-    let chosen = choose(None, 0, missing, tract).expect("chosen");
-    assert_eq!((chosen.net, chosen.engine), ("tract", Engine::Tract));
-    assert_eq!(chosen.fell_back.as_deref(), Some("no libonnxruntime.so.1"));
-    // A model ONNX Runtime refuses is not a missing runtime: no fall-back.
-    let broken = |_: &u8| -> Result<&str, Error> { Err(Error::Model("bad graph".into())) };
-    assert!(matches!(choose(None, 0, broken, tract), Err(Error::Model(_))));
-}
-
-#[test]
-fn an_engine_asked_for_is_the_one_run_or_an_error() {
-    let missing = |_: &u8| -> Result<&str, Error> { Err(Error::Engine("no libonnxruntime.so.1".into())) };
-    let unused = |_: &u8| -> Result<&str, Error> { panic!("ONNX Runtime tried for --engine tract") };
-    let tract = |_: u8| "tract";
-    let chosen = choose(Some(Engine::Tract), 0, unused, tract).expect("chosen");
-    assert_eq!((chosen.net, chosen.engine, chosen.fell_back), ("tract", Engine::Tract, None));
-    let chosen = choose(Some(Engine::Ort), 0, |_: &u8| Ok("ort"), tract).expect("chosen");
-    assert_eq!((chosen.net, chosen.engine), ("ort", Engine::Ort));
-    // --engine ort without its library is refused, never tract.
-    let Err(Error::Engine(reason)) = choose(Some(Engine::Ort), 0, missing, tract) else { panic!("fell back") };
-    assert_eq!(reason, "no libonnxruntime.so.1");
-}
-
-/// Without the `ort` feature the real call says so, and the default runs.
-#[cfg(not(feature = "ort"))]
-#[test]
-fn a_build_without_onnx_runtime_refuses_it_and_falls_back() {
-    let Err(Error::Engine(reason)) = Upscaler::open(Options { engine: Some(Engine::Ort), ..Options::default() }) else {
-        panic!("ran without ONNX Runtime")
-    };
-    assert!(reason.contains("without ONNX Runtime"), "{reason}");
-    let upscaler = Upscaler::open(Options { threads: Some(1), ..Options::default() }).expect("the model");
-    assert_eq!(upscaler.engine(), Engine::Tract);
-    assert!(upscaler.fell_back().is_some_and(|why| why.contains("without ONNX Runtime")));
+fn without_onnx_runtime_it_says_it_cant_run_here() {
+    let opened = Upscaler::open(Options { threads: Some(1), ..Options::default() });
+    match zyme_onnx::available() {
+        Err(_) => {
+            let Err(e) = opened else { panic!("ran without ONNX Runtime") };
+            assert!(matches!(e, Error::Unavailable(_)), "{e}");
+            let said = e.to_string();
+            assert!(said.starts_with("the Upscaler can't run here: ONNX Runtime can't be loaded"), "{said}");
+            assert!(said.contains("zyme-onnxruntime"), "{said}");
+        }
+        Ok(()) => assert!(opened.is_ok()),
+    }
+    let words = Error::Unavailable(zyme_onnx::Unavailable::new("no libonnxruntime.so.1")).to_string();
+    assert!(words.contains("can't run here") && words.contains("no libonnxruntime.so.1"), "{words}");
 }

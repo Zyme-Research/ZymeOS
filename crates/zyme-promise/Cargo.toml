@@ -1,6 +1,6 @@
 [package]
 name = "zyme-promise"
-version = "0.35.2"
+version = "0.36.0"
 description = "Zyme OS Promise: Z's destructive companion, a picture in hand over a ground, with no undo"
 edition.workspace = true
 license.workspace = true
@@ -43,9 +43,11 @@ slint-build.workspace = true
 
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
-# The .desktop file is how the shell's start menu finds it.
+# The .desktop file is how the shell's start menu finds it. Cut out subject
+# runs on ONNX Runtime alone ([459]), its library from zyme-onnxruntime,
+# opened at run time, so $auto can't see it: a hard dependency.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-promise", "usr/bin/", "755"],

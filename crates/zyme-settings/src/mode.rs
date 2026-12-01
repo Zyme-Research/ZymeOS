@@ -9,6 +9,22 @@
 //! `preset` is `"floating"` or `"tiled"`. Nothing saved (no area, no field,
 //! or a word that's neither) is Floating.
 //!
+//! **1.0 ships Floating only ([466]).** Tiled is held back, its code kept,
+//! behind one switch: `"offer_tiled": true` in the same area.
+//!
+//! ```json
+//! "mode": { "preset": "tiled", "offer_tiled": true }
+//! ```
+//!
+//! Off (the default, and no UI turns it on): Settings and Hello offer no
+//! choice of mode, the generated Wayfire config carries no `[simple-tile]`
+//! section, and a saved `"tiled"` starts the session in Floating
+//! ([`Mode::preset`]) while the word stays in the file
+//! ([`Mode::saved`]), so turning the switch on brings it back. On:
+//! everything as [355] made it. The switch is a key in `settings.json`,
+//! not a build-time constant, so Tiled can be tried on a built machine and
+//! its tests run in every build.
+//!
 //! **A mode is whether windows tile, and nothing else.** Floating is the
 //! session as it was: windows float. Tiled loads Wayfire's `simple-tile`
 //! plugin ([`wayfire::generate`](crate::wayfire::generate) adds it to
@@ -73,6 +89,9 @@ pub struct Mode {
     /// `None`, or a word that isn't a preset, is Floating.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<Preset>,
+    /// Whether Tiled is offered at all ([466]); off for 1.0.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub offer_tiled: bool,
 }
 
 impl Mode {
@@ -80,9 +99,24 @@ impl Mode {
         settings.area(AREA)
     }
 
-    /// The mode chosen, Floating until one is.
+    /// The mode in effect: the one chosen, Floating until one is, and
+    /// Floating whatever was chosen while Tiled isn't offered.
     pub fn preset(&self) -> Preset {
+        match self.saved() {
+            Preset::Tiled if !self.offer_tiled => Preset::Floating,
+            preset => preset,
+        }
+    }
+
+    /// The mode as stored, offered or not.
+    pub fn saved(&self) -> Preset {
         self.preset.unwrap_or_default()
+    }
+
+    /// The modes a person may pick: both while Tiled is offered, else
+    /// Floating alone (and then nothing offers a choice).
+    pub fn offered(&self) -> &'static [Preset] {
+        if self.offer_tiled { &Preset::ALL } else { &Preset::ALL[..1] }
     }
 }
 
@@ -96,14 +130,30 @@ mod tests {
         assert_eq!(read("{}"), Preset::Floating);
         assert_eq!(read(r#"{"mode": {}}"#), Preset::Floating);
         assert_eq!(read(r#"{"mode": {"preset": "sideways"}}"#), Preset::Floating);
-        assert_eq!(read(r#"{"mode": {"preset": "tiled"}}"#), Preset::Tiled);
+        assert_eq!(read(r#"{"mode": {"preset": "tiled", "offer_tiled": true}}"#), Preset::Tiled);
+    }
+
+    #[test]
+    fn a_saved_tiled_starts_floating_until_tiled_is_offered() {
+        let settings = Settings::from_json(br#"{"mode": {"preset": "tiled"}}"#).expect("json");
+        let mode = Mode::read(&settings);
+        assert!(!mode.offer_tiled, "off by default");
+        assert_eq!(mode.preset(), Preset::Floating);
+        assert_eq!(mode.saved(), Preset::Tiled, "the word is left alone");
+        assert_eq!(mode.offered(), [Preset::Floating]);
+        let on = Mode { offer_tiled: true, ..mode };
+        assert_eq!(on.preset(), Preset::Tiled);
+        assert_eq!(on.offered(), Preset::ALL);
     }
 
     #[test]
     fn a_choice_is_written_as_its_word() {
         let mut settings = Settings::default();
-        settings.set_area(AREA, &Mode { preset: Some(Preset::Tiled) }).expect("set");
+        settings.set_area(AREA, &Mode { preset: Some(Preset::Tiled), offer_tiled: false }).expect("set");
         assert_eq!(settings.get(AREA, "preset"), Some(&serde_json::json!("tiled")));
+        assert_eq!(settings.get(AREA, "offer_tiled"), None, "the switch off isn't written");
+        settings.set_area(AREA, &Mode { preset: Some(Preset::Tiled), offer_tiled: true }).expect("set");
+        assert_eq!(settings.get(AREA, "offer_tiled"), Some(&serde_json::json!(true)));
         for preset in Preset::ALL {
             assert_eq!(Preset::named(preset.name()), Some(preset));
             assert_eq!(serde_json::to_value(preset).expect("serialise"), serde_json::json!(preset.name()));

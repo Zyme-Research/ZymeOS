@@ -123,8 +123,8 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **Destructive actions never sit on a bare letter.** **Hard-won:** Restart on R was *"too cheap"* for something that destroys the piece and moved to Shift+R. *"It destroys the piece, so it takes two keys."*
 - **Weighty, irreversible choices are click-only**, never Enter, *so a fast double-press can't confirm them* (1addaa8). In Promise: New, which ends the piece and its budgets.
 - **Leave ceremonial moments unbound**, and don't bind keys nobody asked for (digits for strength were proposed and rejected).
-- **Discoverable without a tutorial:** every control's hover names its key ("Blur — B"), and one Keys sheet lists them. The sheet is modal and swallows keys; Esc or a click closes it.
-- *Zyme Draw only:* **the mask grammar** (E erase, R restore, S soften, W arrange, X swap, H hard/soft). *Promise's tools keep their own letters (V, B, N, E, S, W, I).*
+- **Discoverable without a tutorial:** every control's hover names its key ("Blur — B", "Gwarp — G"), and one Keys sheet lists them. The sheet is modal and swallows keys; Esc or a click closes it.
+- *Zyme Draw only:* **the mask grammar** (E erase, R restore, S soften, W arrange, X swap, H hard/soft). *Promise's and Z's tools keep their own letters (V, B, D, E, S, G, I). Amended 30 November 2026 ([470], #822), the author's ruling: Warp, Smudge and Noise became Deck's Gwarp, Smieer and Dust, and their keys followed the names, N and W giving way to D and G ("there are no users, so there are no habits"). In Z, D is Dust on a mask too, and the mask Brush's reset moved to Shift + D (1 December 2026, amending [153]).*
 - *Zyme Draw only:* **arranging keys** (arrows nudge, `,` `.` rotate, `-` `=` scale). *Promise moves layers freely by hand; add these only if layers gain rotation and scale.*
 
 ### 3.5 Commitment and the irreversible

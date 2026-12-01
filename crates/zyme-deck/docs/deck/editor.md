@@ -1,6 +1,6 @@
 # The deck editor
 
-The deck editor builds the deck the next session deals from. **Deck editor**, beside the deck line on [the opening page](deck/opening), opens it; **← back** returns without changing anything, and **Use this deck** returns with the deck you built, which the deck line then names.
+The deck editor builds the deck the next session deals from. **Deck editor**, beside the deck line on [the opening page](deck/opening), opens it; **← back** returns without changing anything, and **Use this deck** returns with the deck you built, which the deck line then names. This page opens by itself the first time you open the editor, and from its **guide** at any time.
 
 ## The count
 
@@ -8,9 +8,9 @@ A deck holds **12 to 20 cards**: twenty so the whole set fits in your head, twel
 
 ## The pool
 
-Every card Deck knows is listed, with its face and what it does. **−** and **+** take a copy out or put one in, up to three of any card. A card with none is dimmed. **Deck card** marks the cards that act on the deck itself: Searcher, Skim and Delay.
+Every card Deck knows is listed, with its face and what it does. Click a face to see it larger, and anywhere (or **Esc**) to put it back. **−** and **+** take a copy out or put one in, up to three of any card. A card with none is dimmed. **Deck card** marks the cards that act on the deck itself: Searcher, Skim and Delay.
 
-A card Deck hasn't built yet is marked **not on this machine**. It can't be added. If a deck holding one is used anyway, **Begin session** sends you back here with a note naming it; take it out, then use the deck.
+Some cards are the pool's alone: the house deck holds none of them, so they're dealt only from a deck you build. Deck deals Deeper, Smieer, Fracture, Gwarp and Subliminal Etch from there. Lift, a clone stamp, is parked: it isn't in the pool, and a saved deck that holds it loads without it.
 
 **House deck**, under Starting points, sets the counts back to the deck Deck deals when nothing is chosen. A deck that matches it exactly is the house deck again.
 

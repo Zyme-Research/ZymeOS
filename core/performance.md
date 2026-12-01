@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [canvas, z, promise, drag-and-drop, app-feel]
-updated: 2026-11-24
+updated: 2026-11-30
 ---
 
 # Performance
@@ -39,6 +39,7 @@ And the tools (#302):
 - **[leaning]** **A brush works only what it reaches, a tile at a time** ([180], `zyme_canvas::tiles`): the layer as the press found it, the reveal's mask and its effect (a blur, a grain) are made per 64 × 64 tile the first time a dab reaches it, never for the whole layer; undo's pixels come from the same tiles at the release. A dab's rows of tiles go to threads in bands, as the flatten's rows do (at most 8, at least 64 K pixels a band, spawned per dab); the falloff is a table. *Threads alone would have left the Surface's 4 cores doing the dev box's 24 cores' work at a third of the speed; the tiles, the table and the slices cut the work itself: Smudge's dabs cost about half as much on one thread, and the press no longer scales with the document.*
 - **[leaning]** **A drag's overlay is composited in Rust into the view's image** ([179], `zyme_canvas::overlay`), not shown as a second Slint `Image` over the canvas: the layers above the moving one, adjustment layers among them, have to apply to it, which only a composite can do, and the view's image is already the one thing handed to Qt each frame. A blur adjustment above is previewed as a blur at the view's pixels (its radius times the zoom), a grain's cells likewise (weakened, under a pixel, as averaging it down would).
 - **[leaning]** **Frames are paced from Qt's own clock** ([178], `zyme_canvas::pace`): a frame waits 16.7 ms after the last began and 6 ms after the last image was handed over, one on its way at a time, so Qt's update (5 ms after the request on X11 and offscreen, the compositor's frame callback on Wayland) paints before the next frame starts. *The Qt backend has no rendering notifier; a binding read at paint time would be one, but rests on Slint's internals.*
+- **[leaning]** **An app's own drag is shown as the canvas's are** ([452], Deck): `Piece::hold_view` holds what's below the current layer flat and shows the layer at the view's pixels through [179]'s overlay until `let_go_view`, which flattens once; `stand_view` puts the app's reduced drawing in the layer meanwhile (Gwarp's third), and with none the layer's filter, adjust and opacity are put on at the view's size each frame (Hue's and Bruise's sliders). Opt-in: an app that never calls it, Z and Promise among them, draws as before, and a gesture's press lets it go. *Rule 4 for drags the canvas doesn't own, without a second way of drawing them.*
 - **[leaning]** Promise and the other canvas apps get the same log by opening it (`zyme_canvas::perf::open_log`); the rows already come from the shared glue.
 
 ## 4. Open questions
@@ -298,13 +299,14 @@ The table later issues update: a gesture's line changes when an issue moves it.
 | Resize | not measured | 7–8 ms (was 33–34) | — (its release resamples at full size: 85–150 ms) | [179] #304 |
 | Pan | not measured | 5–6 ms (was 7–8) | — | [178] #303 |
 | Turn, distort, warp | not measured | not in the benchmark | — (drawn at the view's pixels as a resize is, [179]) | [179] #304 |
+| Deck's drags (`zyme-deck --bench`, 2400 × 3000: the mask brush, Bruise, Smieer and Reverberate at their largest, Gwarp, Move and its handle, four sliders) | not measured | 4–13 ms at 2400 × 3000 (Smieer was 65, Gwarp 25, the Hue and Bruise sliders 35–36); press 0–44 ms | Smieer's dabs on the Surface's 4 cores: per-pixel arithmetic on the rows' threads (`apps/deck.md`, "Under the hand") | [452] #806 |
 
 ## 7. MVP
 
-Built ([177], #302): the timing log (`zyme_canvas::perf`, opened by Z with `ZYME_PERF=1`), `zyme-z --bench`, and this file. [178] (#303): rule 2 (the view at its own pixels, `zyme_canvas::view`) and rule 5 (paced frames, `zyme_canvas::pace`) for every canvas app. [179] (#304): rule 4 for the drags (Move, resize, turn, distort, warp at the view's pixels, `zyme_canvas::overlay`, flattened once on release). [180] (#305): rules 3 and 6 for the brushes (by tile, `zyme_canvas::tiles`, dabs on threads, nothing heavy at the press). Next: the Surface's table, then the fixes the rules call for, each with its gesture's line in §6 updated and a timing test.
+Built ([177], #302): the timing log (`zyme_canvas::perf`, opened by Z with `ZYME_PERF=1`), `zyme-z --bench`, and this file. [178] (#303): rule 2 (the view at its own pixels, `zyme_canvas::view`) and rule 5 (paced frames, `zyme_canvas::pace`) for every canvas app. [179] (#304): rule 4 for the drags (Move, resize, turn, distort, warp at the view's pixels, `zyme_canvas::overlay`, flattened once on release). [180] (#305): rules 3 and 6 for the brushes (by tile, `zyme_canvas::tiles`, dabs on threads, nothing heavy at the press). [452] (#806): Deck on the same routes, measured by `zyme-deck --bench` (its table in `apps/deck.md`): an app's own drag at the view's pixels (`Piece::hold_view`), Smieer's and Reverberate's rows on threads. Next: the Surface's table, then the fixes the rules call for, each with its gesture's line in §6 updated and a timing test.
 
 ## 8. Connects to
 
-- `crates/zyme-canvas/src/tiles.rs`, `reveal.rs`, `smudge.rs` and `brush.rs` (the brushes by tile and on threads, [180]), `crates/zyme-canvas/src/perf.rs` (the timings), `crates/zyme-canvas/src/glue.rs` (the rows), `crates/zyme-canvas/src/view.rs` (the canvas on screen), `crates/zyme-canvas/src/overlay.rs` (drags at the view's pixels), `crates/zyme-canvas/src/pace.rs` (frame pacing), `crates/zyme-z/src/perf.rs` (the log's file and the benchmark).
+- `crates/zyme-canvas/src/tiles.rs`, `reveal.rs`, `smudge.rs` and `brush.rs` (the brushes by tile and on threads, [180]), `crates/zyme-canvas/src/perf.rs` (the timings), `crates/zyme-canvas/src/glue.rs` (the rows), `crates/zyme-canvas/src/view.rs` (the canvas on screen), `crates/zyme-canvas/src/overlay.rs` (drags at the view's pixels), `crates/zyme-canvas/src/pace.rs` (frame pacing), `crates/zyme-z/src/perf.rs` (the log's file and the benchmark), `crates/zyme-deck/src/bench.rs` (Deck's benchmark, [452]).
 - `core/canvas.md` (the canvas's own measurements: `adjustment_timing`, `move_timing`), `core/drag-and-drop.md` §6.10 (Z's frame times through Qt, `frame_times_at_4096`), `apps/z.md`.
 - `CONTEXT.md` §2.10 (the core runs on cheap hardware), §4.5 (every app on Slint's Qt backend, canvases drawn on the CPU).

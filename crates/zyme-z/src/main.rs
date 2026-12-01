@@ -121,6 +121,14 @@
 //! options bar says what the brush does to it, and the opacity reads
 //! Amount. Its row has its kind's glyph and its mask. Any row is renamed
 //! by a double-click or Layer ▸ Rename layer…, one undo step.
+//! Deeper ([469], Image ▸ Deeper, `deeper`): a frame in the canvas's own
+//! proportions laid over it, moved and scaled by its corners, upright and
+//! never under a quarter of the canvas; Enter flattens the document, crops
+//! it to the frame and brings the crop back to the canvas's size through
+//! the Upscaler's Real-ESRGAN on a thread of its own, the status line
+//! saying so and Esc cancelling, and the result replaces the document as
+//! one layer, one undo step. Without the model or its runtime the crop is
+//! enlarged plainly and the status line says why.
 //! Save and Save As write `.zyme` with each layer's lineage, at the piece's
 //! size. Its folders are its own entry in the central `io.json` (`z`).
 //!
@@ -133,6 +141,7 @@
 //! `zyme-z --bench` plays scripted gestures and prints their frame times
 //! (`perf`, `core/performance.md`).
 
+mod deeper;
 mod effects;
 mod keys;
 mod menus;
@@ -228,6 +237,13 @@ struct Studio {
     /// A cut-out that came back during a press: the canvas's size it was
     /// made for and its mask, selected at the release.
     landed: Option<((u32, u32), image::GrayImage)>,
+    /// Deeper ([469]): its request's number while it works (cancelled, or
+    /// an older one landing, is dropped), an answer that came back during
+    /// a press, laid at the release, and what opens the model (a stand-in
+    /// in the tests).
+    deepening: Option<u64>,
+    deepened: Option<deeper::Done>,
+    upscaler: deeper::Opener,
     /// New was pressed once on an unsaved piece.
     confirm_new: bool,
     /// The size New offers: the last one it made.
@@ -275,6 +291,8 @@ enum Then {
     /// Export as PNG (the canvas) or Export layer as PNG (`true`).
     Export(bool),
     CutOut,
+    /// Deeper's frame committed: its work to start ([469]).
+    Deepen,
     /// Open (`true`) or close the Keys sheet.
     Sheet(bool),
     /// Open the size sheet for Canvas size (`true`), or close it.
@@ -341,6 +359,9 @@ impl Studio {
             cutting: None,
             requests: 0,
             landed: None,
+            deepening: None,
+            deepened: None,
+            upscaler: zyme_upscaler::Upscaler::open,
             confirm_new: false,
             sizes,
             toolbar: Toolbar::open(None),
@@ -621,6 +642,10 @@ impl Studio {
     /// The picker's shape `index` is the one the Shape tool drags out (and
     /// a placed shape takes it). True if there's one there.
     fn choose_shape(&mut self, index: usize) -> bool {
+        // Deeper's frame is its own rectangle ([469]).
+        if self.canvas.framed() {
+            return false;
+        }
         let Some(stencil) = self.shapes.choose(index) else { return false };
         self.canvas.choose_stencil(stencil);
         true
@@ -705,6 +730,8 @@ impl Studio {
             placed: self.canvas.placed(),
             // The window's to say: the drag is the list's (`ui/app.slint`).
             dragging: false,
+            framing: self.canvas.framed() && !self.canvas.pressing(),
+            deepening: self.deepening.is_some(),
         }
     }
 
@@ -878,6 +905,16 @@ impl Studio {
                 Then::Show
             }
             Action::Paste => self.paste_at(None),
+            Action::Deeper if self.canvas.framed() => Then::Deepen,
+            Action::Deeper => {
+                self.deeper();
+                Then::Show
+            }
+            Action::DeeperCommit => Then::Deepen,
+            Action::DeeperCancel => {
+                self.deeper_cancel();
+                Then::Show
+            }
         }
     }
 
@@ -1676,13 +1713,116 @@ impl Studio {
         selected
     }
 
-    /// A press ended: a cut-out that came back during it is selected now.
-    /// True when the selection changed.
+    /// A press ended: a cut-out that came back during it is selected now,
+    /// and Deeper's answer laid. True when the piece or the selection
+    /// changed.
     fn settle(&mut self) -> bool {
-        match self.landed.take() {
+        let cut = match self.landed.take() {
             Some((canvas, mask)) => self.cut_lands(canvas, mask),
             None => false,
+        };
+        let deepened = self.deepened.take().is_some_and(|done| self.deeper_lands(done));
+        cut || deepened
+    }
+
+    /// Image ▸ Deeper ([469]): its frame laid over the canvas, the Shape
+    /// tool taken up to hold it. Not during a press, while it works, or
+    /// with no layer, which it says.
+    fn deeper(&mut self) -> bool {
+        if self.canvas.pressing() {
+            return false;
         }
+        self.confirm_new = false;
+        if self.deepening.is_some() {
+            self.status = "Deeper is already working: Esc cancels it.".to_owned();
+            return false;
+        }
+        if self.canvas.piece.doc.layers.is_empty() {
+            self.status = "Import or open a picture first.".to_owned();
+            return false;
+        }
+        if !self.choose_tool(Kind::Shape) {
+            return false;
+        }
+        let size = self.canvas.piece.size();
+        self.canvas.lay_frame_with(deeper::stencil(), deeper::opening(size), deeper::framing(size));
+        self.status =
+            "Deeper: move the frame and scale it by its corners; Enter upscales it to the canvas, Esc drops it."
+                .to_owned();
+        true
+    }
+
+    /// Enter on Deeper's frame: the frame lifted and the document as it
+    /// stands handed to the thread (`deeper::Job`), the status line saying
+    /// so. A newer request supersedes any still out. None during a press
+    /// or with no frame.
+    fn deeper_commit(&mut self) -> Option<deeper::Job> {
+        if self.canvas.pressing() {
+            return None;
+        }
+        let frame = self.canvas.lift_frame()?;
+        self.requests += 1;
+        self.deepening = Some(self.requests);
+        self.deepened = None;
+        let size = self.canvas.piece.size();
+        let (width, height) = (frame.size.0.round(), frame.size.1.round());
+        self.status = format!("Deeper: upscaling {width} × {height} to {} × {}…  Esc cancels.", size.0, size.1);
+        Some(deeper::Job { id: self.requests, doc: self.canvas.piece.doc.clone(), frame, opener: self.upscaler })
+    }
+
+    /// Esc on Deeper: its frame dropped, or its work cancelled (its answer
+    /// dropped when it comes); the document as it was.
+    fn deeper_cancel(&mut self) -> bool {
+        let dropped = self.canvas.lift_frame().is_some();
+        let cancelled = self.deepening.take().is_some();
+        self.deepened = None;
+        if cancelled {
+            self.status = "Deeper cancelled: the document is as it was.".to_owned();
+        } else if dropped {
+            self.status = String::new();
+        }
+        dropped || cancelled
+    }
+
+    /// Deeper's answer came back: unless it was cancelled or superseded,
+    /// it replaces the document (at the release, if a press is under
+    /// way). True when the piece changed.
+    fn deeper_done(&mut self, done: deeper::Done) -> bool {
+        if self.deepening != Some(done.id) {
+            return false;
+        }
+        self.deepening = None;
+        if self.canvas.pressing() {
+            self.deepened = Some(done);
+            return false;
+        }
+        self.deeper_lands(done)
+    }
+
+    /// Deeper's thread `id` stopped with no answer: nothing changed.
+    fn deeper_stopped(&mut self, id: u64) {
+        if self.deepening == Some(id) {
+            self.deepening = None;
+            self.status = "Deeper stopped: the document is as it was.".to_owned();
+        }
+    }
+
+    /// Deeper's answer as the whole document, one layer, one undo step.
+    fn deeper_lands(&mut self, done: deeper::Done) -> bool {
+        if done.size != self.canvas.piece.size() {
+            self.status = "The canvas changed size while Deeper worked: nothing changed.".to_owned();
+            return false;
+        }
+        let from = self.canvas.piece.doc.derived_from.clone();
+        let layer = deeper::layer(done.pixels, from.as_deref());
+        if !self.canvas.replace_with(layer) {
+            return false;
+        }
+        self.status = match done.plain {
+            None => "Deeper: the frame upscaled to the canvas, one layer.".to_owned(),
+            Some(why) => format!("Deeper enlarged the frame plainly, without the model: {why}."),
+        };
+        true
     }
 
     /// A selection operation (`Canvas::selecting`), from its key or a
@@ -1869,11 +2009,11 @@ fn mask_hint(tool: Kind, greys: Greys) -> String {
         _ => "grey shows in part",
     };
     match tool {
-        Kind::Brush => format!("Painting the mask: {painting}. X swaps black and white, D resets."),
+        Kind::Brush => format!("Painting the mask: {painting}. X swaps black and white, Shift + D resets."),
         Kind::Erase => "Painting the mask: Erase hides, as black does.".to_owned(),
-        Kind::Noise => "Painting the mask: Noise lays grain on it.".to_owned(),
+        Kind::Noise => "Painting the mask: Dust lays grain on it.".to_owned(),
         Kind::Blur => "Painting the mask: Blur softens its edge.".to_owned(),
-        Kind::Smudge => "Painting the mask: Smudge smears it.".to_owned(),
+        Kind::Smudge => "Painting the mask: Smieer smears it.".to_owned(),
         _ => String::new(),
     }
 }
@@ -1938,6 +2078,7 @@ fn show(app: &App, studio: &mut Studio) {
                 active: tool == studio.canvas.tool(),
                 group: false,
                 docs: slot.docs().into(),
+                hint: slot.hint().into(),
             },
             Slot::Select => ToolButton {
                 index: -1,
@@ -1946,6 +2087,7 @@ fn show(app: &App, studio: &mut Studio) {
                 active: in_hand.is_some(),
                 group: true,
                 docs: slot.docs().into(),
+                hint: slot.hint().into(),
             },
         })
         .collect();
@@ -2561,6 +2703,40 @@ fn cut_out(app: &App, studio: &Rc<RefCell<Studio>>) {
     });
 }
 
+/// Deeper ([469]): the frame lifted and the document copied on the UI
+/// thread, flattened, cropped and upscaled on a thread of its own; its
+/// answer comes back to the piece, unless Esc cancelled it. The model's
+/// run can't be stopped part way: a cancelled one finishes unseen.
+fn deepen(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let job = {
+        let mut s = studio.borrow_mut();
+        let job = s.deeper_commit();
+        show(app, &mut s);
+        let Some(job) = job else { return };
+        job
+    };
+    let id = job.id;
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(job.run());
+    });
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let done = receive.await;
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        match done {
+            Ok(done) => {
+                if s.deeper_done(done) {
+                    redraw(&app, &mut s.canvas);
+                }
+            }
+            Err(_) => s.deeper_stopped(id),
+        }
+        show(&app, &mut s);
+    });
+}
+
 /// What's left for the window after a key or a menu item: a picture to
 /// read, a dialog, a sheet or panel to open or close. Runs with the studio
 /// free, since most of these borrow it again.
@@ -2571,6 +2747,7 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
         Then::Save(ask) => save(app, studio, ask),
         Then::Export(layer) => export_png(app, studio, layer),
         Then::CutOut => cut_out(app, studio),
+        Then::Deepen => deepen(app, studio),
         Then::Sheet(open) => app.set_keys_open(open),
         Then::SizeSheet(true) => open_size_sheet(app, &studio.borrow(), true),
         Then::SizeSheet(false) => app.invoke_close_size_sheet(),

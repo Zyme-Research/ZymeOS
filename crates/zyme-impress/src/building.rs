@@ -182,8 +182,9 @@ fn gesture(press: &KeyPress, context: &Context) -> Option<Action> {
 /// or Promise's picture in hand), Enter (Promise's commit), the hand and
 /// fit, undo and redo, the selection's keys, the layer order and the
 /// merges, Mod + X to cut, and the letters: the tools', Q for Select, X
-/// and D for the Brush's greys, M for a mask, `\` to view it, Y for
-/// Mirror, H to flip, C for Clip to canvas.
+/// and Shift + D for the Brush's greys (plain D is Dust, on a mask or off
+/// it, as in Z: [470], [472]), M for a mask, `\` to view it, Y for Mirror,
+/// H to flip, C for Clip to canvas.
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     use slint::platform::Key;
     let command = |id: &'static str| Some(Action::Command(id));
@@ -238,7 +239,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     let either = |plain: &'static str, shifted: &'static str| command(if press.shift { shifted } else { plain });
     match letter.as_str() {
         "x" if context.on_mask => return command("brush.swap"),
-        "d" if context.on_mask => return command("brush.reset"),
+        "d" if press.shift && context.on_mask => return command("brush.reset"),
         "\\" => return command("mask.view"),
         "c" if !press.shift => return command("image.clip"),
         "y" => return either("image.mirror", "image.mirror-duplicate"),
@@ -339,6 +340,20 @@ mod tests {
                 assert_eq!(at(toolset, text, with_mod, shift), None, "{toolset:?} has no {id}");
             }
         }
+        // Gwarp on G and Dust on D, as Z's and Promise's ([470]); W and N
+        // are free. On a mask D is still Dust; Shift + D resets the
+        // Brush's greys, and X swaps them.
+        assert_eq!(at(Toolset::Full, "g", false, false), command("tool.warp"));
+        assert_eq!(at(Toolset::Promise, "d", false, false), command("tool.noise"));
+        assert_eq!(at(Toolset::Full, "s", false, false), command("tool.smudge"));
+        for free in ["w", "n"] {
+            assert_eq!(at(Toolset::Full, free, false, false), None, "{free} is free");
+        }
+        let on_mask = Context { on_mask: true, ..Context::at_rest(Toolset::Full) };
+        assert_eq!(dispatch(&press("d", false, false), &on_mask), command("tool.noise"), "D is Dust on a mask");
+        assert_eq!(dispatch(&press("D", false, true), &on_mask), command("brush.reset"));
+        assert_eq!(dispatch(&press("x", false, false), &on_mask), command("brush.swap"));
+        assert_eq!(at(Toolset::Full, "D", false, true), None, "Shift + D only on a mask");
         // Mod + X cuts in Promise and Minimal; Z's is its clipboard's.
         assert_eq!(at(Toolset::Promise, "x", true, false), command("select.cut"));
         assert_eq!(at(Toolset::Full, "x", true, false), None);

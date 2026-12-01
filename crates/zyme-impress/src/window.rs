@@ -239,7 +239,13 @@ fn buttons(buttons: Vec<bench::Button>) -> Vec<ButtonRow> {
                 })
                 .collect();
             let choices = if choices.is_empty() { ModelRc::default() } else { ModelRc::new(VecModel::from(choices)) };
-            ButtonRow { id: button.id.into(), label: button.label.into(), active: button.active, choices }
+            ButtonRow {
+                id: button.id.into(),
+                label: button.label.into(),
+                hint: button.hint.into(),
+                active: button.active,
+                choices,
+            }
         })
         .collect()
 }

@@ -2,7 +2,10 @@
 //! no limits (`apps/z.md` §2: the base has no opinions). Z adds only their
 //! names and letters: Promise's, so the hands carry over, and Q for every
 //! selection tool, the kinds of one Select tool ([166], `select`), which
-//! the key cycles: Photoshop's M, L and W are free (W is Warp here). Shape
+//! the key cycles: Photoshop's M, L and W are free. Gwarp, Smieer and Dust
+//! are Deck's names and G, S and D their keys ([470], the author's ruling
+//! of 30 November 2026; `D` is Dust on a mask too, the mask Brush's reset
+//! moved to Shift + D). Shape
 //! ([88]) is U, Photoshop's key for its shape tools. The mask Brush
 //! ([153]) is P, for paint: Photoshop's B is Blur here. It's on the bar
 //! only while a mask is targeted, and its key does nothing otherwise.
@@ -26,11 +29,11 @@ pub fn name(tool: Kind) -> &'static str {
     match tool {
         Kind::Move => "Move",
         Kind::Blur => "Blur",
-        Kind::Noise => "Noise",
+        Kind::Noise => "Dust",
         Kind::Erase => "Erase",
         Kind::Brush => "Brush",
-        Kind::Smudge => "Smudge",
-        Kind::Warp => "Warp",
+        Kind::Smudge => "Smieer",
+        Kind::Warp => "Gwarp",
         Kind::Marquee => "Marquee",
         Kind::Lasso => "Lasso",
         Kind::Quick => "Quick",
@@ -44,13 +47,30 @@ pub fn key(tool: Kind) -> &'static str {
     match tool {
         Kind::Move => "V",
         Kind::Blur => "B",
-        Kind::Noise => "N",
+        Kind::Noise => "D",
         Kind::Erase => "E",
         Kind::Brush => "P",
         Kind::Smudge => "S",
-        Kind::Warp => "W",
+        Kind::Warp => "G",
         Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Q",
         Kind::Shape => "U",
+    }
+}
+
+/// Its hover tip on the bar, its name and its key: "Gwarp — G", "Blur — B"
+/// ([473]: no plain word beside a name Deck gave).
+pub fn hint(tool: Kind) -> String {
+    format!("{} — {}", name(tool), key(tool))
+}
+
+/// Its documentation page ([265]): its name on screen in lower case
+/// (`gwarp`), a file in `docs/z/`. Not `id`, which stays as stored.
+pub fn page(tool: Kind) -> &'static str {
+    match tool {
+        Kind::Noise => "dust",
+        Kind::Smudge => "smieer",
+        Kind::Warp => "gwarp",
+        _ => id(tool),
     }
 }
 

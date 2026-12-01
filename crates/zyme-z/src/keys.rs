@@ -14,8 +14,9 @@
 //! close a polygon or magnetic lasso or (with Shift, Mod or both) commit a placed shape,
 //! Backspace (or Delete) taking a polygon's or magnetic lasso's last corner or anchor off mid-trace, Mod + Shift + W for
 //! Export as PNG, the whole canvas (Photoshop's Export As, without its Alt), Mod + Alt + Shift + W
-//! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X and D, while a mask is targeted, swapping the mask
-//! Brush's black and white and resetting them (Photoshop's, [153]), Y switching
+//! for Export layer as PNG ([127], Z's one Alt key: `alt`), Mod + Shift + O for Cut out subject, and X and Shift + D, while a mask is targeted, swapping the mask
+//! Brush's black and white and resetting them (Photoshop's X, [153]; plain D is
+//! Dust everywhere, so the reset is Shift + D, [470]), Y switching
 //! Mirror on and off and Shift + Y for Mirror duplicate ([89]), and H and
 //! Shift + H for Flip horizontal and Flip vertical ([90]), Photoshop's
 //! Arrange keys (Mod + ] and Mod + [ up and down the stack, with Shift to
@@ -64,7 +65,7 @@ pub struct Context {
     /// deletes the selected layers.
     pub selected: bool,
     /// The current layer's mask is targeted, so P takes the mask Brush, X
-    /// and D swap and reset its greys, and Mod + I inverts it.
+    /// and Shift + D swap and reset its greys, and Mod + I inverts it.
     pub on_mask: bool,
     /// The current layer has a mask, so `\\` views it alone.
     pub masked: bool,
@@ -73,6 +74,11 @@ pub struct Context {
     /// A layer row, or a tool row in the settings ([105]), is being dragged
     /// up or down its list, so Esc cancels it.
     pub dragging: bool,
+    /// Deeper's frame is laid and no press is on it ([469]): Enter commits
+    /// it, Esc drops it.
+    pub framing: bool,
+    /// Deeper is working on its thread: Esc cancels it.
+    pub deepening: bool,
 }
 
 /// What a key asks for.
@@ -117,7 +123,8 @@ pub enum Action {
     DeleteLayers,
     /// On a mask, the Brush's black and white swap (X, [153]).
     SwapGreys,
-    /// On a mask, the Brush's greys back to black over white (D).
+    /// On a mask, the Brush's greys back to black over white (Shift + D,
+    /// [470]: plain D is Dust, on a mask or off it).
     ResetGreys,
     /// Invert the targeted mask (Photoshop's Mod + I on a mask, [96]).
     InvertMask,
@@ -152,6 +159,12 @@ pub enum Action {
     /// one, in place, selected, or, if they were copied since, pictures
     /// copied in Files ([250]) at the view's centre. One undo step.
     Paste,
+    /// Image ▸ Deeper ([469]): its frame laid, or, laid, committed. No key.
+    Deeper,
+    /// Enter on Deeper's frame: flattened, cropped and upscaled in place.
+    DeeperCommit,
+    /// Esc on Deeper's frame, or while it works: nothing changes.
+    DeeperCancel,
 }
 
 /// What a key-down does here, or `None` for a key nothing takes.
@@ -161,7 +174,7 @@ pub fn dispatch(press: &KeyPress, context: Context) -> Option<Action> {
     if press.alt && !press.typing {
         return panel(press, &context).or_else(|| alt(press));
     }
-    let scopes: [Scope<Context, Action>; 3] = [panel, tool, window];
+    let scopes: [Scope<Context, Action>; 4] = [panel, deeper, tool, window];
     keys::dispatch(press, &context, &scopes)
 }
 
@@ -185,6 +198,23 @@ fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
         return Some(if escape { Action::CloseSheet } else { Action::Swallow });
     }
     (context.settings && escape).then_some(Action::CloseSettings)
+}
+
+/// Deeper ([469]), ahead of the tool: Enter commits its frame and Esc
+/// drops it, or cancels its work. A press on the frame lets them through
+/// to the tool, where Esc puts the drag back.
+fn deeper(press: &KeyPress, context: &Context) -> Option<Action> {
+    let escape = press.is(Key::Escape);
+    if context.deepening && escape {
+        return Some(Action::DeeperCancel);
+    }
+    if !context.framing {
+        return None;
+    }
+    if escape {
+        return Some(Action::DeeperCancel);
+    }
+    press.is(Key::Return).then_some(Action::DeeperCommit)
 }
 
 /// Z's Alt keys: Mod + Alt + Shift + W for Export layer as PNG
@@ -257,7 +287,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
         "?" => return Some(Action::OpenSheet),
         "i" => return Some(Action::Import),
         "x" if context.on_mask => return Some(Action::SwapGreys),
-        "d" if context.on_mask => return Some(Action::ResetGreys),
+        "d" | "D" if press.shift && context.on_mask => return Some(Action::ResetGreys),
         // The Brush paints a mask and nothing else ([153]).
         "p" if !context.on_mask => return None,
         "\\" if context.masked => return Some(Action::ViewMask),
@@ -304,6 +334,8 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+Shift+C"), "Canvas size…"));
     rows.extend(keys::clip_sheet());
     rows.push(row(&format!("{MOD}+Shift+O"), "Cut out subject: select the current layer's subject"));
+    rows.push(row("Deeper: Enter", "Flatten, crop to the frame and upscale it to the canvas"));
+    rows.push(row("Deeper: Esc", "Drop the frame, or cancel the upscale"));
     rows.push(row(&format!("{MOD}+Shift+W"), "Export as PNG: the whole canvas"));
     rows.push(row(&format!("{MOD}+Alt+Shift+W"), "Export layer as PNG: the selection, or the layer, trimmed"));
     rows.push(row(&format!("{MOD}+U"), "Hue/Saturation: focus Adjust"));
@@ -316,7 +348,7 @@ pub fn sheet() -> Vec<(String, String)> {
     rows.push(row(&format!("{MOD}+I"), "On a mask: invert it (an adjustment's: Hide all, the Brush in hand)"));
     rows.push(row("P", "On a mask: the Brush, black hides and white reveals"));
     rows.push(row("X", "On a mask: swap the Brush's black and white"));
-    rows.push(row("D", "On a mask: the Brush back to black over white"));
+    rows.push(row("Shift+D", "On a mask: the Brush back to black over white"));
     rows.push(row("Y", "Mirror on or off"));
     rows.push(row("Shift+Y", "Mirror duplicate: a flipped twin across the axis"));
     rows.push(row("H", "Flip the layer horizontal"));
@@ -355,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises() {
-        let letters = ["v", "b", "n", "e", "p", "s", "w", "u"];
+        let letters = ["v", "b", "d", "e", "p", "s", "g", "u"];
         let own: Vec<Kind> = tools::ALL.into_iter().filter(|&tool| !select::holds(tool)).collect();
         assert_eq!(letters.len(), own.len());
         let on_mask = Context { on_mask: true, ..Context::default() };
@@ -394,12 +426,22 @@ mod tests {
         assert!(rows.iter().any(|(keys, what)| keys == "Shift+H" && what.starts_with("Flip")));
         assert!(rows.iter().any(|(keys, what)| keys == "M" && what.starts_with("Add mask")));
         assert!(rows.iter().any(|(keys, what)| keys == "Shift+M" && what.starts_with("Add mask, hiding")));
-        // X swaps the Brush's greys and D resets them, on a mask only ([153]).
+        // X swaps the Brush's greys and Shift + D resets them, on a mask
+        // only ([153]); plain D is Dust, on a mask or off it ([470]).
         assert_eq!(dispatch(&press("x"), on_mask), Some(Action::SwapGreys));
-        assert_eq!(dispatch(&press("d"), on_mask), Some(Action::ResetGreys));
-        assert_eq!(dispatch(&press("d"), Context::default()), None, "D only on a mask");
+        let shift_d = KeyPress { shift: true, ..press("D") };
+        assert_eq!(dispatch(&shift_d, on_mask), Some(Action::ResetGreys));
+        assert_eq!(dispatch(&shift_d, Context::default()), None, "Shift + D only on a mask");
+        assert_eq!(dispatch(&press("d"), on_mask), Some(Action::Tool(Kind::Noise)), "D is Dust on a mask");
+        assert_eq!(dispatch(&press("d"), Context::default()), Some(Action::Tool(Kind::Noise)));
+        assert_eq!(dispatch(&press("g"), Context::default()), Some(Action::Tool(Kind::Warp)), "G is Gwarp");
+        for free in ["w", "n"] {
+            assert_eq!(dispatch(&press(free), Context::default()), None, "{free} is free ([470])");
+        }
         assert!(rows.iter().any(|(keys, what)| keys == "X" && what.contains("swap")));
-        assert!(rows.iter().any(|(keys, what)| keys == "D" && what.contains("black over white")));
+        assert!(rows.iter().any(|(keys, what)| keys == "Shift+D" && what.contains("black over white")));
+        assert!(rows.iter().any(|(keys, what)| keys == "D" && what == "Dust"));
+        assert!(rows.iter().any(|(keys, what)| keys == "G" && what == "Gwarp"));
         assert_eq!(rows.iter().filter(|(keys, _)| keys == "P").count(), 1, "one row for the Brush");
     }
 

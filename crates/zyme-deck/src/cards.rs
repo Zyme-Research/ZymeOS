@@ -47,7 +47,10 @@ use Rarity::{Common, Scarce};
 
 /// Every card a deck can be built from, in Zyme Draw's order. The house deck
 /// is the twenty copies above zero. Rack, Transfer and Shattered Transfer are
-/// retired or stashed in Zyme Draw and aren't listed.
+/// retired or stashed in Zyme Draw and aren't listed, nor is the one card
+/// left out for its heavy model ([454], `apps/deck.md`); a parked card
+/// ([`PARKED`]) isn't either. A saved deck naming any of them loads with it
+/// dropped.
 pub const DESIGNS: &[Design] = &[
     image(
         "ghost",
@@ -98,20 +101,6 @@ pub const DESIGNS: &[Design] = &[
         "Frame a region of the piece and crop to get closer into the image. No upscaling, faithful to the pixels.",
         1,
         Common,
-    ),
-    image(
-        "splatt",
-        "Splatt",
-        "The piece is cast into depth and re-photographed from a viewpoint you choose. Where the cast has nothing to show, the piece as it stood shows through.",
-        0,
-        Scarce,
-    ),
-    image(
-        "lift",
-        "Lift",
-        "Copy a rectangle of the piece and stamp it down elsewhere. The source stays where it is: a second impression, cropped where it runs off the edge.",
-        0,
-        Scarce,
     ),
     image(
         "fracture",
@@ -184,6 +173,21 @@ pub const DESIGNS: &[Design] = &[
         1,
     ),
 ];
+
+/// Cards built and then parked by the author's word: out of the pool, the
+/// deck builder and every session, so `design` never finds one and a saved
+/// deck naming one drops it as it drops a retired card. Each keeps its
+/// design here, and its behaviour, face and tests in the crate, in case it
+/// comes back. Lift is parked since [453] (30 November 2026): its drag
+/// stopped answering once the box was drawn in a booted session, and the
+/// author found it not interesting enough to keep.
+pub const PARKED: &[Design] = &[image(
+    "lift",
+    "Lift",
+    "Copy a rectangle of the piece and stamp it down elsewhere. The source stays where it is: a second impression, cropped where it runs off the edge.",
+    0,
+    Scarce,
+)];
 
 /// The card that ends a session. "Death card" is the design term; on
 /// screen it's only ever the Coda.

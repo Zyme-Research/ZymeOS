@@ -1,6 +1,6 @@
 [package]
 name = "zyme-deck"
-version = "0.6.0"
+version = "0.38.0"
 description = "Deck: card-deck collage, a slim Rust Zyme Draw on zyme-canvas (experiment)"
 edition.workspace = true
 license.workspace = true
@@ -19,13 +19,25 @@ zyme-canvas.workspace = true
 zyme-format.workspace = true
 # Its folders (io.json) and the pictures drawn at random from its input.
 zyme-io.workspace = true
-# Stamp's cutout (`zyme_matte::subject`, pure Rust), run on a thread.
+# Stamp's and Reverberate's cutout (`zyme_matte::subject`, on ONNX Runtime),
+# run on a thread.
 zyme-matte.workspace = true
+# Deeper's detail restore ([333]): Real-ESRGAN through the Upscaler's own
+# library, its tiling, threads, model files and engine as they are.
+# Nothing is downloaded: without the model the plain re-frame stands.
+zyme-upscaler.workspace = true
 # The faces decoded, thumbnails made, cutouts trimmed.
 image = { workspace = true, features = ["png"] }
 # A picture read, or the piece written, on a worker thread reports back to
 # the UI thread.
 futures-channel.workspace = true
+
+# Foundry's type ([368]): the faces' outlines, measured and drawn for the
+# window and the Press alike.
+ab_glyph.workspace = true
+
+# The export's stamp in local time, as Zyme Draw names its pieces.
+chrono.workspace = true
 
 [dev-dependencies]
 # The window driven headless in tests, and zyme-app's check that nothing is
@@ -38,12 +50,39 @@ slint-build.workspace = true
 
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
-# The .desktop file is how the shell's start menu finds it.
+# The .desktop file is how the shell's start menu finds it. Stamp's and
+# Reverberate's cutout and Deeper's restore run their models on ONNX
+# Runtime alone ([459]), its library from zyme-onnxruntime, opened at run
+# time, so $auto can't see it: a hard dependency. Deeper only recommends
+# its model, which ships in zyme-upscaler (/usr/share/zyme/upscaler, found
+# from Deck's own bin as from the Upscaler's): without it Deeper gives the
+# plain re-frame, Zyme Draw's own degraded path. The card flip's sound
+# ([444]) plays through PipeWire's `pw-play` (pipewire-bin, in the image
+# through pipewire-audio), run as a program: recommended, since without it
+# the flip is silent.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+recommends = "zyme-upscaler, pipewire-bin"
 section = "graphics"
 assets = [
     ["target/release/zyme-deck", "usr/bin/", "755"],
     ["zyme-deck.desktop", "usr/share/applications/", "644"],
     ["docs/deck/*", "usr/share/zyme/docs/deck/", "644"],
+    # Foundry's plates, Zyme Draw's eight (19 MB), as files beside the
+    # binary rather than in it (`foundry::plates::shipped`).
+    ["plates/*", "usr/share/zyme/deck/plates/", "644"],
+    # Foundry's type, Zyme Draw's seven faces (6.8 MB), each with its
+    # licence beside it (six OFL-1.1, Kosugi Apache-2.0), laid out as
+    # `<style>/<role>/` (`foundry::fonts::shipped`); the licences again
+    # under the package's doc, beside its copyright.
+    ["fonts/jp/title/*", "usr/share/zyme/deck/fonts/jp/title/", "644"],
+    ["fonts/jp/body/*", "usr/share/zyme/deck/fonts/jp/body/", "644"],
+    ["fonts/mtg/title/*", "usr/share/zyme/deck/fonts/mtg/title/", "644"],
+    ["fonts/mtg/body/*", "usr/share/zyme/deck/fonts/mtg/body/", "644"],
+    ["fonts/pk/title/*", "usr/share/zyme/deck/fonts/pk/title/", "644"],
+    ["fonts/pk/body/*", "usr/share/zyme/deck/fonts/pk/body/", "644"],
+    ["fonts/*/*/*.txt", "usr/share/doc/zyme-deck/fonts/", "644"],
+    # The card flip's sound, Zyme Draw's cardflip.mp3 as it is (3 KB),
+    # beside the binary (`sound::flip`).
+    ["sounds/*", "usr/share/zyme/deck/sounds/", "644"],
 ]

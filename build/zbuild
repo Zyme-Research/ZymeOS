@@ -14,12 +14,16 @@
 #                    without incremental caches, then trim target/ to ZBUILD_TARGET_MAX (50GB)
 #   zbuild sweep     drop target/ artefacts older than 7 days, and target/ dirs no build makes
 #   zbuild prune     keep the newest 2 ISOs and the newest .deb of each package in dist/repo
+#   zbuild publish   make the signed release repository in dist/pages/apt from dist/repo's
+#                    release .debs (ZBUILD_RELEASE=1 zbuild first), signed with gpg's default
+#                    key or ZYME_SIGNING_KEY; never pushes: the author pushes dist/pages
 #
 # ZARCH=arm64 builds for arm64 instead of amd64 (the default), in an arm64 container:
 # native on Apple Silicon, emulated by qemu-user on an x86 host (slow, see core/distro.md).
 # Off master the ISO's name ends in the branch's slug (ZISO_SLUG=name sets it, empty forces none).
 # ZBUILD_RELEASE=1 versions the crates' .debs VERSION-1, from Cargo.toml alone;
 # without it they are dev builds, VERSION~gitCOMMITS.SHA, so apt sees each one.
+# A release (VERSION-1) sorts above every dev build of the same VERSION (core/distro.md).
 
 set -euo pipefail
 
@@ -87,6 +91,36 @@ stage_onnxruntime() {
   install -m 644 "$unpack/onnxruntime/LICENSE" "$tree/usr/share/doc/$pkg/copyright"
   install -m 644 "$unpack/onnxruntime/ThirdPartyNotices.txt" "$tree/usr/share/doc/$pkg/"
   rm -rf "$unpack"
+}
+
+# The release repository (core/distro.md, "The release repository"): one
+# suite, one component, amd64, made by `zbuild publish` into dist/pages, a
+# folder laid out as the whole GitHub Pages branch, the repository under apt/.
+# Its URL is the one constant in the keyring package's zyme.sources.
+SUITE=release
+PAGES="$REPO/dist/pages"
+KEYRING_PKG="$HERE/meta/zyme-archive-keyring"
+KEYRING="$KEYRING_PKG/usr/share/keyrings/zyme-archive-keyring.gpg"
+
+# The keyring package ships a text file beginning PLACEHOLDER until the author
+# puts the real public key there.
+keyring_is_placeholder() {
+  [[ "$(head -c 11 "$KEYRING")" == PLACEHOLDER ]]
+}
+
+# Stage zyme-archive-keyring's tree. While its key is the placeholder, its apt
+# source is built disabled, so `apt update` on a dev ISO or VM never fails on
+# a source it can't verify; with the real key the tree goes in as it is.
+stage_keyring() {
+  local tree="$STAGED/zyme-archive-keyring"
+  rm -rf "$tree"
+  mkdir -p "$STAGED"
+  cp -r "$KEYRING_PKG" "$tree"
+  if keyring_is_placeholder; then
+    printf '# Disabled by zbuild: the key above is still the placeholder.\nEnabled: no\n' \
+      >>"$tree/etc/apt/sources.list.d/zyme.sources"
+    echo "zyme-archive-keyring: its key is still the placeholder, so its apt source is built disabled"
+  fi
 }
 
 # A dev build's version: the crate's own, then ~git, the commit count and the
@@ -157,6 +191,7 @@ case "${1:-}" in
     # Only amd64's ONNX Runtime is pinned; an arm64 build leaves zyme-onnxruntime
     # out (the architecture check in the meta loop below).
     [[ "$ARCH" != amd64 ]] || stage_onnxruntime
+    stage_keyring
     # Rootless podman maps container root to you, so outputs are owned by your user.
     # Debian builds get their own target dir so they never mix with native Arch builds.
     # ZYME_REQUIRE_QT: a crate with zyme-app's qt feature fails to build if Qt
@@ -174,16 +209,20 @@ case "${1:-}" in
         for manifest in crates/*/Cargo.toml; do
           # Libraries (zyme-app) have no [package.metadata.deb] and ship inside the apps.
           grep -q "^\[package.metadata.deb\]" "$manifest" || continue
+          version="$(sed -n "s/^version *= *\"\(.*\)\"/\1/p" "$manifest" | head -n1)"
+          # The ordering rule (core/distro.md): a release, VERSION-1, sorts above
+          # every dev build of the same VERSION, so a release reaches a machine
+          # installed from a dev-stamped ISO of it.
+          dpkg --compare-versions "$version~git999999.fffffff.dirty9999999999" lt "$version-1" \
+            || { echo "$manifest: a dev build of $version would sort above its release" >&2; exit 1; }
           stamped=()
-          if [[ -n "$ZBUILD_STAMP" ]]; then
-            version="$(sed -n "s/^version *= *\"\(.*\)\"/\1/p" "$manifest" | head -n1)"
-            stamped=(--deb-version "$version$ZBUILD_STAMP")
-          fi
+          [[ -z "$ZBUILD_STAMP" ]] || stamped=(--deb-version "$version$ZBUILD_STAMP")
           cargo deb --locked --manifest-path "$manifest" --output dist/repo/ "${stamped[@]}"
         done
         # Packages with no code: a control file naming what to install, plus any
         # files they ship (zyme-tools: its shell set-up). One with files fetched
-        # at build time (zyme-onnxruntime) is built from its staged tree, and
+        # or changed at build time (zyme-onnxruntime, zyme-archive-keyring) is
+        # built from its staged tree, and
         # one for a single architecture only in that architecture'\''s build.
         for meta in build/meta/*/; do
           arch="$(sed -n "s/^Architecture: *//p" "$meta/DEBIAN/control")"
@@ -333,5 +372,95 @@ case "${1:-}" in
       bash -euc 'dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -kf Packages'
     du -sh "$REPO/dist"
     ;;
-  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+  publish)
+    # The signed release repository, made by hand at each release
+    # (core/distro.md, "The release repository"). It takes the release .debs
+    # (VERSION-1, from ZBUILD_RELEASE=1 zbuild) of every package the tree
+    # builds now, indexes them in the build container, writes Release on the
+    # host and signs it there with the author's own gpg: the key named by
+    # ZYME_SIGNING_KEY, or gpg's default. Nothing is pushed.
+    [[ "$ARCH" == amd64 ]] || { echo "zbuild publish is amd64 only until 1.0" >&2; exit 1; }
+    if keyring_is_placeholder; then
+      echo "${KEYRING#"$REPO"/} is still the placeholder: put the release key's public half there" >&2
+      echo "(gpg --export KEY > that file), bump zyme-archive-keyring's Version, then build and publish." >&2
+      exit 1
+    fi
+    for tool in gpg gpgv sha256sum podman; do
+      command -v "$tool" >/dev/null || { echo "zbuild publish needs $tool" >&2; exit 1; }
+    done
+    ZBUILD_RELEASE=1
+    stamp
+    debs=()
+    versions=()
+    for manifest in "$REPO"/crates/*/Cargo.toml; do
+      grep -q "^\[package.metadata.deb\]" "$manifest" || continue
+      name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
+      version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$manifest" | head -n1)"
+      debs+=("$OUT/${name}_$(deb_version "$version")_amd64.deb")
+      versions+=("$version")
+    done
+    for control in "$HERE"/meta/*/DEBIAN/control; do
+      name="$(sed -n 's/^Package: *//p' "$control")"
+      version="$(sed -n 's/^Version: *//p' "$control")"
+      arch="$(sed -n 's/^Architecture: *//p' "$control")"
+      [[ "$arch" == all || "$arch" == amd64 ]] || continue
+      debs+=("$OUT/${name}_${version}_${arch}.deb")
+    done
+    missing=0
+    for deb in "${debs[@]}"; do
+      [[ -f "$deb" ]] || { echo "missing ${deb#"$REPO"/}" >&2; missing=1; }
+    done
+    [[ "$missing" == 0 ]] || { echo "build the release first: ZBUILD_RELEASE=1 build/zbuild" >&2; exit 1; }
+    # dist/pages is the whole Pages branch; a .git there (a worktree of that
+    # branch) is kept, everything else is made anew.
+    APT="$PAGES/apt"
+    DIST="$APT/dists/$SUITE"
+    mkdir -p "$PAGES"
+    find "$PAGES" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$APT/pool/main" "$DIST/main/binary-amd64"
+    cp "${debs[@]}" "$APT/pool/main/"
+    # The ordering rule checked again for exactly what is published, and the
+    # index, in the build container (no dpkg on the host), with no network.
+    podman image exists "$IMAGE" || image
+    podman run --rm --network none -v "$APT":/apt:Z -w /apt "$IMAGE" bash -euc '
+      suite="$1"; shift
+      for v in "$@"; do
+        dpkg --compare-versions "$v~git999999.fffffff.dirty9999999999" lt "$v-1" \
+          || { echo "a dev build of $v would sort above its release" >&2; exit 1; }
+      done
+      index="dists/$suite/main/binary-amd64/Packages"
+      dpkg-scanpackages --arch amd64 pool/main /dev/null > "$index"
+      gzip -9nkf "$index"
+    ' bash "$SUITE" "${versions[@]}"
+    {
+      echo "Origin: Zyme OS"
+      echo "Label: Zyme OS"
+      echo "Suite: $SUITE"
+      echo "Codename: $SUITE"
+      echo "Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S UTC')"
+      echo "Architectures: amd64"
+      echo "Components: main"
+      echo "Description: Zyme OS releases"
+      echo "SHA256:"
+      for index in main/binary-amd64/Packages main/binary-amd64/Packages.gz; do
+        printf ' %s %s %s\n' "$(sha256sum <"$DIST/$index" | cut -d' ' -f1)" "$(wc -c <"$DIST/$index")" "$index"
+      done
+    } >"$DIST/Release"
+    signer=()
+    [[ -z "${ZYME_SIGNING_KEY:-}" ]] || signer=(--local-user "$ZYME_SIGNING_KEY")
+    gpg "${signer[@]}" --yes --digest-algo SHA512 --armor --detach-sign --output "$DIST/Release.gpg" "$DIST/Release"
+    gpg "${signer[@]}" --yes --digest-algo SHA512 --clearsign --output "$DIST/InRelease" "$DIST/Release"
+    # The key the ISO ships must be the one that signed: checked with gpgv
+    # against that file alone, as apt will.
+    if ! gpgv --keyring "$KEYRING" "$DIST/InRelease" 2>/dev/null \
+      || ! gpgv --keyring "$KEYRING" "$DIST/Release.gpg" "$DIST/Release" 2>/dev/null; then
+      echo "the signature doesn't verify against ${KEYRING#"$REPO"/}: the key that signed isn't the one the ISO ships" >&2
+      exit 1
+    fi
+    cp "$KEYRING" "$APT/zyme-archive-keyring.gpg"
+    touch "$PAGES/.nojekyll"
+    echo "published ${#debs[@]} packages to ${PAGES#"$REPO"/}, signed and verified against the shipped key."
+    echo "Next, by hand: commit dist/pages to the Pages branch and push it (core/distro.md)."
+    ;;
+  *) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

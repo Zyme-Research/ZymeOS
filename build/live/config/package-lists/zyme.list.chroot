@@ -4,6 +4,11 @@ zyme-desktop
 # The command-line tools (image making, a nicer terminal, fetching): their own
 # metapackage, so zyme-desktop stays installable without them.
 zyme-tools
+# The release repository's key and apt source (core/distro.md, "The release
+# repository"), so apt update on a fresh install reads Zyme's source. Not in
+# zyme-desktop: a dev VM installing the desktop from zbuild serve keeps only
+# its own unsigned source.
+zyme-archive-keyring
 
 # Base system, matching the netinst baseline ("standard system utilities" + "SSH server").
 # Recommends are installed, as on a netinst install. Leaving them out silently drops

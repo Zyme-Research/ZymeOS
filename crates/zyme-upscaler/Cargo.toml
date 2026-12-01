@@ -1,21 +1,19 @@
 [package]
 name = "zyme-upscaler"
-version = "0.4.0"
-description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime or tract; a library, a window for batches, and a headless --run"
+version = "0.5.0"
+description = "Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime; a library, a window for batches, and a headless --run"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
 [dependencies]
-# The fallback engine ([415]): the ONNX model in pure Rust, as Matte runs
-# its own, needing nothing beside the binary when ONNX Runtime's library
-# can't be loaded. Its weights are mixed for the denoise
-# strength in its own ONNX protobuf (`tract_onnx::pb`) before it's loaded.
-tract-onnx = "0.23"
-# Only for its `multithread-mm` feature: tract's matrix products on a pool of
-# threads, scoped to the Upscaler's runs (`multithread_tract_scope`), so no
-# other tract user in the process changes.
-tract-linalg = { version = "0.23", features = ["multithread-mm"] }
+# ONNX Runtime, the one engine ([415]; alone since [459]): the suite's
+# shared way onto it, the library found and the session set up, and the
+# thread count's default (Zyme Lite's rule). The library is opened at run
+# time, so the build and CI need no runtime. The weights are mixed for the
+# denoise strength in the ONNX file's own bytes (src/onnx.rs), no protobuf
+# library needed.
+zyme-onnx.workspace = true
 # Pictures in and out; the 2× path's Lanczos and alpha's resampling.
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
 # The model files are checked against pinned SHA-256s before they're run.
@@ -26,9 +24,6 @@ zyme-format.workspace = true
 # and the `derived` records in .zyme-library.json. The window's random
 # Import draws from its input (`Draw`).
 zyme-io.workspace = true
-# The physical cores, for the default thread count (src/threads.rs, Zyme
-# Lite's rule); already in the tree.
-num_cpus = "1.15"
 # The window (`zyme-upscaler` with no arguments, [408]), on Slint's Qt
 # backend through zyme-app like every app. The library and --run don't
 # touch them: --run never initialises Slint.
@@ -37,18 +32,6 @@ zyme-app.workspace = true
 # The worker's word comes back to the UI thread.
 futures-channel.workspace = true
 futures-core.workspace = true
-
-# ONNX Runtime, the default engine ([415], the author's ruling of 27
-# November 2026). Off in cargo by default, as Zyme Lite's, so CI and the
-# workspace build need no runtime; the package is built with it. As Zyme
-# Lite's: `load-dynamic`, the runtime's library opened at run time from
-# ORT_DYLIB_PATH or the system's library path, nothing downloaded at build
-# time. `prost` re-encodes the mixed model for it.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"], optional = true }
-prost = { version = "0.14", default-features = false, features = ["std"], optional = true }
-
-[features]
-ort = ["dep:ort", "dep:prost"]
 
 [dev-dependencies]
 # The tests read back the `.zyme-library.json` a run records into.
@@ -63,10 +46,10 @@ zyme-app = { workspace = true, features = ["testing"] }
 slint-build.workspace = true
 
 # The two ONNX files (4.9 MB each) and Real-ESRGAN's licence ship in the
-# package; nothing is downloaded at run time. Built with the `ort` feature,
-# as Zyme Lite is ([409]): both engines in one binary, ONNX Runtime's
-# library from zyme-onnxruntime, the suite's one shared copy, found by its
-# soname; tract when that library can't be loaded. Since the window ([408])
+# package; nothing is downloaded at run time. ONNX Runtime alone ([459]):
+# its library from zyme-onnxruntime, the suite's one shared copy, found by
+# its soname and opened at run time, so $auto can't see it: a hard
+# dependency, as Zyme Lite's ([409]). Since the window ([408])
 # it's an app like the others: Qt loads its Wayland plugin (qt6-wayland),
 # and the winit fallback EGL, Vulkan, Wayland and xkbcommon, at runtime
 # (dlopen), so $auto can't see them, as Matte's. The .desktop file is how
@@ -74,7 +57,6 @@ slint-build.workspace = true
 [package.metadata.deb]
 depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
-features = ["ort"]
 assets = [
     ["target/release/zyme-upscaler", "usr/bin/", "755"],
     ["models/realesr-general-x4v3.onnx", "usr/share/zyme/upscaler/", "644"],

@@ -140,6 +140,67 @@ fn with_no_printers_the_window_says_what_to_check() {
     assert!(!app.get_has_picture());
 }
 
+/// The window wired in both modes: Print's studio and Scan's desk.
+fn wired_both(studio: Studio, desk: Desk) -> (App, Shared, Desked) {
+    let (app, shared) = wired(studio);
+    let desk: Desked = Rc::new(RefCell::new(desk));
+    scanning::wire(&app, &desk, &shared);
+    (app, shared, desk)
+}
+
+/// A desk as SANE's stand-in answers would leave it: the fixture's three
+/// scanners, the eSCL one chosen and asked, a scan kept.
+fn scanned() -> Desk {
+    use crate::sane::{offers, scanners, tests as fixtures};
+    let mut desk = Desk::new(None, PathBuf::from("/srv/scans"));
+    desk.listed(Ok(scanners(fixtures::LIST)));
+    desk.asked("airscan:e0:Canon MF743C", Ok(offers(fixtures::ESCL)));
+    desk.start(false, PathBuf::from("/srv/scans/.part"));
+    desk.done(Ok(Some(PathBuf::from("/srv/scans/scan-20261201-101500.png"))));
+    desk
+}
+
+#[test]
+fn print_opens_on_print_and_scan_shows_the_scanners_and_their_choices() {
+    let (app, _, desk) = wired_both(full(), scanned());
+    assert!(!app.get_scan_mode(), "it opens on Print");
+    assert_eq!(app.get_scanners().row_count(), 3);
+    assert_eq!(app.get_scanner_index(), 0);
+    assert_eq!(
+        app.get_scanners().row_data(0).map(|row| (row.name, row.state)),
+        Some(("Canon MF743C".into(), "eSCL".into()))
+    );
+    assert!(app.get_scan_colour_offered() && app.get_sources_offered());
+    assert_eq!(app.get_resolution_label(), "300 dpi");
+    assert_eq!(app.get_resolutions().row_count(), 6);
+    assert!(app.get_can_scan() && app.get_can_preview() && !app.get_scanning());
+    assert_eq!(app.get_scan_folder(), "/srv/scans");
+    assert!(app.get_has_scan_picture() && app.get_can_print_scan());
+    assert_eq!(app.get_scan_status(), "Done: scan-20261201-101500.png in /srv/scans.");
+
+    app.invoke_resolution_chosen("600".into());
+    assert_eq!(app.get_resolution_label(), "600 dpi");
+    app.invoke_source_chosen(1);
+    assert!(app.get_feeder() && !app.get_can_preview(), "no preview from the feeder");
+    app.invoke_scan_colour_chosen(false);
+    assert!(!desk.borrow().colour);
+    // Print mode's keys are its own.
+    app.set_scan_mode(true);
+    assert!(!app.invoke_dispatch("p".into(), true, false));
+}
+
+#[test]
+fn with_no_scanners_scan_says_what_to_check() {
+    let mut desk = Desk::new(None, PathBuf::from("/srv/scans"));
+    desk.listed(Ok(Vec::new()));
+    let (app, _, _) = wired_both(full(), desk);
+    assert!(app.get_scanners_note().starts_with("No scanners found. Check that the scanner is on"));
+    assert!(!app.get_can_scan() && !app.get_can_preview());
+    // Before SANE has been asked at all, nothing is said.
+    let (app, _, _) = wired_both(full(), Desk::new(None, PathBuf::new()));
+    assert_eq!(app.get_scanners_note(), "");
+}
+
 /// The window stops at its minimum size and nothing is cut off there
 /// (`core/app-feel.md` §3.15), empty and with everything showing: three
 /// printers, colour, quality, the soft warning, a job to cancel.
@@ -160,5 +221,20 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     studio.listed(Err("The printing service (CUPS) isn't running.".to_owned()));
     let (app, _) = wired(studio);
     assert_eq!(app.get_printers_note(), "The printing service (CUPS) isn't running.");
+    zyme_app::testing::assert_fits_at_minimum(&app);
+
+    // Scan mode, with every choice, a pass under way and a scan shown.
+    let mut desk = scanned();
+    desk.start(true, PathBuf::from("/tmp/preview.png"));
+    let (app, _, _) = wired_both(full(), desk);
+    app.set_scan_mode(true);
+    assert!(app.get_scanning());
+    zyme_app::testing::assert_fits_at_minimum(&app);
+
+    // And with none found.
+    let mut desk = Desk::new(None, PathBuf::from("/srv/scans"));
+    desk.listed(Ok(Vec::new()));
+    let (app, _, _) = wired_both(full(), desk);
+    app.set_scan_mode(true);
     zyme_app::testing::assert_fits_at_minimum(&app);
 }

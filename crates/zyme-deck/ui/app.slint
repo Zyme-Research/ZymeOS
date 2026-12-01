@@ -1,13 +1,18 @@
-// Deck's window ([322]): the canvas on the left, under the camera
+// Deck's window ([322]): Zyme Draw's header across the top ("← setup" and
+// its links; the ZYME mark is gone, [457]), the canvas on the left, under the camera
 // (`@zyme/canvas.slint`, Z's and Promise's), and a fixed panel on the right
 // with the moment's title, the card's controls and, pinned at its foot,
 // the deck dock: the deck, which is the button, and the card dealt from it
-// face up beside it. A grid of pictures to take from covers the canvas
-// while it's open, and the Plinth ([358]) covers it once the Coda lands.
+// face up beside it ([425]: the panel and the dock as Zyme Draw's). A grid of pictures to take from covers the canvas
+// while it's open, a card's page ([427], Searcher's) while it has one, and
+// the Plinth ([358]) once the Coda lands.
 // Before a session, and after "← setup", the opening page
 // ([356], Zyme Draw's Setup) covers the whole window, and the deck editor
 // ([357], Zyme Draw's `DeckEditor.jsx`) covers the opening page while it's
-// open.
+// open. Foundry ([367], Zyme Draw's card maker) opens from the opening
+// page in the same window: the header says FOUNDRY and what's being cast,
+// its commission and its plates cover the canvas in turn, and the canvas
+// is the face.
 //
 // The window never names a card (Zyme Draw's own rule): it draws whatever
 // controls Rust hands it (`ControlRow`), the faces Rust picks, and sends
@@ -17,15 +22,19 @@
 import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZColourPicker, ZColourSwatch, ZField, ZKeysSheet, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
+import { ZIcon } from "@zyme/icons.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
 export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 
-// One row of the card's controls. `kind`: 0 a hint, 1 a slider, 2 modes,
-// 3 a button, 4 cards to choose from (their faces, and `options` their
-// names).
+// One row of the card's controls. `kind`: 0 a hint, 1 a slider (named on
+// hover by `tip`, where it has one), 2 modes (each an icon from `zyme-app`'s
+// set, or its name where `icons` has none, and named on hover by `tips`),
+// 3 a button, 4 a colour (`colour`, shown as `hex`, named on hover by
+// `tip`), 5 a stepper (a whole number `value`, never under `minimum`, its
+// − and + named on hover by `tips`).
 export struct ControlRow {
     kind: int,
     label: string,
@@ -34,8 +43,41 @@ export struct ControlRow {
     maximum: float,
     unit: string,
     options: [string],
+    icons: [string],
+    tips: [string],
     chosen: int,
-    faces: [image],
+    tip: string,
+    colour: color,
+    hex: string,
+}
+
+// A card on a card's page: its face, its name, its ×count chip, and
+// whether it's the one chosen.
+export struct PageCard {
+    face: image,
+    name: string,
+    count: string,
+    chosen: bool,
+}
+
+// A row of a placement's layers list: a placed picture's file name and
+// its thumbnail, `loaded` once it has one.
+export struct PlacedLayer {
+    name: string,
+    thumb: image,
+    loaded: bool,
+}
+
+// One of the ground picker's swatches ([443]): its colour and its name.
+export struct GroundSwatch {
+    colour: color,
+    name: string,
+}
+
+// A line the panel says: a hint, or an error at full strength.
+export struct PanelLine {
+    text: string,
+    error: bool,
 }
 
 // A picture in a grid: its tile, and its badge once taken.
@@ -44,10 +86,26 @@ export struct Tile {
     badge: string,
 }
 
+// A card on the deck overlay ([429]): its face (and its text face, where
+// it has none), its tag ("searched", "set aside", "in hand"), its ×count
+// chip among what remains, and whether it's the card in hand, dimmed.
+export struct DeckCard {
+    face: image,
+    name: string,
+    kind: string,
+    tint: int,
+    tag: string,
+    count: string,
+    dimmed: bool,
+}
+
 // A card in the deck editor's pool, as Rust describes it.
 export struct PoolRow {
     face: image,
     name: string,
+    // Its text face, where it has no art.
+    kind: string,
+    tint: int,
     description: string,
     copies: int,
     // Searcher, Skim and Delay: the "deck card" tag.
@@ -56,13 +114,6 @@ export struct PoolRow {
     unavailable: bool,
     can-add: bool,
     can-remove: bool,
-}
-
-// A small uppercase label, as every app's panels head their sections.
-component Label inherits Text {
-    font-size: Theme.text-xs;
-    letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
 }
 
 component HRule inherits Rectangle {
@@ -75,72 +126,107 @@ component VRule inherits Rectangle {
     background: Theme.line;
 }
 
-// The one card back: Zyme Draw's ZYME mark on a flat field.
+// The one card back ([457], the author's departure from Zyme Draw, whose
+// back is its ZYME png on paper): the theme's ground lifted a step
+// lighter (Oklch lightness +0.05, the pasteboard's step the other way),
+// so it follows the theme and light or dark live, the solid ground and
+// never the window's see-through one, and on it, centred, the Zyme blob
+// in the theme's muted ink, half the card's width.
 component CardBack inherits Rectangle {
-    in property <image> mark;
-    // Paper, not Theme: the back is Zyme Draw's card, like its faces, and
-    // its grey mark needs a light field to read on any ground.
-    background: #e6e2d8;
-    border-width: Theme.hairline;
-    border-color: Theme.line;
-    border-radius: 6px;
-    Image {
-        source: root.mark;
-        width: parent.width * 0.62;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        image-fit: contain;
-    }
-}
-
-// A card's face at 745 × 1040, Zyme Draw's art, or its name on the frame
-// when it has none.
-component CardFace inherits Rectangle {
-    in property <image> face;
-    in property <string> name;
-    // The name's size on a card with no face: smaller on the deck
-    // editor's icons.
-    in property <length> name-size: Theme.text-sm;
+    background: Colors.oklch(
+        min(1, Theme.ground.to-oklch().lightness + 0.05), Theme.ground.to-oklch().chroma,
+        Theme.ground.to-oklch().hue);
     border-width: Theme.hairline;
     border-color: Theme.line;
     border-radius: 6px;
     clip: true;
-    background: Theme.pasteboard;
+    // The blob, traced from `faces/zymeOS_logo_only.png` with potrace: its
+    // four contours, the outer and inner bands filled even-odd.
+    Path {
+        width: parent.width * 0.5;
+        height: self.width * 531 / 551.5;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 551.5;
+        viewbox-height: 531;
+        fill: Theme.muted;
+        fill-rule: evenodd;
+        commands: "M 223 4.2 C 137.4 13.5 26.3 124.7 6.5 220.9 C 0.3 250.9 0 274.8 5.5 296.2 C 16.2 338.1 47.8 379 117.3 441.8 C 172.2 491.3 211.6 514.9 249.8 520.9 C 251.7 521.2 254.9 521.7 257 522.1 C 312.5 531 433.2 482.6 488.3 429.3 C 522.1 396.6 544.2 354.6 550 312.2 C 551.3 302.4 551.5 299.1 551.5 288.5 C 551.5 231.8 528.5 194.7 462.7 144.8 C 460.2 142.9 455.5 139.3 452.2 136.8 C 448.9 134.3 443.2 129.9 439.5 127.2 C 433.2 122.4 426.3 117.2 408.5 103.5 C 301.4 21.2 261.7 0 223 4.2 Z M 231.2 54.2 C 276.7 59.7 322.1 86.1 391 146.9 C 444.5 194.2 475.7 225.1 489.2 244.1 C 525.9 295.9 511.7 361.2 453.6 407.6 C 418.9 435.2 363.6 460 316.8 468.9 C 309.2 470.3 305.9 470.8 296.1 471.9 C 255.5 476.8 213.2 464 175 435.4 C 132.4 403.4 72.1 334.6 52.6 295.5 C 41.5 273.6 36.7 248.1 40 229.2 C 41.2 221.7 41.7 219.6 42.9 214.9 C 50.2 186.6 69.7 154.9 100.9 120.8 C 146.6 70.8 189 49 231.2 54.2 Z M 221.5 107.2 C 190.4 111 162.1 129.5 137.2 162.2 C 119.6 185.5 110.2 206 106 230.4 C 95 294.2 161.1 398.2 230.8 426.6 C 250.5 434.7 280.5 438.8 300.4 436 C 302.2 435.8 305.8 435.2 308.2 434.9 C 367.8 427.1 429.4 389.4 449 348.7 C 469.8 305.8 452.4 264.9 384.1 196.6 C 317.2 129.7 266.4 101.8 221.5 107.2 Z M 267.6 183.2 C 320.2 190.8 386.8 252.6 397 303.6 C 405.4 345.1 364.7 385.8 305.5 395.1 C 218.9 408.6 151.4 313.4 190 232.2 C 203.4 203.9 223.1 187.4 248.8 183 C 252.8 182.3 261.9 182.4 267.6 183.2 Z";
+    }
+}
+
+// A card's face at 745 × 1040, Zyme Draw's art, or, when it has none,
+// Zyme Draw's text face (`Card.jsx`): a small line saying what it is
+// (`kind`), its name, and its family's tint (`tint`: 0 plain, the Coda's
+// and Stash Return's; 1 warm, an image card's; 2 cool, a deck card's).
+// The tints and their inks are Zyme Draw's card colours (`tokens.css`'s
+// `--family-*`), not the theme's, as the faces are. `lit` is the pointer
+// over a face that opens larger.
+component CardFace inherits Rectangle {
+    in property <image> face;
+    in property <string> name;
+    in property <string> kind;
+    in property <int> tint;
+    in property <bool> lit;
+    // The text face's sizes: Zyme Draw's tile's (0.85rem, 0.5rem) unless
+    // set; its panel and zoom sizes are larger, the pool's icons smaller,
+    // with no kind line (0).
+    in property <length> name-size: 13px;
+    in property <length> kind-size: 8px;
+    border-width: Theme.hairline;
+    border-color: root.lit ? Theme.muted : Theme.line;
+    border-radius: 6px;
+    clip: true;
+    background: root.tint == 1 ? @linear-gradient(165deg, #2d2520 0%, #221c18 100%)
+        : root.tint == 2 ? @linear-gradient(165deg, #202b36 0%, #191f27 100%)
+        : @linear-gradient(165deg, Theme.pasteboard 0%, Theme.pasteboard 100%);
     if root.face.width > 0: Image {
         source: root.face;
         width: parent.width;
         height: parent.height;
         image-fit: cover;
     }
-    if root.face.width == 0: Text {
+    if root.face.width == 0: VerticalLayout {
         // A small name runs nearer the edge.
-        x: root.name-size < Theme.text-sm ? 2px : 6px;
-        width: parent.width - 2 * self.x;
-        height: parent.height;
-        text: root.name;
-        font-family: Theme.mono;
-        font-size: root.name-size;
-        color: Theme.ink;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        padding: root.name-size < 10px ? 2px : 12px;
+        spacing: 10px * root.name-size / 20px;
+        alignment: center;
+        if root.kind != "" && root.kind-size > 0: Text {
+            text: root.kind.to-uppercase();
+            font-size: root.kind-size;
+            letter-spacing: 0.2 * root.kind-size;
+            color: root.tint == 1 ? #a58a68 : root.tint == 2 ? #7e96b4 : Theme.muted;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.name;
+            font-size: root.name-size;
+            font-weight: 300;
+            letter-spacing: 0.05 * root.name-size;
+            color: root.tint == 0 ? Theme.ink : #eeeeee;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
     }
 }
 
 // The dealt card turning face up as it comes off the deck (Zyme Draw's
 // `card-turn-over`, 560 ms): `flip` 0 is its back beside the deck, 1 its
 // face in place. A turn in the plane: the card narrows to its edge and
-// opens on its face.
+// opens on its face. `in-place` is the same turn with no travel (Zyme
+// Draw's `card-turn-in-place`): the deck's own top card, looked at where
+// it lies.
 component FlipCard inherits Rectangle {
     in property <image> face;
     in property <string> name;
-    in property <image> mark;
     in property <float> flip: 1;
+    in property <bool> in-place;
+    in property <bool> lit;
     property <float> open: abs(1 - 2 * root.flip);
     property <length> drawn: root.width * root.open;
-    property <length> travel: -0.48 * root.width * (1 - root.flip);
+    property <length> travel: root.in-place ? 0 : -0.48 * root.width * (1 - root.flip);
     if root.flip < 0.5: CardBack {
-        mark: root.mark;
         x: root.travel + (root.width - root.drawn) / 2;
         width: root.drawn;
         height: parent.height;
@@ -148,9 +234,81 @@ component FlipCard inherits Rectangle {
     if root.flip >= 0.5: CardFace {
         face: root.face;
         name: root.name;
+        lit: root.lit;
         x: root.travel + (root.width - root.drawn) / 2;
         width: root.drawn;
         height: parent.height;
+    }
+}
+
+// A card lying in the panel itself (the Coda's), flipping in as it comes
+// (Zyme Draw's `card--flip`, 480 ms): `flip` 0 is edge on, small and
+// clear, 1 the face at full size. In the plane, as the dealt card turns.
+component PanelCard inherits Rectangle {
+    in property <image> face;
+    in property <string> name;
+    in property <string> kind;
+    in property <float> flip: 1;
+    in property <bool> lit;
+    property <float> scale: 0.85 + 0.15 * root.flip;
+    CardFace {
+        face: root.face;
+        name: root.name;
+        kind: root.kind;
+        lit: root.lit;
+        name-size: 20px;
+        kind-size: 10px;
+        width: root.width * root.flip * root.scale;
+        height: root.height * root.scale;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        opacity: min(1, root.flip / 0.6);
+    }
+}
+
+// The dock's one-shot line, in the slot above the deck (Zyme Draw's
+// `dock-notice`): bordered, so it reads as the token's place taken, and
+// sliding in as it comes (320 ms), `arrive` running 0 to 1.
+component DockNotice inherits Rectangle {
+    in property <string> text;
+    in property <float> arrive: 1;
+    border-width: Theme.hairline;
+    border-color: Theme.muted;
+    border-radius: 4px;
+    background: Theme.wash;
+    height: line.preferred-height + 16px;
+    opacity: root.arrive;
+    line := Text {
+        x: 10px;
+        y: 8px - 6px * (1 - root.arrive);
+        width: parent.width - 20px;
+        text: root.text;
+        font-size: Theme.text-sm;
+        color: Theme.ink;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+}
+
+// A control's hover name, Zyme Draw's `title` ([432], [430]): what it is
+// and its key ("Arrange — W", "Commit this round and draw — Enter"), drawn
+// just above whatever it's placed in, over what's above that.
+component HoverName inherits Rectangle {
+    in property <string> text;
+    x: 0;
+    y: -self.height - 4px;
+    width: name.preferred-width + 16px;
+    height: name.preferred-height + 10px;
+    background: Theme.ground;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    name := Text {
+        x: 8px;
+        y: 5px;
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
     }
 }
 
@@ -160,6 +318,8 @@ component Control inherits VerticalLayout {
     callback slid(float);
     callback released();
     callback chosen(int);
+    // A colour row's swatch clicked: where the picker should stand.
+    callback pick(length, length);
 
     if root.item.kind == 0: Text {
         text: root.item.label;
@@ -167,7 +327,9 @@ component Control inherits VerticalLayout {
         color: Theme.muted;
         wrap: word-wrap;
     }
-    if root.item.kind == 1: HorizontalLayout {
+    // A slider, named on hover over its whole row, as Zyme Draw's label.
+    if root.item.kind == 1: hover := TouchArea {
+      HorizontalLayout {
         spacing: 6px;
         slider := ZSlider {
             label: root.item.label;
@@ -189,65 +351,851 @@ component Control inherits VerticalLayout {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
+      }
+      if hover.has-hover && root.item.tip != "": HoverName {
+          text: root.item.tip;
+      }
     }
+    // Modes: Zyme Draw's mode buttons ([432]), an icon each where it has
+    // one, named on hover just above the button, over the row before it.
     if root.item.kind == 2: HorizontalLayout {
         spacing: 4px;
         alignment: start;
-        for option[index] in root.item.options: ZButton {
-            text: option;
+        for option[index] in root.item.options: button := ZButton {
+            property <string> icon: index < root.item.icons.length ? root.item.icons[index] : "";
+            property <string> tip: index < root.item.tips.length ? root.item.tips[index] : "";
+            text: self.icon == "" ? option : "";
+            width: self.icon == "" ? self.min-width : 40px;
             active: index == root.item.chosen;
+            accessible-label: option;
             clicked => { root.chosen(index); }
+            if button.icon != "": ZIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                name: button.icon;
+                ink: Theme.ink;
+                ground: Theme.bevel ? (button.active || button.hovered ? Theme.key-high : Theme.key-top) : Theme.ground;
+            }
+            if button.hovered && button.tip != "": HoverName {
+                text: button.tip;
+            }
         }
     }
-    if root.item.kind == 3: ZButton {
+    // A button, named on hover just above it where Zyme Draw titles it
+    // (Etch's Zoom in, "Enter").
+    if root.item.kind == 3: action := ZButton {
         text: root.item.label;
         clicked => { root.chosen(0); }
+        if action.hovered && root.item.tip != "": HoverName {
+            text: root.item.tip;
+        }
     }
-    // Cards to choose from, three across, by face and name.
-    if root.item.kind == 4: Rectangle {
-        property <int> columns: 3;
-        property <length> cell: self.width / self.columns;
-        height: Math.ceil(root.item.faces.length / self.columns) * (self.cell / 745 * 1040 + 22px);
-        for face[index] in root.item.faces: Rectangle {
-            x: Math.mod(index, parent.columns) * parent.cell;
-            y: Math.floor(index / parent.columns) * (parent.cell / 745 * 1040 + 22px);
-            width: parent.cell;
-            height: parent.cell / 745 * 1040 + 22px;
-            CardFace {
-                x: 3px;
-                y: 3px;
-                width: parent.width - 6px;
-                height: (parent.width - 6px) / 745 * 1040;
-                face: face;
-                name: root.item.options[index];
-                border-color: pick.has-hover ? Theme.ink : Theme.line;
+    // A colour: Zyme Draw's `color` control (its label, the native colour
+    // input, the hex beside it), here `zyme-app`'s swatch, which opens the
+    // colour picker, and the hex; named on hover over its whole row, as
+    // Zyme Draw's label.
+    if root.item.kind == 4: colour-hover := TouchArea {
+      HorizontalLayout {
+        spacing: 10px;
+        Text {
+            width: 72px;
+            text: root.item.label;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZColourSwatch {
+                colour: root.item.colour;
+                opens: true;
+                label: root.item.label;
+                clicked(x, y) => { root.pick(x, y); }
             }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.item.hex;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+      }
+      if colour-hover.has-hover && root.item.tip != "": HoverName {
+          text: root.item.tip;
+      }
+    }
+    // A stepper: Zyme Draw's `RunSizeControl`, its label, − the value +.
+    if root.item.kind == 5: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text {
+            width: 72px;
+            text: root.item.label;
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        fewer := ZButton {
+            width: 32px;
+            text: "−";
+            enabled: root.item.value > root.item.minimum;
+            accessible-label: root.item.tips.length > 0 ? root.item.tips[0] : "";
+            clicked => { root.chosen(0); }
+            if fewer.hovered && root.item.tips.length > 0: HoverName {
+                text: root.item.tips[0];
+            }
+        }
+        Text {
+            min-width: 24px;
+            text: round(root.item.value);
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        more := ZButton {
+            width: 32px;
+            text: "+";
+            accessible-label: root.item.tips.length > 1 ? root.item.tips[1] : "";
+            clicked => { root.chosen(1); }
+            if more.hovered && root.item.tips.length > 1: HoverName {
+                text: root.item.tips[1];
+            }
+        }
+    }
+}
+
+// One of Foundry's type slots as drawn ([368]): its picture, and where it
+// lies on the face, in master pixels.
+export struct TypePicture {
+    image: image,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+}
+
+// Foundry's type over the face ([368], Zyme Draw's `typeLayer.js`): each
+// slot's picture where the camera has the face, the slot picked framed
+// with its handles, and the slot being edited as a field in its place.
+// It takes no press but the field's: the canvas's press reaches Rust,
+// which picks, drags and sizes the slots.
+component TypeLayer inherits Rectangle {
+    in property <[TypePicture]> pictures;
+    in property <bool> picked;
+    in property <Bounds> frame;
+    in property <[Node]> handles;
+    in property <bool> editing;
+    in property <Bounds> edit-at;
+    in property <string> edit-text;
+    in property <float> edit-size;
+    in property <color> edit-ink;
+    in property <bool> edit-lines;
+    // The field's text and its caret's byte; the caret's byte back, in
+    // `edit-text` as Rust shows it again.
+    callback edited(string, int) -> int;
+    callback edit-done();
+    pure function sx(x: float) -> length { return (CanvasState.origin-x + x * CanvasState.zoom) * 1px; }
+    pure function sy(y: float) -> length { return (CanvasState.origin-y + y * CanvasState.zoom) * 1px; }
+
+    for picture in root.pictures: Image {
+        source: picture.image;
+        x: root.sx(picture.x);
+        y: root.sy(picture.y);
+        width: picture.width * CanvasState.zoom * 1px;
+        height: picture.height * CanvasState.zoom * 1px;
+    }
+    // Fabric's selection: the box as a hairline, dark under light, and a
+    // square at each handle.
+    if root.picked: Rectangle {
+        x: root.sx(root.frame.x0) - 1px;
+        y: root.sy(root.frame.y0) - 1px;
+        width: (root.frame.x1 - root.frame.x0) * CanvasState.zoom * 1px + 2px;
+        height: (root.frame.y1 - root.frame.y0) * CanvasState.zoom * 1px + 2px;
+        border-width: Theme.hairline;
+        border-color: #000000a0;  // black and white, not Theme: shows on any picture
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: Theme.hairline;
+            border-color: #ffffffc0;  // black and white, not Theme: shows on any picture
+        }
+    }
+    if root.picked: Rectangle {
+        for handle in root.handles: Rectangle {
+            x: root.sx(handle.x) - 5px;
+            y: root.sy(handle.y) - 5px;
+            width: 10px;
+            height: 10px;
+            background: #ffffff;
+            border-width: Theme.hairline;
+            border-color: #000000;
+        }
+    }
+    if root.editing: FocusScope {
+        x: root.sx(root.edit-at.x0);
+        y: root.sy(root.edit-at.y0);
+        width: max(40px, (root.edit-at.x1 - root.edit-at.x0) * CanvasState.zoom * 1px);
+        height: max(field.preferred-height, (root.edit-at.y1 - root.edit-at.y0) * CanvasState.zoom * 1px);
+        // Esc ends the edit, as Fabric's does; Enter too on a single line.
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.edit-done();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            background: #ffffff60;
+            border-width: Theme.hairline;
+            border-color: #000000a0;  // black and white, not Theme: shows on any picture
+        }
+        field := TextInput {
+            width: parent.width;
+            text: root.edit-text;
+            font-size: max(6px, root.edit-size * CanvasState.zoom * 1px);
+            color: root.edit-ink;
+            single-line: !root.edit-lines;
+            // The face's own wrap ([458]): Rust breaks the description's
+            // lines where `ab_glyph` lays them, so the field never wraps by
+            // its own font.
+            wrap: no-wrap;
+            init => { self.focus(); self.select-all(); }
+            edited => {
+                let caret = root.edited(self.text, self.cursor-position-byte-offset);
+                if self.text != root.edit-text {
+                    self.text = root.edit-text;
+                    self.set-selection-offsets(caret, caret);
+                }
+            }
+            accepted => { root.edit-done(); }
+        }
+    }
+}
+
+// Foundry's commission over the canvas ([367], Zyme Draw's
+// `CommissionPick`): every face that may be cast, as tiles twice the
+// deck's (208 px), scrolling where they run past the foot; a click casts
+// one at once, and "Deal me a commission" lets the deck decide.
+component CommissionPage inherits Rectangle {
+    in property <[DeckCard]> cards;
+    callback chosen(int);
+    callback dealt();
+
+    property <length> tile: 208px;
+    property <length> tile-height: self.tile * 1040 / 745;
+    property <length> gap: 14px;
+    property <length> name-height: 16px;
+
+    background: Theme.pasteboard;
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Text {
+            text: "THE COMMISSION";
+            font-family: Theme.mono;
+            font-size: Theme.text-md;
+            letter-spacing: Theme.tracking-label;
+            color: Theme.ink;
+        }
+        Text {
+            text: "Every cast opens on a commission: the card this face is for. Choose one, or let the deck decide.";
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        Flickable {
+            vertical-stretch: 1;
+            property <int> columns: max(1, floor((self.width - 8px + root.gap) / (root.tile + root.gap)));
+            property <length> cell-height: root.tile-height + 5px + root.name-height;
+            content-height: Math.ceil(root.cards.length / self.columns) * (self.cell-height + root.gap) + 6px;
+            for card[index] in root.cards: Rectangle {
+                x: 4px + Math.mod(index, parent.columns) * (root.tile + root.gap);
+                y: 6px + Math.floor(index / parent.columns) * (parent.cell-height + root.gap);
+                width: root.tile;
+                height: parent.cell-height;
+                CardFace {
+                    width: root.tile;
+                    height: root.tile-height;
+                    face: card.face;
+                    name: card.name;
+                    kind: card.kind;
+                    tint: card.tint;
+                }
+                Text {
+                    y: root.tile-height + 5px;
+                    width: parent.width;
+                    height: root.name-height;
+                    text: card.name;
+                    font-size: Theme.text-xs;
+                    letter-spacing: 0.04 * Theme.text-xs;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: top;
+                    overflow: elide;
+                }
+                cast := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.chosen(index); }
+                }
+                // Zyme Draw's `title`, over the face's top.
+                if cast.has-hover: HoverName {
+                    x: 6px;
+                    y: 6px;
+                    text: "Cast " + card.name;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            ZButton {
+                text: "Deal me a commission";
+                primary: true;
+                clicked => { root.dealt(); }
+            }
+        }
+    }
+}
+
+// Foundry's plate deal over the canvas ([367], Zyme Draw's `PlateDeal`):
+// every plate in the folder, face up, chosen and never dealt, each on
+// white so its window reads as it will on the face; or why there are none,
+// the folder looked in, and a way to choose another.
+component PlatesPage inherits Rectangle {
+    in property <string> hint;
+    in property <string> error;
+    in property <string> folder;
+    in property <[image]> plates;
+    callback taken(int);
+    callback choose-folder();
+
+    // `.foundry-plate-row`: tiles at least 150 px, at most 260, 16 px apart.
+    property <length> least: 150px;
+    property <length> gap: 16px;
+
+    background: Theme.pasteboard;
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Text {
+            text: "THE PLATE";
+            font-family: Theme.mono;
+            font-size: Theme.text-md;
+            letter-spacing: Theme.tracking-label;
+            color: Theme.ink;
+        }
+        if root.error == "": Text {
+            text: root.hint;
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        if root.error != "": VerticalLayout {
+            spacing: 8px;
             Text {
-                y: parent.height - 18px;
-                width: parent.width;
-                text: root.item.options[index];
+                text: root.error;
+                font-size: Theme.text-sm;
+                color: Theme.ink;
+                wrap: word-wrap;
+            }
+            if root.folder != "": Text {
+                text: root.folder;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
-                color: Theme.ink;
-                horizontal-alignment: center;
-                overflow: elide;
+                color: Theme.muted;
+                wrap: char-wrap;
             }
-            pick := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.chosen(index); }
+            HorizontalLayout {
+                alignment: start;
+                ZButton {
+                    text: "Choose plates folder";
+                    clicked => { root.choose-folder(); }
+                }
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            property <length> room: self.width - 24px;
+            property <int> columns: max(1, floor((self.room + root.gap) / (root.least + root.gap)));
+            property <length> cell: (self.room - (self.columns - 1) * root.gap) / self.columns;
+            property <length> tile: min(260px, self.cell);
+            property <length> tile-height: self.tile * 1040 / 745;
+            content-height: Math.ceil(root.plates.length / self.columns) * (self.tile-height + root.gap) + 24px;
+            for plate[index] in root.plates: Rectangle {
+                x: 12px + Math.mod(index, parent.columns) * (parent.cell + root.gap) + (parent.cell - parent.tile) / 2;
+                y: 12px + Math.floor(index / parent.columns) * (parent.tile-height + root.gap);
+                width: parent.tile;
+                height: parent.tile-height;
+                border-radius: 4px;
+                border-width: take.has-hover ? 2px : Theme.hairline;
+                border-color: take.has-hover ? Theme.ink : Theme.line;
+                // White behind the plate: its window reads as the empty
+                // face will through it.
+                background: white;
+                clip: true;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: plate;
+                    image-fit: cover;
+                    accessible-role: image;
+                    accessible-label: "A blank plate";
+                }
+                take := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.taken(index); }
+                }
+                if take.has-hover: HoverName {
+                    x: 6px;
+                    y: 6px;
+                    text: "Take this plate";
+                }
+            }
+        }
+    }
+}
+
+// How many of a card are left, on its face's foot: Zyme Draw's ×count chip
+// (`card-count`), a dark badge over the art, in its colours.
+// Zyme Draw's placement layers list (`PlacementLayers.jsx`, [428]): a row
+// for each placed picture, topmost first, its thumbnail (28 px, cropped to
+// fill, as `.layer-row img` draws it) and its file name; with two, "Drag
+// to reorder the stack." over it, and a row dragged onto another restacks
+// them, the row dragged dimmed and the one under the pointer lit. Until
+// the pictures land, their file names alone (`placed-files`).
+// The ground picker ([443], Zyme Draw's `GroundPicker`): GROUND, its
+// eight swatches (each named on hover, the chosen one ringed), Custom's
+// swatch opening the colour picker with the hex beside it, and the hint.
+component GroundPicker inherits VerticalLayout {
+    in property <[GroundSwatch]> swatches;
+    in property <int> chosen;
+    in property <color> colour;
+    in property <string> hex;
+    callback swatch(int);
+    // Custom's swatch clicked: where the picker should stand.
+    callback pick(length, length);
+
+    spacing: 8px;
+    Text {
+        text: "GROUND";
+        font-size: Theme.text-xs;
+        letter-spacing: 0.1 * Theme.text-xs;
+        color: Theme.muted;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for swatch[index] in root.swatches: chip-hover := TouchArea {
+            width: 26px;
+            height: 26px;
+            ZColourSwatch {
+                colour: swatch.colour;
+                current: index == root.chosen;
+                label: swatch.name;
+                clicked => { root.swatch(index); }
+            }
+            if chip-hover.has-hover: HoverName {
+                text: swatch.name;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            width: 72px;
+            text: "Custom";
+            font-size: Theme.text-xs;
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            ZColourSwatch {
+                colour: root.colour;
+                opens: true;
+                label: "Custom";
+                clicked(x, y) => { root.pick(x, y); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.hex;
+            font-family: Theme.mono;
+            font-size: Theme.text-sm;
+            color: Theme.ink;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        text: "The color under the image. It bakes in with the arrangement when you draw.";
+        font-size: Theme.text-sm;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+}
+
+component PlacementLayers inherits VerticalLayout {
+    in property <[PlacedLayer]> layers;
+    in property <bool> reorder;
+    callback reordered(int, int);
+    // The row a drag took up, and the row it's over: −1 for none.
+    property <int> dragging: -1;
+    property <int> over: -1;
+    property <length> row-height: 38px;
+    property <length> gap: 4px;
+    pure function row-at(y: length) -> int {
+        return max(0, min(root.layers.length - 1, floor(y / (root.row-height + root.gap))));
+    }
+    spacing: 4px;
+
+    if root.reorder: Text {
+        text: "Drag to reorder the stack.";
+        font-size: Theme.text-sm;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        height: rows.preferred-height;
+        rows := VerticalLayout {
+            spacing: root.gap;
+            for layer[index] in root.layers: Rectangle {
+                property <bool> lit: root.dragging >= 0 && root.over == index;
+                height: layer.loaded ? root.row-height : name-line.preferred-height + 10px;
+                border-width: Theme.hairline;
+                border-color: self.lit ? Theme.ink.with-alpha(0.5) : Theme.line;
+                border-radius: Theme.corner;
+                background: self.lit ? Theme.lit : Theme.wash;
+                opacity: root.dragging == index ? 0.4 : 1;
+                name-line := HorizontalLayout {
+                    padding-left: layer.loaded ? 7px : 9px;
+                    padding-right: 9px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    spacing: 8px;
+                    if layer.loaded: Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        background: Theme.well;
+                        border-radius: Theme.corner;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: layer.thumb;
+                            image-fit: cover;
+                        }
+                    }
+                    Text {
+                        text: layer.name;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.muted;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        if root.reorder: drag := TouchArea {
+            mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+            changed pressed => {
+                if self.pressed {
+                    root.dragging = root.row-at(self.pressed-y);
+                    root.over = root.dragging;
+                } else {
+                    if root.dragging >= 0 && root.over >= 0 && root.over != root.dragging {
+                        root.reordered(root.dragging, root.over);
+                    }
+                    root.dragging = -1;
+                    root.over = -1;
+                }
+            }
+            // Over a row, or off the list, where a drop restacks nothing.
+            moved => {
+                if self.pressed {
+                    root.over = self.mouse-x < 0 || self.mouse-x > self.width || self.mouse-y < 0
+                        || self.mouse-y > self.height ? -1 : root.row-at(self.mouse-y);
+                }
+            }
+        }
+    }
+}
+
+component CountChip inherits Rectangle {
+    in property <string> text;
+    width: chip.preferred-width + 12px;
+    height: chip.preferred-height + 2px;
+    border-radius: 4px;
+    border-width: Theme.hairline;
+    border-color: #ffffff2e;
+    background: #000000a6;
+    chip := Text {
+        text: root.text;
+        font-size: Theme.text-xs;
+        color: #e9e9e3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A card's page over the canvas ([427]), Zyme Draw's card `Overlay` in its
+// grid pages' chrome: the title and the line under it, then the piece as
+// it stands (its "Image Status", up to 300 px or a third of the row) beside
+// the cards left as 104 px tiles with their ×count chips and names, and the
+// foot's line and its one button. A click chooses a tile, in the place
+// green, a second puts it back. With nothing to choose, the head alone.
+// The stash's ([426], Zyme Draw's `StashReturnPreview`) holds one picture
+// whole instead, contained, never cropped: nothing to choose, so its
+// button is always ready.
+component Page inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <bool> glance-shown;
+    in property <image> glance;
+    // One picture shown whole, and it (empty while it's still being read).
+    in property <bool> whole;
+    in property <image> picture;
+    in property <[PageCard]> cards;
+    in property <string> foot;
+    in property <string> confirm;
+    in property <bool> ready;
+    callback clicked(int);
+    callback confirmed();
+
+    // Zyme Draw's tile: 104 px wide at 745 × 1040, the name 5 px under it,
+    // 14 px between tiles.
+    property <length> tile: 104px;
+    property <length> tile-height: self.tile * 1040 / 745;
+    property <length> gap: 14px;
+    // One line of name: every card's fits at 104 px.
+    property <length> name-height: 16px;
+
+    background: Theme.pasteboard;
+
+    // Nothing under the page is worked: the canvas takes no press or wheel.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        Text {
+            text: root.title;
+            font-family: Theme.mono;
+            font-size: Theme.text-md;
+            letter-spacing: Theme.tracking-label;
+            color: Theme.ink;
+        }
+        Text {
+            text: root.hint;
+            font-size: Theme.text-sm;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        if root.cards.length > 0: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 24px;
+            // The piece as it stands: you're choosing for it, so it stands
+            // right there. 4 : 5, cropped to fill, its caption under it.
+            if root.glance-shown: Rectangle {
+                width: min(300px, 0.32 * parent.width);
+                property <length> picture-height: max(0px, min(self.width * 5 / 4, self.height - 6px - caption.preferred-height));
+                Image {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.picture-height;
+                    source: root.glance;
+                    image-fit: cover;
+                    accessible-role: image;
+                    accessible-label: "The work as it stands";
+                }
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.picture-height;
+                    border-width: Theme.hairline;
+                    border-color: Theme.muted;
+                }
+                caption := Text {
+                    x: 0;
+                    y: parent.picture-height + 6px;
+                    width: parent.width;
+                    // `uiText.json`'s `shared.workGlance`.
+                    text: "Image Status";
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+            }
+            // The cards left, wrapping, scrolled when they run past the
+            // foot; room at the edges for the chosen one's lift.
+            Flickable {
+                horizontal-stretch: 1;
+                property <int> columns: max(1, floor((self.width - 8px + root.gap) / (root.tile + root.gap)));
+                property <length> cell-height: root.tile-height + 5px + root.name-height;
+                content-height: Math.ceil(root.cards.length / self.columns) * (self.cell-height + root.gap) + 6px;
+                for card[index] in root.cards: Rectangle {
+                    x: 4px + Math.mod(index, parent.columns) * (root.tile + root.gap);
+                    y: 6px + Math.floor(index / parent.columns) * (parent.cell-height + root.gap);
+                    width: root.tile;
+                    height: parent.cell-height;
+                    // The chosen card lifts off the sheet: 6 % larger, a
+                    // thick place-green edge and a green glow (Zyme Draw's
+                    // `.deck-cell.chosen`, 120 ms).
+                    property <float> lift: card.chosen ? 1.06 : 1;
+                    animate lift { duration: 120ms; easing: ease; }
+                    property <length> face-width: root.tile * self.lift;
+                    property <length> face-height: root.tile-height * self.lift;
+                    property <length> face-x: (root.tile - self.face-width) / 2;
+                    property <length> face-y: (root.tile-height - self.face-height) / 2;
+                    if card.chosen: Rectangle {
+                        x: parent.face-x;
+                        y: parent.face-y;
+                        width: parent.face-width;
+                        height: parent.face-height;
+                        border-radius: 6px;
+                        background: Theme.pasteboard;
+                        drop-shadow-blur: 22px;
+                        drop-shadow-color: #5fb56d8c;
+                    }
+                    CardFace {
+                        x: parent.face-x;
+                        y: parent.face-y;
+                        width: parent.face-width;
+                        height: parent.face-height;
+                        face: card.face;
+                        name: card.name;
+                    }
+                    // The edge over the face: green when chosen (3 px, and
+                    // a 2 px ring outside it), the pointer's when it's over.
+                    Rectangle {
+                        x: parent.face-x - (card.chosen ? 2px : 0);
+                        y: parent.face-y - (card.chosen ? 2px : 0);
+                        width: parent.face-width + (card.chosen ? 4px : 0);
+                        height: parent.face-height + (card.chosen ? 4px : 0);
+                        border-radius: card.chosen ? 8px : 6px;
+                        border-width: card.chosen ? 5px : Theme.hairline;
+                        border-color: card.chosen ? #5fb56d : touch.has-hover ? Theme.muted : Theme.line;
+                    }
+                    // How many of it are left: Zyme Draw's ×count chip.
+                    CountChip {
+                        x: parent.face-x + parent.face-width - 6px - self.width;
+                        y: parent.face-y + parent.face-height - 6px - self.height;
+                        text: card.count;
+                    }
+                    Text {
+                        y: root.tile-height + 5px;
+                        width: parent.width;
+                        height: root.name-height;
+                        text: card.name;
+                        font-size: Theme.text-xs;
+                        letter-spacing: 0.04 * Theme.text-xs;
+                        color: card.chosen ? #5fb56d : Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: top;
+                        overflow: elide;
+                    }
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.clicked(index); }
+                    }
+                    // Named on hover, Zyme Draw's "Take it": over the face's
+                    // top, so the first row's isn't lost above the scroll.
+                    if touch.has-hover: HoverName {
+                        x: parent.face-x + 6px;
+                        y: parent.face-y + 6px;
+                        text: "Take it";
+                    }
+                }
+            }
+        }
+        // The stash, whole: as large as the page lets it be and no larger
+        // than itself (Zyme Draw's `.stash-preview`, `object-fit: contain`
+        // in its max-width and max-height), centred, a 2 px edge round it.
+        if root.whole: frame := Rectangle {
+            vertical-stretch: 1;
+            property <float> scale: root.picture.width == 0 || root.picture.height == 0 ? 0 : min(1, (self.width - 4px) / (root.picture.width * 1px), (self.height - 4px) / (root.picture.height * 1px));
+            property <length> shown-width: root.picture.width * 1px * self.scale;
+            property <length> shown-height: root.picture.height * 1px * self.scale;
+            if frame.scale > 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: frame.shown-width + 4px;
+                height: frame.shown-height + 4px;
+                border-width: 2px;
+                border-color: Theme.line;
+                border-radius: 4px;
+                background: Theme.wash;
+                clip: true;
+                Image {
+                    x: 2px;
+                    y: 2px;
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    source: root.picture;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "The image you stashed";
+                }
+            }
+        }
+        if root.cards.length == 0 && !root.whole: Rectangle {
+            vertical-stretch: 1;
+        }
+        if root.cards.length > 0 || root.whole: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: root.foot;
+                font-size: Theme.text-sm;
+                color: Theme.muted;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            take := ZButton {
+                text: root.confirm;
+                enabled: root.ready;
+                primary: true;
+                clicked => { root.confirmed(); }
+                if take.hovered: HoverName {
+                    text: "Enter";
+                }
             }
         }
     }
 }
 
 // A grid of pictures to take from, over the canvas: the opening's 6 × 4,
-// or a card's own. The pictures are the whole decision, so they get the
-// biggest cells the area allows and never scroll.
+// or a card's own (one, two or three rows, `studio::grid_shape`). The
+// pictures are the whole decision, so they get the biggest square cells
+// the area allows and never scroll.
 component Grid inherits Rectangle {
     in property <string> title;
     in property <string> hint;
     in property <string> foot;
     in property <string> confirm;
+    // What the confirm says on hover: "Enter" on a card's grid, none at
+    // the opening.
+    in property <string> confirm-tip;
     in property <bool> ready;
     in property <int> columns: 6;
     in property <int> rows: 4;
@@ -274,21 +1222,29 @@ component Grid inherits Rectangle {
             color: Theme.muted;
             wrap: word-wrap;
         }
+        // Square tiles 8 px apart, as Zyme Draw's `.grid-thumbs`: as big
+        // as the area lets the whole grid be, the grid in its middle, and
+        // each picture cropped to fill its square (`object-fit: cover`).
         cells := Rectangle {
             vertical-stretch: 1;
-            property <length> cell-width: self.width / root.columns;
-            property <length> cell-height: self.height / root.rows;
+            property <length> gap: 8px;
+            property <length> cell: max(0px, min(
+                (self.width - (root.columns - 1) * self.gap) / root.columns,
+                (self.height - (root.rows - 1) * self.gap) / root.rows));
+            property <length> left: (self.width - root.columns * self.cell - (root.columns - 1) * self.gap) / 2;
+            property <length> top: (self.height - root.rows * self.cell - (root.rows - 1) * self.gap) / 2;
             for tile[index] in root.tiles: Rectangle {
-                x: Math.mod(index, root.columns) * parent.cell-width + 3px;
-                y: Math.floor(index / root.columns) * parent.cell-height + 3px;
-                width: parent.cell-width - 6px;
-                height: parent.cell-height - 6px;
+                x: parent.left + Math.mod(index, root.columns) * (parent.cell + parent.gap);
+                y: parent.top + Math.floor(index / root.columns) * (parent.cell + parent.gap);
+                width: parent.cell;
+                height: parent.cell;
                 ZPicture {
                     source: tile.image;
-                    x: 4px;
-                    y: 4px;
-                    width: parent.width - 8px;
-                    height: parent.height - 8px;
+                    image-fit: cover;
+                    x: parent.border-width;
+                    y: parent.border-width;
+                    width: parent.width - 2 * parent.border-width;
+                    height: parent.height - 2 * parent.border-width;
                 }
                 // Taken: Zyme Draw's place green and stash amber, a mark of
                 // its own that stays with it (`core/app-feel.md` §3.16).
@@ -329,11 +1285,14 @@ component Grid inherits Rectangle {
             }
             // Click-only at the opening, as Zyme Draw's: Enter confirms a
             // card's grid, never the opening.
-            ZButton {
+            confirm-button := ZButton {
                 text: root.confirm;
                 enabled: root.ready;
                 active: root.ready;
                 clicked => { root.confirmed(); }
+                if confirm-button.hovered && root.confirm-tip != "": HoverName {
+                    text: root.confirm-tip;
+                }
             }
         }
     }
@@ -422,6 +1381,13 @@ component FolderField inherits VerticalLayout {
     callback left();
     callback browse();
 
+    // The caret into the field, at the end of its text with nothing
+    // selected, as a focused input in Zyme Draw's page has it. The offset
+    // is past any path: the field puts it at the end.
+    public function focus-input() {
+        field.focus-select(2147483647, 2147483647);
+    }
+
     spacing: 6px;
     Text {
         text: root.label;
@@ -430,7 +1396,7 @@ component FolderField inherits VerticalLayout {
     }
     HorizontalLayout {
         spacing: 8px;
-        ZField {
+        field := ZField {
             horizontal-stretch: 1;
             mono: true;
             text <=> root.text;
@@ -459,11 +1425,10 @@ component FolderField inherits VerticalLayout {
 }
 
 // The opening page ([356]): Zyme Draw's Setup, the page Deck opens on and
-// a session comes back to. Its mark, the folders, the card faces, the deck
+// a session comes back to. Its lines, the folders, the card faces, the deck
 // line and Begin session, in one panel at the middle; it scrolls when the
 // window is shorter than it.
 component OpeningPage inherits Rectangle {
-    in property <image> mark;
     in-out property <string> input-text;
     in-out property <string> output-text;
     in-out property <string> faces-text;
@@ -487,8 +1452,14 @@ component OpeningPage inherits Rectangle {
     callback begin();
     callback guide();
     callback deck-editor();
+    // The second door: Foundry, past the same check of the folders.
+    callback foundry();
 
     background: Theme.window-ground;
+
+    // The input folder has the caret whenever the page shows, at the start
+    // and back from a session, as Zyme Draw's `autoFocus` on its field.
+    init => { input.focus-input(); }
 
     Flickable {
         width: parent.width;
@@ -509,14 +1480,10 @@ component OpeningPage inherits Rectangle {
                 padding: 32px;
                 spacing: 20px;
 
-                // Zyme Draw's ZYME mark, and its two lines under it.
+                // Zyme Draw's two lines under its ZYME mark; the mark is
+                // gone ([457]) and nothing takes its place.
                 VerticalLayout {
                     spacing: 8px;
-                    Image {
-                        source: root.mark;
-                        height: 56px;
-                        image-fit: contain;
-                    }
                     Text {
                         text: "CHOOSE YOUR FOLDERS";
                         font-size: Theme.text-xs;
@@ -533,7 +1500,7 @@ component OpeningPage inherits Rectangle {
                     }
                 }
 
-                FolderField {
+                input := FolderField {
                     label: "Input folder";
                     text <=> root.input-text;
                     placeholder: root.input-placeholder;
@@ -629,12 +1596,26 @@ component OpeningPage inherits Rectangle {
                     wrap: word-wrap;
                 }
 
-                ZButton {
-                    height: 40px;
-                    text: "Begin session";
-                    primary: true;
-                    enabled: root.can-begin;
-                    clicked => { root.begin(); }
+                // Zyme Draw's two doors, in its 2 : 1 row: a session, and
+                // Foundry, the card maker, past the same check.
+                HorizontalLayout {
+                    spacing: 10px;
+                    ZButton {
+                        horizontal-stretch: 2;
+                        height: 40px;
+                        text: "Begin session";
+                        primary: true;
+                        enabled: root.can-begin;
+                        clicked => { root.begin(); }
+                    }
+                    ZButton {
+                        horizontal-stretch: 1;
+                        height: 40px;
+                        text: "Foundry";
+                        primary: true;
+                        enabled: root.can-begin;
+                        clicked => { root.foundry(); }
+                    }
                 }
 
                 Text {
@@ -689,6 +1670,8 @@ component DeckEditorPage inherits Rectangle {
     callback name-edited(string);
     callback save();
     callback use();
+    // A pool face clicked: it opens larger.
+    callback zoom(int);
 
     background: Theme.window-ground;
 
@@ -792,12 +1775,34 @@ component DeckEditorPage inherits Rectangle {
                             padding-top: 8px;
                             padding-bottom: 8px;
                             spacing: 12px;
-                            CardFace {
-                                face: row.face;
-                                name: row.name;
-                                name-size: 7px;
-                                width: 48px;
-                                height: 67px;
+                            // Zyme Draw's postage-stamp face (`card--icon`,
+                            // 38 px), which opens larger.
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 38px;
+                                    height: 38px * 1040 / 745;
+                                    CardFace {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        face: row.face;
+                                        name: row.name;
+                                        kind: row.kind;
+                                        tint: row.tint;
+                                        name-size: 7px;
+                                        kind-size: 0;
+                                        lit: icon.has-hover;
+                                    }
+                                    icon := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.zoom(index); }
+                                    }
+                                    // Zyme Draw's "View larger", above the
+                                    // icon, which is too small to hold it.
+                                    if icon.has-hover: HoverName {
+                                        text: "View larger";
+                                    }
+                                }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1;
@@ -954,24 +1959,318 @@ component DeckEditorPage inherits Rectangle {
     }
 }
 
+// A row of the deck overlay's tiles, wrapping at `columns`: Zyme Draw's
+// `deck-row` of 104 px tiles 14 px apart, each with its name 5 px under
+// it and its tag under that, the ×count chip on what remains, the card in
+// hand dimmed. A tile clicked opens larger.
+component DeckRow inherits Rectangle {
+    in property <[DeckCard]> cards;
+    in property <int> columns: 1;
+    callback zoom(int);
+
+    property <length> tile: 104px;
+    property <length> tile-height: self.tile * 1040 / 745;
+    property <length> gap: 14px;
+    property <length> name-height: 16px;
+    property <length> tag-height: 12px;
+    property <length> cell-height: self.tile-height + 5px + self.name-height + self.tag-height;
+    height: Math.ceil(root.cards.length / root.columns) * (self.cell-height + self.gap) - self.gap;
+
+    for card[index] in root.cards: Rectangle {
+        x: Math.mod(index, root.columns) * (root.tile + root.gap);
+        y: Math.floor(index / root.columns) * (root.cell-height + root.gap);
+        width: root.tile;
+        height: root.cell-height;
+        CardFace {
+            x: 0;
+            y: 0;
+            width: root.tile;
+            height: root.tile-height;
+            face: card.face;
+            name: card.name;
+            kind: card.kind;
+            tint: card.tint;
+            lit: touch.has-hover;
+            // Zyme Draw's `card--dimmed`: dealt, not yet spent.
+            opacity: card.dimmed ? 0.55 : 1;
+            if card.count != "": CountChip {
+                x: parent.width - 6px - self.width;
+                y: parent.height - 6px - self.height;
+                text: card.count;
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.zoom(index); }
+            }
+        }
+        Text {
+            y: root.tile-height + 5px;
+            width: parent.width;
+            height: root.name-height;
+            text: card.name;
+            font-size: Theme.text-xs;
+            letter-spacing: 0.04 * Theme.text-xs;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if card.tag != "": Text {
+            y: root.tile-height + 5px + root.name-height;
+            width: parent.width;
+            height: root.tag-height;
+            text: card.tag.to-uppercase();
+            font-size: 9px;
+            letter-spacing: 0.15 * 9px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+        // Named on hover, Zyme Draw's "View larger": over the face's top,
+        // as Searcher's "Take it", so the first row's isn't lost above the
+        // sheet's scroll.
+        if touch.has-hover: HoverName {
+            x: 6px;
+            y: 6px;
+            text: "View larger";
+        }
+    }
+}
+
+// The deck overlay ([429]), Zyme Draw's `HistoryOverlay`: a sheet over the
+// whole window, on the scrim, with what has been spent, in sequence (the
+// card in hand last, dimmed), and what remains, in no order and without
+// the Codas, each list's end state where it's empty. Modal, as Zyme
+// Draw's: a click anywhere closes it, a tile's opens that card larger
+// over it, and the window passes it no key but Esc.
+component DeckOverlay inherits Rectangle {
+    in property <[DeckCard]> spent;
+    in property <string> spent-empty;
+    in property <[DeckCard]> remaining;
+    in property <string> remains-empty;
+    in property <bool> coda-somewhere;
+    callback closed();
+    // A tile clicked: true for one spent, false for one remaining.
+    callback zoom(bool, int);
+
+    property <length> tile: 104px;
+    property <length> gap: 14px;
+    property <length> padding-x: 28px;
+    property <int> columns: max(1, Math.floor((sheet.width - 2 * self.padding-x + self.gap) / (self.tile + self.gap)));
+
+    background: Theme.scrim;
+    // Nothing under it is worked: the canvas takes no press or wheel.
+    TouchArea {
+        clicked => { root.closed(); }
+        scroll-event(event) => { accept }
+    }
+
+    // Zyme Draw's `deck-sheet`: up to 820 px wide, 80 px short of the
+    // window at most, scrolling past that. Solid, as reading surfaces are.
+    sheet := Rectangle {
+        width: min(820px, root.width - 48px);
+        height: min(root.height - 80px, body.preferred-height);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.ground;
+        border-width: Theme.hairline;
+        border-color: Theme.edge;
+        border-radius: Theme.corner;
+        drop-shadow-blur: Theme.sheet-shadow;
+        drop-shadow-color: Theme.sheet-shadow-color;
+        clip: true;
+
+        Flickable {
+            content-height: body.preferred-height;
+            // The sheet closes on a click too, as Zyme Draw's does.
+            TouchArea {
+                width: parent.width;
+                height: body.preferred-height;
+                clicked => { root.closed(); }
+            }
+            body := VerticalLayout {
+                width: parent.width;
+                padding-top: 24px;
+                padding-bottom: 24px;
+                padding-left: root.padding-x;
+                padding-right: root.padding-x;
+                spacing: 22px;
+
+                Text {
+                    text: "THE DECK";
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    letter-spacing: 0.2 * Theme.text-sm;
+                    color: Theme.ink;
+                }
+                VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "SPENT, IN SEQUENCE";
+                        font-size: Theme.text-xs;
+                        letter-spacing: 0.15 * Theme.text-xs;
+                        color: Theme.muted;
+                    }
+                    if root.spent-empty != "": Text {
+                        text: root.spent-empty;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.spent.length > 0: DeckRow {
+                        cards: root.spent;
+                        columns: root.columns;
+                        zoom(index) => { root.zoom(true, index); }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "REMAINS, IN NO ORDER";
+                        font-size: Theme.text-xs;
+                        letter-spacing: 0.15 * Theme.text-xs;
+                        color: Theme.muted;
+                    }
+                    if root.remains-empty != "": Text {
+                        text: root.remains-empty;
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.remaining.length > 0: DeckRow {
+                        cards: root.remaining;
+                        columns: root.columns;
+                        zoom(index) => { root.zoom(false, index); }
+                    }
+                    if root.coda-somewhere: Text {
+                        text: "…and the Coda is somewhere in here.";
+                        font-size: Theme.text-sm;
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                }
+                Text {
+                    text: "Click anywhere or press Esc to close.";
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+// A card seen larger ([429]), Zyme Draw's `CardZoom`: the face as big as
+// the window comfortably allows, height-led so its name still fits under
+// it (up to 440 px wide, 140 px short of the window's height, 80 px short
+// of its width), on the scrim over everything, the deck overlay included.
+// A click anywhere closes it, and only it.
+component CardZoom inherits Rectangle {
+    in property <image> face;
+    in property <string> name;
+    in property <string> kind;
+    in property <int> tint;
+    callback closed();
+
+    property <length> card-width: max(0px, min(440px, (root.height - 140px) * 745 / 1040, root.width - 80px));
+    property <length> card-height: self.card-width * 1040 / 745;
+    property <length> card-x: (root.width - self.card-width) / 2;
+    property <length> card-y: (root.height - self.card-height - 14px - caption.preferred-height) / 2;
+
+    background: Theme.scrim;
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.closed(); }
+        scroll-event(event) => { accept }
+    }
+    // Zyme Draw's `--shadow-zoom` under the face.
+    Rectangle {
+        x: root.card-x;
+        y: root.card-y;
+        width: root.card-width;
+        height: root.card-height;
+        border-radius: 6px;
+        background: Theme.pasteboard;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-blur: 48px;
+        drop-shadow-color: #00000099;
+    }
+    CardFace {
+        x: root.card-x;
+        y: root.card-y;
+        width: root.card-width;
+        height: root.card-height;
+        face: root.face;
+        name: root.name;
+        kind: root.kind;
+        tint: root.tint;
+        name-size: 20px;
+        kind-size: 10px;
+    }
+    caption := Text {
+        x: 0;
+        y: root.card-y + root.card-height + 14px;
+        width: root.width;
+        text: root.name;
+        font-size: Theme.text-md;
+        font-weight: 300;
+        letter-spacing: 0.12 * Theme.text-md;
+        color: Theme.ink;
+        horizontal-alignment: center;
+    }
+}
+
 export component App inherits AppWindow {
     title: "Deck";
     preferred-width: 1280px;
     preferred-height: 880px;
 
-    // The panel.
+    // The panel, in Zyme Draw's order: the title, a card lying in it (the
+    // Coda's) and the card's name, the lines, the controls, the choices,
+    // and the one button at its foot where there's no dock.
     in property <string> phase-title;
-    in property <string> progress;
-    in property <string> hint;
+    in property <bool> panel-card-shown;
+    in property <image> panel-card;
+    in property <string> panel-card-kind;
+    in property <string> card-name;
+    // Counts up as a card comes to lie in the panel: it flips in.
+    in property <int> beats;
+    in property <[PanelLine]> lines;
     in property <[ControlRow]> controls;
+    // The colour row's colour, as the card holds it: what the colour
+    // picker opens on and reads back after each choice.
+    in property <color> dye;
+    // A colour chosen in the picker, as its hex.
+    callback colour-picked(string);
+    // The opening's ground picker ([443]), while it shows: the swatches,
+    // the one chosen (-1 for a free colour), the ground and its hex.
+    in property <bool> ground-shown;
+    in property <[GroundSwatch]> ground-swatches;
+    in property <int> ground-chosen: -1;
+    in property <color> ground;
+    in property <string> ground-hex;
+    callback ground-swatch(int);
+    callback ground-picked(string);
+    // A placement's layers list under the controls, topmost first, and
+    // whether its rows drag to restack (two pictures, landed).
+    in property <[PlacedLayer]> placed;
+    in property <bool> reorder;
+    callback reorder-layer(int, int);
     in property <[string]> choices;
+    in property <string> primary;
+    // What the button at the panel's foot says on hover: "Enter" for Start
+    // a new composition.
+    in property <string> primary-tip;
     in property <bool> show-undo;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <string> notice;
 
-    // The dock.
-    in property <image> back-mark;
+    // What the panel's tools need and the room they have above the dock
+    // ([440]): at the minimum size the second is never less.
+    out property <length> tools-height: tools.preferred-height;
+    out property <length> tools-room: panel-scroll.height;
+
+    // The dock, where Zyme Draw's panel has one.
+    in property <bool> dock-shown;
     in property <image> face;
     in property <string> face-name;
     in property <bool> face-shown;
@@ -982,9 +2281,19 @@ export component App inherits AppWindow {
     in property <string> deck-hint;
     in property <string> deck-action;
     in property <bool> deck-enabled;
+    // The slot above the deck: a one-shot line, else Delay's token.
+    in property <string> dock-notice;
     in property <bool> delay-held;
+    in property <image> delay-face;
+    // Counts up at each one-shot line: it slides in.
+    in property <int> notices;
     // Counts up at each deal: the new card flips (`FlipCard`).
     in property <int> deals;
+    // `deck.json`'s `reduced_motion` ([444]): the four turns Zyme Draw's
+    // `prefers-reduced-motion` drops are instant.
+    in property <bool> reduced-motion;
+    // The dealt card's flip as it stands, 1 face up (for the tests).
+    out property <float> dealt-flip: root.flip;
 
     // The grid over the canvas.
     in property <bool> grid-open;
@@ -992,10 +2301,56 @@ export component App inherits AppWindow {
     in property <string> grid-hint;
     in property <string> grid-foot;
     in property <string> grid-confirm;
+    in property <string> grid-confirm-tip;
     in property <bool> grid-ready;
     in property <int> grid-columns: 6;
     in property <int> grid-rows: 4;
     in property <[Tile]> tiles;
+    // The card's page over the canvas, while it has one (Searcher's).
+    in property <bool> page-open;
+    in property <string> page-title;
+    in property <string> page-hint;
+    in property <bool> page-glance-shown;
+    in property <image> page-glance;
+    in property <bool> page-whole;
+    in property <image> page-picture;
+    in property <[PageCard]> page-cards;
+    in property <string> page-foot;
+    in property <string> page-confirm;
+    in property <bool> page-ready;
+    callback page-tile-clicked(int);
+    callback page-confirmed();
+    // A round held open on its result ([438], Zyme Draw's
+    // `postCommitReview`): Continue's label in the canvas area's corner,
+    // and the line there while a slow commit runs; empty for none.
+    in property <string> review-continue;
+    in property <string> review-wait;
+    callback review-continued();
+
+    // The deck overlay and the card zoom ([429]), over everything.
+    in property <bool> deck-open;
+    in property <[DeckCard]> deck-spent;
+    in property <string> deck-spent-empty;
+    in property <[DeckCard]> deck-remaining;
+    in property <string> deck-remains-empty;
+    in property <bool> deck-coda-somewhere;
+    in property <bool> zoom-open;
+    in property <image> zoom-face;
+    in property <string> zoom-name;
+    in property <string> zoom-kind;
+    in property <int> zoom-tint;
+    // The header's `deck` (and the panel's "View the deck", a choice), a
+    // click on the overlay, and a tile on it: true for one spent.
+    callback open-deck();
+    callback close-deck();
+    callback deck-tile-clicked(bool, int);
+    // A face opened larger: the card in the panel, the card dealt, a face
+    // in the deck editor's pool; and the zoom closed.
+    callback zoom-panel();
+    callback zoom-dealt();
+    callback zoom-turned();
+    callback zoom-pool(int);
+    callback close-zoom();
 
     // The Plinth, over the canvas once the Coda has landed, and what the
     // panel says beside it once the piece is written.
@@ -1004,10 +2359,15 @@ export component App inherits AppWindow {
     in property <string> plinth-caption;
     in property <string> saved-path;
     in property <image> saved-thumb;
+    // A line under the path: Foundry's drop-in words.
+    in property <string> saved-note;
     callback open-output();
 
     callback deck-pressed();
     callback choice(int);
+    callback primary-pressed();
+    // The header's guide: Deck's page in Docs.
+    callback session-guide();
     callback tile-clicked(int);
     callback grid-confirmed();
     callback control-slid(int, float);
@@ -1067,17 +2427,112 @@ export component App inherits AppWindow {
     callback editor-save();
     callback editor-use();
     // A key-down, to the dispatcher: true if something took it.
+    // Foundry ([367]), open in place of a session: the header's note, its
+    // commission and its plate deal over the canvas.
+    in property <bool> foundry;
+    in property <string> foundry-note;
+    callback open-foundry();
+    in property <bool> commission-open;
+    in property <[DeckCard]> commissions;
+    callback commission-chosen(int);
+    callback commission-dealt();
+    in property <bool> plates-open;
+    in property <string> plates-hint;
+    in property <string> plates-error;
+    in property <string> plates-folder;
+    in property <[image]> plates;
+    callback plate-taken(int);
+    callback choose-plates-folder();
+    // Foundry's type over the face ([368]).
+    in property <bool> type-shown;
+    in property <[TypePicture]> type-pictures;
+    in property <bool> type-picked;
+    in property <Bounds> type-frame;
+    in property <[Node]> type-handles;
+    in property <bool> type-editing;
+    in property <Bounds> type-edit-at;
+    in property <string> type-edit-text;
+    in property <float> type-edit-size;
+    in property <color> type-edit-ink;
+    in property <bool> type-edit-lines;
+    callback type-edited(string, int) -> int;
+    callback type-edit-done();
+
     callback dispatch(KeyPress) -> bool;
+    // The Keys sheet ([430]), opened by the header's `keys`: modal while
+    // it's open (the dispatcher takes every key, Esc closing it).
+    in-out property <bool> keys-open;
+    in property <[KeyRow]> key-rows;
+    // Undo's modifier as this system names it, for the hover names.
+    in property <string> command-key: "Ctrl";
 
     // The flip: `turn` animates towards whichever end the deal count's
     // parity names, so every deal plays it from 0 to 1.
     property <bool> odd: Math.mod(root.deals, 2) == 1;
     property <float> turn: root.odd ? 1 : 0;
     animate turn {
-        duration: 560ms;
+        duration: root.reduced-motion ? 0ms : 560ms;
         easing: cubic-bezier(0.45, 0.05, 0.25, 1);
     }
     property <float> flip: root.odd ? root.turn : 1 - root.turn;
+    // The same for the card lying in the panel (480 ms, Zyme Draw's
+    // `card-flip-in` curve) and the dock's one-shot line (320 ms).
+    property <bool> beat-odd: Math.mod(root.beats, 2) == 1;
+    property <float> beat-turn: root.beat-odd ? 1 : 0;
+    animate beat-turn {
+        duration: root.reduced-motion ? 0ms : 480ms;
+        easing: cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    property <float> beat-flip: root.beat-odd ? root.beat-turn : 1 - root.beat-turn;
+    property <bool> notice-odd: Math.mod(root.notices, 2) == 1;
+    property <float> notice-turn: root.notice-odd ? 1 : 0;
+    animate notice-turn {
+        duration: root.reduced-motion ? 0ms : 320ms;
+        easing: ease;
+    }
+    property <float> notice-in: root.notice-odd ? root.notice-turn : 1 - root.notice-turn;
+    // Skim's turned card turning over in the panel as it's turned up.
+    property <float> top-turn: root.top-shown ? 1 : 0;
+    animate top-turn {
+        duration: root.reduced-motion ? 0ms : 560ms;
+        easing: cubic-bezier(0.45, 0.05, 0.25, 1);
+    }
+    // The dock's two equal columns, filling the panel inside its padding
+    // (Zyme Draw's 340 px panel, 24 px padding, 12 px gap), and a card's
+    // height in one at 745 × 1040.
+    property <length> panel-width: 340px;
+    property <length> panel-padding: 24px;
+    property <length> column: (root.panel-width - 2 * root.panel-padding - 12px) / 2;
+    // The dock's small form ([440]), in a window shorter than the tallest
+    // card's tools need beside the dock at Zyme Draw's size (Fracture's,
+    // with its brush): the deck and the dealt card small, side by side,
+    // their count and the standing line beside them, so the card's tools
+    // show whole above it down to the window's minimum height.
+    // Set as the window's height changes rather than bound to it: the
+    // window's minimum height is the layout's, so a binding would loop.
+    property <length> dock-full-from: 880px;
+    property <bool> dock-small;
+    changed height => { root.dock-small = root.height < root.dock-full-from; }
+    // A slot's edit ended by a press elsewhere takes its field away with
+    // the focus: the keys get it back, so Shift+R and the rest still reach
+    // the dispatcher.
+    changed type-editing => {
+        if !root.type-editing {
+            keys.focus();
+        }
+    }
+    property <length> card-height: root.dock-small ? 72px : root.column * 1040 / 745;
+    property <length> card-width: root.dock-small ? root.card-height * 745 / 1040 : root.column;
+    // Skim's turned card in the panel ([456]): at the panel's width at
+    // most, else as tall as the room the round's other rows leave above
+    // the dock, never under 96 px, so its name, the hint and the buttons
+    // stay whole at the minimum size and the face gives way.
+    property <length> turned-full: (root.panel-width - 2 * root.panel-padding) * 1040 / 745;
+    // The room above the dock past the round's other rows and the gaps
+    // around the face; its name comes out of it too. The panel's scroll
+    // has a preferred height of its own, so its height doesn't follow
+    // what it holds and this doesn't loop.
+    out property <length> turned-room: panel-scroll.height - tools-head.preferred-height - tools-body.preferred-height - 20px;
 
     keys := FocusScope {
         init => { self.focus(); }
@@ -1110,224 +2565,566 @@ export component App inherits AppWindow {
             reject
         }
 
-        HorizontalLayout {
-            // The canvas, and the grid over it while one is open. Its own
-            // minimum, so the grid's head and foot always fit.
-            Rectangle {
-                horizontal-stretch: 1;
-                min-width: 420px;
-                min-height: 480px;
-                CanvasView {
-                    width: parent.width;
-                    height: parent.height;
+        VerticalLayout {
+            // The header, across the window as Zyme Draw's: "← setup" on
+            // the left and the links on the right (the ZYME mark gone,
+            // [457]). It keeps the height the 22 px mark gave it, so the
+            // window's 700 px minimum and the panel's room stand.
+            HorizontalLayout {
+                min-height: 42px;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 16px;
+                // Zyme Draw's way back: the piece in progress is let go.
+                Link {
+                    horizontal-stretch: 0;
+                    text: "← setup";
+                    vertical-alignment: center;
+                    clicked => { root.back-to-setup(); keys.focus(); }
                 }
-                if root.grid-open: Grid {
-                    width: parent.width;
-                    height: parent.height;
-                    title: root.grid-title;
-                    hint: root.grid-hint;
-                    foot: root.grid-foot;
-                    confirm: root.grid-confirm;
-                    ready: root.grid-ready;
-                    columns: root.grid-columns;
-                    rows: root.grid-rows;
-                    tiles: root.tiles;
-                    clicked(index) => { root.tile-clicked(index); keys.focus(); }
-                    confirmed => { root.grid-confirmed(); keys.focus(); }
+                if root.foundry: Text {
+                    horizontal-stretch: 0;
+                    // Zyme Draw's Foundry heading, beside the link.
+                    text: "FOUNDRY";
+                    font-family: Theme.mono;
+                    font-size: Theme.text-sm;
+                    letter-spacing: 0.2 * Theme.text-sm;
+                    color: Theme.ink;
+                    vertical-alignment: center;
                 }
-                if root.plinth-open: Plinth {
-                    width: parent.width;
-                    height: parent.height;
-                    piece: root.plinth-piece;
-                    caption: root.plinth-caption;
-                }
-            }
-            VRule { }
-
-            // The panel: what this moment is, the card's controls, and the
-            // dock pinned at the foot, so the deck never moves.
-            VerticalLayout {
-                width: 320px;
-                padding: 16px;
-                spacing: 10px;
-
+                Rectangle { horizontal-stretch: 1; }
+                // Zyme Draw's three, in its order: deck · keys · guide;
+                // in Foundry, what's being cast and the guide alone.
                 HorizontalLayout {
-                    spacing: 10px;
-                    // Zyme Draw's way back: the piece in progress is let go.
-                    Link {
-                        text: "← setup";
-                        clicked => { root.back-to-setup(); keys.focus(); }
-                    }
-                    Label { text: "DECK"; }
-                    Rectangle { }
-                    Text {
-                        text: root.progress;
-                        font-family: Theme.mono;
+                    spacing: 18px;
+                    if root.foundry && root.foundry-note != "": Text {
+                        text: root.foundry-note;
                         font-size: Theme.text-xs;
                         color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    // The deck overlay ([429]).
+                    if !root.foundry: Link {
+                        text: "deck";
+                        letter-spacing: 0.15 * Theme.text-xs;
+                        vertical-alignment: center;
+                        clicked => { root.open-deck(); keys.focus(); }
+                    }
+                    if !root.foundry: Link {
+                        text: "keys";
+                        letter-spacing: 0.15 * Theme.text-xs;
+                        vertical-alignment: center;
+                        clicked => { root.keys-open = true; keys.focus(); }
+                    }
+                    Link {
+                        text: "guide";
+                        letter-spacing: 0.15 * Theme.text-xs;
+                        vertical-alignment: center;
+                        clicked => { root.session-guide(); keys.focus(); }
                     }
                 }
-                HRule { }
-                Text {
-                    text: root.phase-title;
-                    font-family: Theme.mono;
-                    font-size: Theme.text-md;
-                    letter-spacing: Theme.tracking-label;
-                    color: Theme.ink;
-                }
-                if root.hint != "": Text {
-                    text: root.hint;
-                    font-size: Theme.text-sm;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
+            }
+            HRule { }
 
-                // The card's controls: the one part of the panel that
-                // scrolls.
-                Flickable {
-                    vertical-stretch: 1;
-                    min-height: 60px;
-                    content-height: rows.preferred-height;
-                    rows := VerticalLayout {
+            HorizontalLayout {
+                // The canvas, and the grid over it while one is open. Its own
+                // minimum, so the grid's head and foot always fit, and tall
+                // enough that the tallest card's tools show whole above the
+                // dock's small form ([440]): a 700 px window under the
+                // 43 px header, which a 1366 × 768 screen holds with its
+                // taskbar.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 420px;
+                    min-height: 657px;
+                    CanvasView {
                         width: parent.width;
-                        spacing: 8px;
-                        alignment: start;
-                        for row[index] in root.controls: Control {
-                            item: row;
-                            slid(value) => { root.control-slid(index, value); }
-                            released => { root.control-released(index); keys.focus(); }
-                            chosen(option) => { root.control-chosen(index, option); keys.focus(); }
+                        height: parent.height;
+                    }
+                    if root.type-shown: TypeLayer {
+                        width: parent.width;
+                        height: parent.height;
+                        pictures: root.type-pictures;
+                        picked: root.type-picked;
+                        frame: root.type-frame;
+                        handles: root.type-handles;
+                        editing: root.type-editing;
+                        edit-at: root.type-edit-at;
+                        edit-text: root.type-edit-text;
+                        edit-size: root.type-edit-size;
+                        edit-ink: root.type-edit-ink;
+                        edit-lines: root.type-edit-lines;
+                        edited(text, caret) => { return root.type-edited(text, caret); }
+                        edit-done => { root.type-edit-done(); keys.focus(); }
+                    }
+                    if root.grid-open: Grid {
+                        width: parent.width;
+                        height: parent.height;
+                        title: root.grid-title;
+                        hint: root.grid-hint;
+                        foot: root.grid-foot;
+                        confirm: root.grid-confirm;
+                        confirm-tip: root.grid-confirm-tip;
+                        ready: root.grid-ready;
+                        columns: root.grid-columns;
+                        rows: root.grid-rows;
+                        tiles: root.tiles;
+                        clicked(index) => { root.tile-clicked(index); keys.focus(); }
+                        confirmed => { root.grid-confirmed(); keys.focus(); }
+                    }
+                    if root.page-open: Page {
+                        width: parent.width;
+                        height: parent.height;
+                        title: root.page-title;
+                        hint: root.page-hint;
+                        glance-shown: root.page-glance-shown;
+                        glance: root.page-glance;
+                        whole: root.page-whole;
+                        picture: root.page-picture;
+                        cards: root.page-cards;
+                        foot: root.page-foot;
+                        confirm: root.page-confirm;
+                        ready: root.page-ready;
+                        clicked(index) => { root.page-tile-clicked(index); keys.focus(); }
+                        confirmed => { root.page-confirmed(); keys.focus(); }
+                    }
+                    if root.plinth-open: Plinth {
+                        width: parent.width;
+                        height: parent.height;
+                        piece: root.plinth-piece;
+                        caption: root.plinth-caption;
+                    }
+                    if root.commission-open: CommissionPage {
+                        width: parent.width;
+                        height: parent.height;
+                        cards: root.commissions;
+                        chosen(index) => { root.commission-chosen(index); keys.focus(); }
+                        dealt => { root.commission-dealt(); keys.focus(); }
+                    }
+                    if root.plates-open: PlatesPage {
+                        width: parent.width;
+                        height: parent.height;
+                        hint: root.plates-hint;
+                        error: root.plates-error;
+                        folder: root.plates-folder;
+                        plates: root.plates;
+                        taken(index) => { root.plate-taken(index); keys.focus(); }
+                        choose-folder => { root.choose-plates-folder(); keys.focus(); }
+                    }
+                    // A slow commit says so where the result will appear
+                    // (Zyme Draw's `canvas-wait`): a line, never a block,
+                    // 20 px in from the corner Continue then takes.
+                    if root.review-wait != "": Rectangle {
+                        property <length> room: parent.width - 40px;
+                        width: min(wait-line.preferred-width + 40px, self.room);
+                        height: wait-line.preferred-height + 24px;
+                        x: parent.width - self.width - 20px;
+                        y: parent.height - self.height - 20px;
+                        border-width: Theme.hairline;
+                        border-color: Theme.line;
+                        background: Theme.ground;
+                        wait-line := Text {
+                            x: 20px;
+                            width: parent.width - 40px;
+                            text: root.review-wait;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
                         }
-                        // The piece written: Zyme Draw's thumbnail, "Saved
-                        // to:", the path and Open output folder, in its order.
-                        if root.saved-path != "": VerticalLayout {
-                            spacing: 8px;
-                            ZPicture {
-                                source: root.saved-thumb;
-                                height: 200px;
+                    }
+                    // The post-commit review (Zyme Draw's `canvas-continue`):
+                    // the canvas is the result, so only a way to say it has
+                    // been seen, bottom right, click-only. Enter does
+                    // nothing here: the deck is inert.
+                    if root.review-continue != "": ZButton {
+                        // Zyme Draw's 12 px by 32 px of padding.
+                        width: self.min-width + 44px;
+                        height: Theme.control + 8px;
+                        x: parent.width - self.width - 20px;
+                        y: parent.height - self.height - 20px;
+                        text: root.review-continue;
+                        primary: true;
+                        clicked => { root.review-continued(); keys.focus(); }
+                    }
+                }
+                VRule { }
+
+                // The panel: what this moment is and the card's tools, which
+                // scroll, then the dock pinned at the foot, so the deck never
+                // moves; where there's no dock, the beat's one button.
+                VerticalLayout {
+                    width: root.panel-width;
+                    padding: root.panel-padding;
+                    spacing: 16px;
+
+                    panel-scroll := Flickable {
+                        vertical-stretch: 1;
+                        min-height: 60px;
+                        // Its own sizes, not its rows' (a Flickable's
+                        // default), so Skim's turned card can be sized to
+                        // its height without a loop ([456]).
+                        preferred-height: 60px;
+                        max-height: 100000px;
+                        width: root.panel-width - 2 * root.panel-padding;
+                        content-height: rows.preferred-height;
+                        // It scrolls by the wheel, as Zyme Draw's
+                        // `panel-scroll` does: a drag is the layers list's,
+                        // or a slider's, never the panel's.
+                        mouse-drag-pan-enabled: false;
+                        rows := VerticalLayout {
+                            width: parent.width;
+                            spacing: 12px;
+                            alignment: start;
+                            // The round's title, the card and its tools: what
+                            // shows above the dock at the minimum size, with
+                            // no scrolling ([440]); the layers list and the
+                            // piece written may go below the fold.
+                            // In three parts, so Skim's turned card can take
+                            // what the other two leave; the gaps are the
+                            // parts' padding, as they were the one list's.
+                            tools := VerticalLayout {
+                                tools-head := VerticalLayout {
+                                    spacing: 12px;
+                                    Text {
+                                        text: root.phase-title;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-sm;
+                                        letter-spacing: 0.2 * Theme.text-sm;
+                                        color: Theme.ink;
+                                    }
+                                    // The Coda lies here, at the panel's size (Zyme
+                                    // Draw's `card--panel`, 200 px or 70 %).
+                                    if root.panel-card-shown: HorizontalLayout {
+                                        alignment: center;
+                                        PanelCard {
+                                            width: min(200px, 0.7 * (root.panel-width - 2 * root.panel-padding));
+                                            height: self.width * 1040 / 745;
+                                            face: root.panel-card;
+                                            name: root.card-name;
+                                            kind: root.panel-card-kind;
+                                            flip: root.beat-flip;
+                                            lit: panel-zoom.has-hover;
+                                            // It opens larger, as Zyme Draw's does.
+                                            panel-zoom := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.zoom-panel(); keys.focus(); }
+                                            }
+                                            // Zyme Draw's "View larger", over the
+                                            // face's top.
+                                            if panel-zoom.has-hover: HoverName {
+                                                x: 6px;
+                                                y: 6px;
+                                                text: "View larger";
+                                            }
+                                        }
+                                    }
+                                    // The card's name under the art: art alone
+                                    // shouldn't have to name the card.
+                                    if root.card-name != "": Text {
+                                        text: root.card-name;
+                                        font-size: Theme.text-md;
+                                        font-weight: 300;
+                                        letter-spacing: 0.12 * Theme.text-md;
+                                        color: Theme.ink;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                // Skim's turned card, large, its name under it
+                                // ([456]; Zyme Draw lays it on the deck). It
+                                // turns over where it lies and opens larger.
+                                if root.top-shown: VerticalLayout {
+                                    padding-top: 12px;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        FlipCard {
+                                            height: clamp(root.turned-room - turned-name.preferred-height, 96px, root.turned-full);
+                                            width: self.height * 745 / 1040;
+                                            face: root.top-face;
+                                            name: root.top-name;
+                                            flip: root.top-turn;
+                                            in-place: true;
+                                            lit: turned-zoom.has-hover;
+                                            turned-zoom := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.zoom-turned(); keys.focus(); }
+                                            }
+                                            // Zyme Draw's "View larger", over
+                                            // the face's top.
+                                            if turned-zoom.has-hover: HoverName {
+                                                x: 6px;
+                                                y: 6px;
+                                                text: "View larger";
+                                            }
+                                        }
+                                    }
+                                    turned-name := Text {
+                                        text: root.top-name;
+                                        font-size: Theme.text-md;
+                                        font-weight: 300;
+                                        letter-spacing: 0.08 * Theme.text-md;
+                                        color: Theme.ink;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                                tools-body := VerticalLayout {
+                                    padding-top: root.lines.length > 0 || root.controls.length > 0 || root.ground-shown ? 12px : 0;
+                                    spacing: 12px;
+                                    for line in root.lines: Text {
+                                        text: line.text;
+                                        font-size: Theme.text-sm;
+                                        color: line.error ? Theme.ink : Theme.muted;
+                                        wrap: word-wrap;
+                                    }
+                                    for row[index] in root.controls: Control {
+                                        item: row;
+                                        slid(value) => { root.control-slid(index, value); }
+                                        released => { root.control-released(index); keys.focus(); }
+                                        chosen(option) => { root.control-chosen(index, option); keys.focus(); }
+                                        pick(x, y) => { dye-picker.open("dye", x, y); }
+                                    }
+                                    if root.ground-shown: GroundPicker {
+                                        swatches: root.ground-swatches;
+                                        chosen: root.ground-chosen;
+                                        colour: root.ground;
+                                        hex: root.ground-hex;
+                                        swatch(index) => { root.ground-swatch(index); keys.focus(); }
+                                        pick(x, y) => { dye-picker.open("ground", x, y); }
+                                    }
+                                }
+                            }
+                            if root.placed.length > 0: PlacementLayers {
+                                layers: root.placed;
+                                reorder: root.reorder;
+                                reordered(from, to) => { root.reorder-layer(from, to); keys.focus(); }
+                            }
+                            // The piece written: Zyme Draw's thumbnail, "Saved
+                            // to:", the path and Open output folder, in its order.
+                            if root.saved-path != "": VerticalLayout {
+                                spacing: 8px;
+                                ZPicture {
+                                    source: root.saved-thumb;
+                                    height: 200px;
+                                }
+                                Text {
+                                    text: "Saved to:";
+                                    font-size: Theme.text-sm;
+                                    color: Theme.muted;
+                                }
+                                Text {
+                                    text: root.saved-path;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    color: Theme.ink;
+                                    wrap: char-wrap;
+                                }
+                                if root.saved-note != "": Text {
+                                    text: root.saved-note;
+                                    font-size: Theme.text-sm;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    ZButton {
+                                        text: "Open output folder";
+                                        clicked => { root.open-output(); keys.focus(); }
+                                    }
+                                }
+                            }
+                            for choice[index] in root.choices: ZButton {
+                                text: choice;
+                                clicked => { root.choice(index); keys.focus(); }
+                            }
+                        }
+                    }
+                    // Click-only, as Zyme Draw's: accepting the Coda, or a
+                    // new piece (Enter does that one too, on the Plinth).
+                    if root.primary != "": foot-button := ZButton {
+                        height: 40px;
+                        text: root.primary;
+                        primary: true;
+                        clicked => { root.primary-pressed(); keys.focus(); }
+                        if foot-button.hovered && root.primary-tip != "": HoverName {
+                            text: root.primary-tip;
+                        }
+                    }
+                    if root.show-undo: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        undo-button := ZButton {
+                            text: "Undo";
+                            enabled: root.can-undo;
+                            clicked => { root.undo(false); keys.focus(); }
+                            if undo-button.hovered: HoverName {
+                                text: root.command-key + "+Z";
+                            }
+                        }
+                        redo-button := ZButton {
+                            text: "Redo";
+                            enabled: root.can-redo;
+                            clicked => { root.undo(true); keys.focus(); }
+                            if redo-button.hovered: HoverName {
+                                text: root.command-key + "+Shift+Z";
+                            }
+                        }
+                    }
+                    if root.notice != "": Text {
+                        text: root.notice;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+
+                    // The dock (Zyme Draw's `DeckDock`): the slot above the
+                    // deck, the deck (the button) and the card dealt beside
+                    // it, the count and the standing line.
+                    if root.dock-shown: VerticalLayout {
+                        // The room past its own is the tools'.
+                        vertical-stretch: 0;
+                        spacing: 8px;
+                        HRule { }
+                        // One slot for the held right and the one-shot lines:
+                        // the newest line while it stands, else the token.
+                        if root.dock-notice != "": VerticalLayout {
+                            padding-top: 6px;
+                            DockNotice {
+                                text: root.dock-notice;
+                                arrive: root.notice-in;
+                            }
+                        }
+                        if root.dock-notice == "" && root.delay-held: HorizontalLayout {
+                            padding-top: 6px;
+                            spacing: 10px;
+                            alignment: start;
+                            CardFace {
+                                face: root.delay-face;
+                                name: "Delay";
+                                name-size: 9px;
+                                width: root.dock-small ? 32px : 64px;
+                                height: self.width * 1040 / 745;
                             }
                             Text {
-                                text: "Saved to:";
+                                horizontal-stretch: 1;
+                                text: "held: the first Coda can be set aside";
                                 font-size: Theme.text-sm;
                                 color: Theme.muted;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
                             }
-                            Text {
-                                text: root.saved-path;
-                                font-family: Theme.mono;
-                                font-size: Theme.text-xs;
-                                color: Theme.ink;
-                                wrap: char-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            // Room for the offset backs under the stack.
+                            padding-bottom: 10px;
+                            // The deck, a back on top: Skim's turned card
+                            // lies in the panel, not here ([456]).
+                            VerticalLayout {
+                                width: root.card-width;
+                                alignment: end;
+                                deck := Rectangle {
+                                    height: root.card-height;
+                                    // Disabled, the deck dims.
+                                    opacity: root.deck-enabled ? 1 : 0.45;
+                                    // Two backs behind the top card, offset
+                                    // down and left: the deck reads as a stack.
+                                    CardBack { x: -6px; y: 8px; width: parent.width; height: parent.height; }
+                                    CardBack { x: -3px; y: 4px; width: parent.width; height: parent.height; }
+                                    CardBack {
+                                        y: draw.has-hover && root.deck-enabled ? -5px : 0;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        border-color: draw.has-hover && root.deck-enabled ? Theme.ink : Theme.line;
+                                        animate y { duration: 140ms; easing: ease; }
+                                    }
+                                    // Always under the pointer, so the deck
+                                    // names itself on hover even while it
+                                    // can't be drawn; a press then does
+                                    // nothing.
+                                    draw := TouchArea {
+                                        mouse-cursor: root.deck-enabled ? pointer : default;
+                                        clicked => {
+                                            if root.deck-enabled {
+                                                root.deck-pressed();
+                                            }
+                                            keys.focus();
+                                        }
+                                    }
+                                    // Zyme Draw's `title`: what the deck will
+                                    // do, and its key.
+                                    if draw.has-hover && root.deck-action != "": HoverName {
+                                        text: root.deck-action + " — Enter";
+                                    }
+                                }
                             }
-                            HorizontalLayout {
-                                alignment: start;
-                                ZButton {
-                                    text: "Open output folder";
-                                    clicked => { root.open-output(); keys.focus(); }
+                            // Empty until a card is dealt; the columns are
+                            // fixed, so the deck stays put either way.
+                            VerticalLayout {
+                                width: root.card-width;
+                                alignment: end;
+                                Rectangle {
+                                    height: root.card-height;
+                                    if root.face-shown: FlipCard {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        face: root.face;
+                                        name: root.face-name;
+                                        flip: root.flip;
+                                        lit: dealt-zoom.has-hover;
+                                        // The dealt card opens larger.
+                                        dealt-zoom := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.zoom-dealt(); keys.focus(); }
+                                        }
+                                        // Zyme Draw's "View larger", over
+                                        // the face's top.
+                                        if dealt-zoom.has-hover: HoverName {
+                                            x: 6px;
+                                            y: 6px;
+                                            text: "View larger";
+                                        }
+                                    }
+                                }
+                            }
+                            // The small form's count and standing line,
+                            // beside the cards rather than under them.
+                            // Its width set, so the line's height is taken
+                            // at the width it wraps to.
+                            if root.dock-small: VerticalLayout {
+                                width: root.panel-width - 2 * root.panel-padding - 2 * root.card-width - 24px;
+                                alignment: center;
+                                spacing: 6px;
+                                Text {
+                                    text: root.deck-count;
+                                    font-size: Theme.text-xs;
+                                    color: Theme.muted;
+                                }
+                                Text {
+                                    text: root.deck-hint;
+                                    font-size: Theme.text-xs;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
                                 }
                             }
                         }
-                        for choice[index] in root.choices: ZButton {
-                            text: choice;
-                            clicked => { root.choice(index); keys.focus(); }
+                        if !root.dock-small: Text {
+                            text: root.deck-count;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                        }
+                        if !root.dock-small: Text {
+                            text: root.deck-hint;
+                            font-size: Theme.text-xs;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
                     }
-                }
-                if root.show-undo: HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    ZButton {
-                        text: "Undo";
-                        enabled: root.can-undo;
-                        clicked => { root.undo(false); keys.focus(); }
-                    }
-                    ZButton {
-                        text: "Redo";
-                        enabled: root.can-redo;
-                        clicked => { root.undo(true); keys.focus(); }
-                    }
-                }
-                if root.notice != "": Text {
-                    text: root.notice;
-                    font-size: Theme.text-sm;
-                    color: Theme.ink;
-                    wrap: word-wrap;
-                }
-                HRule { }
-
-                // The dock: the deck (the button) and the card dealt.
-                if root.delay-held: Text {
-                    text: "Delay held: the first Coda can be set aside.";
-                    font-size: Theme.text-xs;
-                    color: Theme.muted;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: 20px;
-                    alignment: center;
-                    deck := Rectangle {
-                        width: 100px;
-                        height: 140px;
-                        // The backs behind the top card, offset: the deck
-                        // reads as a stack.
-                        CardBack { mark: root.back-mark; x: 6px; y: 6px; width: 94px; height: 134px; opacity: 0.5; }
-                        CardBack { mark: root.back-mark; x: 3px; y: 3px; width: 94px; height: 134px; opacity: 0.75; }
-                        if !root.top-shown: CardBack {
-                            mark: root.back-mark;
-                            width: 94px;
-                            height: 134px;
-                            border-color: draw.has-hover && root.deck-enabled ? Theme.ink : Theme.line;
-                        }
-                        if root.top-shown: CardFace {
-                            face: root.top-face;
-                            name: root.top-name;
-                            width: 94px;
-                            height: 134px;
-                        }
-                        draw := TouchArea {
-                            enabled: root.deck-enabled;
-                            mouse-cursor: root.deck-enabled ? pointer : default;
-                            clicked => { root.deck-pressed(); keys.focus(); }
-                        }
-                    }
-                    Rectangle {
-                        width: 100px;
-                        height: 140px;
-                        if root.face-shown: FlipCard {
-                            width: 94px;
-                            height: 134px;
-                            face: root.face;
-                            name: root.face-name;
-                            mark: root.back-mark;
-                            flip: root.flip;
-                        }
-                        if !root.face-shown: Rectangle {
-                            width: 94px;
-                            height: 134px;
-                            border-width: Theme.hairline;
-                            border-color: Theme.line;
-                            border-radius: 6px;
-                        }
-                    }
-                }
-                Text {
-                    text: root.deck-count;
-                    font-family: Theme.mono;
-                    font-size: Theme.text-xs;
-                    color: Theme.muted;
-                    horizontal-alignment: center;
-                }
-                if root.deck-action != "": Text {
-                    text: root.deck-action + " — Enter";
-                    font-family: Theme.mono;
-                    font-size: Theme.text-xs;
-                    color: root.deck-enabled ? Theme.ink : Theme.muted;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: root.deck-hint;
-                    font-size: Theme.text-xs;
-                    color: Theme.muted;
-                    wrap: word-wrap;
                 }
             }
         }
@@ -1335,7 +3132,6 @@ export component App inherits AppWindow {
         if root.opening: OpeningPage {
             width: parent.width;
             height: parent.height;
-            mark: root.back-mark;
             input-text <=> root.input-text;
             output-text <=> root.output-text;
             faces-text <=> root.faces-text;
@@ -1358,6 +3154,7 @@ export component App inherits AppWindow {
             begin => { root.begin(); keys.focus(); }
             guide => { root.guide(); }
             deck-editor => { root.open-editor(); keys.focus(); }
+            foundry => { root.open-foundry(); keys.focus(); }
         }
 
         if root.editor-open: DeckEditorPage {
@@ -1381,6 +3178,42 @@ export component App inherits AppWindow {
             name-edited(text) => { root.editor-name-edited(text); }
             save => { root.editor-save(); }
             use => { root.editor-use(); keys.focus(); }
+            zoom(index) => { root.zoom-pool(index); keys.focus(); }
+        }
+
+        if root.deck-open: DeckOverlay {
+            width: parent.width;
+            height: parent.height;
+            spent: root.deck-spent;
+            spent-empty: root.deck-spent-empty;
+            remaining: root.deck-remaining;
+            remains-empty: root.deck-remains-empty;
+            coda-somewhere: root.deck-coda-somewhere;
+            closed => { root.close-deck(); keys.focus(); }
+            zoom(spent, index) => { root.deck-tile-clicked(spent, index); keys.focus(); }
+        }
+
+        // Over everything, the overlay included.
+        if root.zoom-open: CardZoom {
+            width: parent.width;
+            height: parent.height;
+            face: root.zoom-face;
+            name: root.zoom-name;
+            kind: root.zoom-kind;
+            tint: root.zoom-tint;
+            closed => { root.close-zoom(); keys.focus(); }
+        }
+
+        // The Keys sheet: every key Deck binds, in Zyme Draw's sections;
+        // a click anywhere, or Esc, closes it.
+        if root.keys-open: ZKeysSheet {
+            width: parent.width;
+            height: parent.height;
+            rows: root.key-rows;
+            sheet-width: 720px;
+            keys-width: 130px;
+            note: "Click anywhere or press Esc to close.";
+            closed => { root.keys-open = false; keys.focus(); }
         }
     }
 
@@ -1392,6 +3225,25 @@ export component App inherits AppWindow {
         height: parent.height;
         items: root.set-items;
         chosen(id) => { root.set-chosen(id.to-float()); }
+        closed => { keys.focus(); }
+    }
+
+    // The colour picker ([229]) a colour row's swatch opens, over
+    // everything: one colour a drag, or hex on Enter.
+    dye-picker := ZColourPicker {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        // Custom's ground opens on the ground; a card's row on its dye.
+        colour: self.target == "ground" ? root.ground : root.dye;
+        chosen(target, hex) => {
+            if target == "ground" {
+                root.ground-picked(hex);
+            } else {
+                root.colour-picked(hex);
+            }
+        }
         closed => { keys.focus(); }
     }
 }

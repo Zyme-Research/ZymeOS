@@ -32,13 +32,17 @@ use std::borrow::Cow;
 use image::ImageFormat;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use filter::Chain;
+
 pub use composite::{Area, composite_area, export, flatten, flatten_area, mix_effect};
 pub use effect::Effect;
+pub use filter::{Filter, Luma};
 pub use image::{GrayImage, RgbaImage};
 pub use transform::{Affine, Transform};
 
 mod composite;
 mod effect;
+mod filter;
 mod transform;
 
 /// The format version this crate reads and writes.
@@ -117,10 +121,43 @@ pub struct LayerProps {
     /// and `contrast` in the layer's entry, each left out at 0.
     #[serde(flatten)]
     pub adjust: Adjust,
+    /// Its CSS filter ([433]): `hue-rotate()`, `saturate()`,
+    /// `brightness()` and `contrast()`, which multiply, after the adjust.
+    /// A `filter` entry, left out when it changes nothing.
+    #[serde(default, skip_serializing_if = "Filter::is_none")]
+    pub filter: Filter,
     /// Its scale, turn and flip about its centre ([123]): a `transform`
     /// entry, left out when it changes nothing.
     #[serde(default, skip_serializing_if = "Transform::is_identity")]
     pub transform: Transform,
+}
+
+impl LayerProps {
+    /// Its pixels show as they are: no adjust and no filter.
+    pub fn is_plain(&self) -> bool {
+        self.look().is_none()
+    }
+
+    /// What its pixels go through as they show, its adjust and its filter:
+    /// what a copy of them made through those was made for.
+    pub fn looks(&self) -> (Adjust, Filter) {
+        (self.adjust, self.filter)
+    }
+
+    /// One straight-alpha RGBA pixel as it shows: through its adjust, then
+    /// its filter ([433]), its alpha kept.
+    pub fn adjust_pixel(&self, pixel: [u8; 4]) -> [u8; 4] {
+        let mut pixel = pixel;
+        if let Some(look) = self.look() {
+            look.pixel(&mut pixel);
+        }
+        pixel
+    }
+
+    /// What the pixels go through, `None` when nothing.
+    pub(crate) fn look(&self) -> Option<Look> {
+        Look::of(self.adjust, self.filter)
+    }
 }
 
 /// A layer's adjustment, live, as opacity is: Photoshop's Hue/Saturation
@@ -279,6 +316,41 @@ impl Shift {
     }
 }
 
+/// A layer's [`Adjust`] and then its [`Filter`] ([433]), worked out for
+/// the pixels: what a flatten puts them through as they show.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Look {
+    shift: Option<Shift>,
+    chain: Option<Chain>,
+}
+
+impl Look {
+    /// `None` when neither changes anything.
+    fn of(adjust: Adjust, filter: Filter) -> Option<Look> {
+        let (shift, chain) = (adjust.shift(), filter.chain());
+        (shift.is_some() || chain.is_some()).then_some(Look { shift, chain })
+    }
+
+    #[inline]
+    fn pixel(&self, pixel: &mut [u8; 4]) {
+        if let Some(shift) = &self.shift {
+            shift.pixel(pixel);
+        }
+        if let Some(chain) = &self.chain {
+            chain.pixel(pixel);
+        }
+    }
+
+    /// A row of RGBA bytes through it; with only an adjust, exactly the
+    /// adjust's pass, as before the filter.
+    pub(crate) fn row(&self, row: &mut [u8]) {
+        match (&self.shift, &self.chain) {
+            (Some(shift), None) => shift.row(row),
+            _ => row.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| self.pixel(pixel)),
+        }
+    }
+}
+
 /// Each channel mixed towards black by `−by` or white by `by` (−1–1).
 #[inline]
 fn toward(rgb: &mut [f32; 3], by: f32) {
@@ -311,9 +383,9 @@ fn from_hsl(hue: f32, saturation: f32, light: f32) -> [f32; 3] {
     [channel(hue + 1.0 / 3.0), channel(hue), channel(hue - 1.0 / 3.0)]
 }
 
-/// `pixels` through `shift`, in bands of rows on their own threads as a
+/// `pixels` through `look`, in bands of rows on their own threads as a
 /// flatten is.
-fn adjust_image(pixels: &RgbaImage, shift: Shift) -> RgbaImage {
+fn adjust_image(pixels: &RgbaImage, look: Look) -> RgbaImage {
     let mut adjusted = pixels.clone();
     let stride = adjusted.width() as usize * 4;
     if stride == 0 {
@@ -324,12 +396,12 @@ fn adjust_image(pixels: &RgbaImage, shift: Shift) -> RgbaImage {
     let band = height.div_ceil(threads as u32).max(BAND_PIXELS.div_ceil(adjusted.width())) as usize * stride;
     let rows: &mut [u8] = &mut adjusted;
     if rows.len() <= band {
-        shift.row(rows);
+        look.row(rows);
         return adjusted;
     }
     std::thread::scope(|scope| {
         for rows in rows.chunks_mut(band) {
-            scope.spawn(move || shift.row(rows));
+            scope.spawn(move || look.row(rows));
         }
     });
     adjusted
@@ -345,8 +417,8 @@ fn adjust_image(pixels: &RgbaImage, shift: Shift) -> RgbaImage {
 enum Adjusted {
     #[default]
     None,
-    Kept(Box<(Adjust, RgbaImage)>),
-    Already(Adjust),
+    Kept(Box<((Adjust, Filter), RgbaImage)>),
+    Already((Adjust, Filter)),
 }
 
 impl Clone for Adjusted {
@@ -723,6 +795,7 @@ impl Layer {
             visible: true,
             derived_from: None,
             adjust: Adjust::default(),
+            filter: Filter::NONE,
             transform: Transform::IDENTITY,
         };
         Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::None, effect: None }
@@ -779,8 +852,8 @@ impl Layer {
         if let Some(kept) = self.kept() {
             return Cow::Borrowed(kept);
         }
-        match self.props.adjust.shift() {
-            Some(shift) => Cow::Owned(adjust_image(&self.pixels, shift)),
+        match self.props.look() {
+            Some(look) => Cow::Owned(adjust_image(&self.pixels, look)),
             None => Cow::Borrowed(&self.pixels),
         }
     }
@@ -790,11 +863,11 @@ impl Layer {
     /// pixels or the adjustment change. Nothing to do if they're kept for this adjustment
     /// already; with none, any kept go.
     pub fn keep_adjusted(&mut self) {
-        let hsl = self.props.adjust;
-        match hsl.shift() {
+        let looks = self.props.looks();
+        match self.props.look() {
             None => self.adjusted = Adjusted::None,
             Some(_) if self.kept().is_some() => {}
-            Some(shift) => self.adjusted = Adjusted::Kept(Box::new((hsl, adjust_image(&self.pixels, shift)))),
+            Some(look) => self.adjusted = Adjusted::Kept(Box::new((looks, adjust_image(&self.pixels, look)))),
         }
     }
 
@@ -802,8 +875,8 @@ impl Layer {
     /// has now.
     fn kept(&self) -> Option<&RgbaImage> {
         match &self.adjusted {
-            Adjusted::Kept(kept) if kept.0 == self.props.adjust => Some(&kept.1),
-            Adjusted::Already(adjust) if *adjust == self.props.adjust => Some(&self.pixels),
+            Adjusted::Kept(kept) if kept.0 == self.props.looks() => Some(&kept.1),
+            Adjusted::Already(looks) if *looks == self.props.looks() => Some(&self.pixels),
             _ => None,
         }
     }
@@ -819,11 +892,11 @@ impl Layer {
     /// own, not copied ([180]): a brush's press bakes a 4096² layer's HSL
     /// without making it again or copying 64 MB.
     pub fn bake_adjust(&mut self) -> Option<RgbaImage> {
-        if self.props.adjust.is_none() {
+        if self.props.is_plain() {
             return None;
         }
         let pixels = match std::mem::take(&mut self.adjusted) {
-            Adjusted::Kept(kept) if kept.0 == self.props.adjust => kept.1,
+            Adjusted::Kept(kept) if kept.0 == self.props.looks() => kept.1,
             adjusted => {
                 self.adjusted = adjusted;
                 self.adjusted().into_owned()
@@ -833,6 +906,7 @@ impl Layer {
         self.chunk = None;
         self.adjusted = Adjusted::None;
         self.props.adjust = Adjust::default();
+        self.props.filter = Filter::NONE;
         Some(was)
     }
 
@@ -871,7 +945,7 @@ impl Layer {
     /// [`Layer::pixels`] are these, and a save would write them adjusted.
     pub fn set_adjusted_pixels(&mut self, pixels: RgbaImage) {
         self.chunk = None;
-        self.adjusted = Adjusted::Already(self.props.adjust);
+        self.adjusted = Adjusted::Already(self.props.looks());
         self.pixels = pixels;
     }
 
@@ -1867,6 +1941,48 @@ mod tests {
         let mut baked = doc.clone();
         assert!(baked.layers[1].apply_adjust());
         assert_eq!(flatten(&baked), flat, "baked, the same");
+    }
+
+    /// [433]: a layer's CSS filter is left out when it changes nothing, so
+    /// a piece without one writes as before; set, it round-trips, shows
+    /// after the adjust, and 200 % brightness doubles a pixel in the
+    /// flatten, held at white.
+    #[test]
+    fn a_layer_s_filter_round_trips_and_multiplies() {
+        let scratch = Scratch::new("filter");
+        let mut doc = two_layers();
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let text = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(!text.contains("filter"), "left out at no change");
+
+        doc.layers[1].props.adjust = Adjust::hsl(30.0, 0.0, 0.0);
+        doc.layers[1].props.filter = Filter::brightness_contrast(150.0, 80.0);
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let text = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert!(text.contains("\"filter\": {") && text.contains("\"brightness\": 150.0"));
+        let back = load(&scratch.bundle()).expect("load");
+        assert_eq!(back.layers[1].props, doc.layers[1].props);
+
+        // The flatten is the pixels put through the adjust, then the filter.
+        let mut by_hand = doc.clone();
+        let (adjust, filter) = by_hand.layers[1].props.looks();
+        by_hand.layers[1].pixels_mut().pixels_mut().for_each(|pixel| pixel.0 = filter.filter(adjust.adjust(pixel.0)));
+        by_hand.layers[1].props.adjust = Adjust::default();
+        by_hand.layers[1].props.filter = Filter::NONE;
+        let flat = flatten(&doc);
+        assert_eq!(flat, flatten(&by_hand));
+        doc.layers[1].keep_adjusted();
+        assert_eq!(flatten(&doc), flat, "kept, the same");
+        let mut baked = doc.clone();
+        assert!(baked.layers[1].apply_adjust());
+        assert!(baked.layers[1].props.is_plain());
+        assert_eq!(flatten(&baked), flat, "baked, the same");
+
+        // Twice as bright, one opaque pixel on its own.
+        let mut one = Document::new(1, 1);
+        one.layers.push(Layer::new("grey", solid(1, 1, [60, 100, 200, 255])));
+        one.layers[0].props.filter = Filter::brightness_contrast(200.0, 100.0);
+        assert_eq!(flatten(&one).get_pixel(0, 0).0, [120, 200, 255, 255]);
     }
 
     /// Every f32 from 0 to 1 (and past both ends) rounds to the same byte as

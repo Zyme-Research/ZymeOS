@@ -14,11 +14,25 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         let zoom = self.camera.zoom();
         let reach = HANDLE_REACH / zoom;
-        if let Some(placement) = &self.placement
-            && let Some(grab) = placement.frame.grab(x, y, reach, zoom)
-        {
+        let grab = self.placement.as_ref().and_then(|placement| {
+            let grab = placement.frame.grab(x, y, reach, zoom)?;
+            // A frame has no edge handles: there, it's the frame itself;
+            // and an upright one has no knob.
+            match (grab, &self.framed) {
+                (Grab::Scale(handle), Some(_)) if !handle.is_corner() => {
+                    placement.frame.contains(x, y).then_some(Grab::Move)
+                }
+                (Grab::Turn, Some(framing)) if framing.upright => placement.frame.contains(x, y).then_some(Grab::Move),
+                (grab, _) => Some(grab),
+            }
+        });
+        if let (Some(grab), Some(placement)) = (grab, &self.placement) {
             self.stroke = Some(Stroke::Place { grab, from: (x, y), start: placement.frame, before: None });
             return Pressed::Started;
+        }
+        // A press off a frame drags nothing out.
+        if self.framed.is_some() {
+            return Pressed::Missed;
         }
         let Some(stencil) = &self.stencil else { return Pressed::Missed };
         let start = Frame::dragged_out(stencil.aspect(), (x, y), (x, y), false);
@@ -34,6 +48,37 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             placement.stencil = Arc::clone(&stencil);
         }
         self.stencil = Some(stencil);
+    }
+
+    /// A frame laid on the canvas by the app (Deck's Closer): `stencil` in
+    /// `frame`, a placement the Shape tool moves and turns as any, but
+    /// whose corners keep its aspect, with no edge handles, never larger
+    /// than `largest`, and off which a press drags nothing out. It stays
+    /// until the app lifts it (`lift_frame`); Enter's `place` is the app's
+    /// to send or not. The app takes the Shape tool up first: another
+    /// tool drops a placement.
+    pub fn lay_frame(&mut self, stencil: Arc<Stencil>, frame: Frame, largest: (f32, f32)) {
+        self.lay_frame_with(stencil, frame, Framing::up_to(largest));
+    }
+
+    /// `lay_frame` with its limits spelt out (`Framing`): a least size its
+    /// corners stop at, and upright, with no knob (Z's Deeper, [469]).
+    pub fn lay_frame_with(&mut self, stencil: Arc<Stencil>, frame: Frame, framing: Framing) {
+        self.placement = Some(Placement { stencil, frame });
+        self.framed = Some(framing);
+    }
+
+    /// A frame the app laid (`lay_frame`) is on the canvas: not lifted,
+    /// dropped by Esc or gone with another tool.
+    pub fn framed(&self) -> bool {
+        self.framed.is_some() && self.placement.is_some()
+    }
+
+    /// The frame laid, taken off the canvas, as it stands: none if there's
+    /// none (or it went with another tool).
+    pub fn lift_frame(&mut self) -> Option<Frame> {
+        self.framed.take()?;
+        self.placement.take().map(|placement| placement.frame)
     }
 
     /// The shape on the canvas, not yet committed.

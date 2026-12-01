@@ -16,7 +16,7 @@ The Brush is on the tool bar only while a mask is targeted: click a mask's thumb
 
 ## Keys
 
-- `X` swaps black and white; `D` puts them back to black over white.
+- `X` swaps black and white; `Shift + D` puts them back to black over white.
 - `[` and `]` make the brush smaller and larger; `Shift + drag` resizes it.
 - `Ctrl + I` inverts the mask.
 

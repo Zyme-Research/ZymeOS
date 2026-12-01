@@ -221,7 +221,7 @@ fn nothing_is_cut_off_at_the_minimum_size() {
         ram: Some(GIB),
         ..laptop(vec![adapter(long, true), adapter(long, false)])
     };
-    let needs = Needs { gpu: Lean::Needs, wants_ram: Some(64.0), needs_ram: Some(32.0) };
+    let needs = Needs { gpu: Lean::Needs, wants_ram: Some(64.0), needs_ram: Some(32.0), network: false };
     let names: Vec<String> = (0..40).map(|index| format!("An app with a long name {index}")).collect();
     let apps = names.iter().map(|name| (name.as_str(), &needs));
     super::fill(&hello, &hardware, &verdict::rows(apps, &hardware.machine()));
@@ -249,13 +249,16 @@ fn the_welcome_walks_its_steps_then_shows_the_machine() {
     let store = zyme_settings::Store::at(dir.join("settings.json"));
     let state = Rc::new(RefCell::new(Welcome::new(Some(store.clone()))));
     super::wire_welcome(&hello, &state);
+    // 1.0 ships Floating only ([466]): no Floating or tiled step.
+    let shown = state.borrow().steps().len();
+    assert_eq!(shown, STEPS.len() - 1);
 
     assert!(element(&hello, "THIS MACHINE").is_some(), "the page until the welcome opens");
     hello.invoke_welcome_open();
     assert!(hello.get_welcoming());
     assert!(element(&hello, "THIS MACHINE").is_none());
     assert!(element(&hello, "Pick a colour").is_some());
-    assert_eq!(hello.get_welcome_place(), format!("1 of {}", STEPS.len()));
+    assert_eq!(hello.get_welcome_place(), format!("1 of {shown}"));
     assert!(hello.get_welcome_first());
 
     hello.invoke_welcome_choose(1);
@@ -266,16 +269,40 @@ fn the_welcome_walks_its_steps_then_shows_the_machine() {
     let mut titles = vec![hello.get_welcome_title().to_string()];
     zyme_app::testing::assert_fits_at_minimum(&hello);
     while !hello.get_welcome_last() {
+        assert!(element(&hello, "open Docs").is_none(), "Docs on the last step only");
         hello.invoke_welcome_next();
         titles.push(hello.get_welcome_title().to_string());
         assert!(element(&hello, hello.get_welcome_title().as_str()).is_some());
         zyme_app::testing::assert_fits_at_minimum(&hello);
     }
-    assert_eq!(titles.len(), STEPS.len());
+    assert_eq!(titles.len(), shown);
+    assert!(titles.iter().all(|title| !title.to_lowercase().contains("tour")), "no tour step: {titles:?}");
+    assert!(!titles.iter().any(|title| title == "Floating or tiled"), "no mode step: {titles:?}");
     let pull = titles.iter().position(|title| title == "Pull your first pictures").expect("a pull step");
+    assert_eq!(pull, titles.len() - 1, "the welcome ends on the pull");
     if cfg!(target_os = "linux") {
         assert_eq!(titles[pull - 1], "Get online", "the pull right after the network");
     }
+
+    // The last step points to Docs: its line, and the button opening
+    // Docs' own page (started through the tests' stand-in).
+    // At the full size again, so the whole step shows.
+    hello.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+    assert!(!hello.get_welcome_docs().is_empty());
+    assert!(element(&hello, hello.get_welcome_docs().as_str()).is_some());
+    // And, on Linux, one line pointing to Settings ▸ Updates ([464]).
+    if cfg!(target_os = "linux") {
+        assert!(hello.get_welcome_updates().contains("Settings ▸ Updates"));
+        assert!(element(&hello, hello.get_welcome_updates().as_str()).is_some());
+    } else {
+        assert!(hello.get_welcome_updates().is_empty());
+    }
+    let docs = element(&hello, "open Docs").expect("the Docs button shows");
+    assert!(docs_asked().is_empty());
+    docs.invoke_accessible_default_action();
+    assert_eq!(docs_asked(), [welcome::DOCS]);
+    assert!(hello.get_welcome_status().is_empty(), "nothing went wrong");
+    assert!(hello.get_welcoming(), "opening Docs leaves the welcome where it is");
     assert!(!welcome::welcomed(&store), "not before it's over");
 
     hello.invoke_welcome_next();
@@ -283,6 +310,51 @@ fn the_welcome_walks_its_steps_then_shows_the_machine() {
     assert!(element(&hello, "THIS MACHINE").is_some());
     assert!(welcome::welcomed(&store));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+thread_local! {
+    /// The Docs entries this test's window asked for, in order: no program
+    /// is ever started (`start_docs`).
+    static DOCS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The tests' stand-in for starting Docs: the entry noted.
+pub fn docs_started(entry: &str) -> std::io::Result<()> {
+    DOCS.with(|docs| docs.borrow_mut().push(entry.to_owned()));
+    Ok(())
+}
+
+/// The Docs entries asked for since the last look.
+fn docs_asked() -> Vec<String> {
+    DOCS.with(|docs| std::mem::take(&mut *docs.borrow_mut()))
+}
+
+/// Renders each step of the welcome on Qt, offscreen, in each look, to
+/// look at by hand ([465]: no tour step, the last page's Docs line and
+/// button), as `look-354-welcome-<step>-<look>.png`:
+/// `ZYME_LOOK_SHOT=<folder> QT_QPA_PLATFORM=offscreen cargo test -p zyme-hello -- --ignored the_welcome_rendered_step_by_step`.
+/// Nothing is written to settings: the welcome has no store.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn the_welcome_rendered_step_by_step() {
+    use std::cell::RefCell;
+
+    use super::welcome::Welcome;
+
+    if std::env::var("ZYME_LOOK_SHOT").is_err() {
+        return;
+    }
+    zyme_app::init("zyme-hello").expect("Qt");
+    let hello = Hello::new().expect("window");
+    hello.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+    let state = Rc::new(RefCell::new(Welcome::new(None)));
+    super::wire_welcome(&hello, &state);
+    hello.invoke_welcome_open();
+    let shown = state.borrow().steps().len();
+    for step in 1..=shown {
+        zyme_app::testing::render_each_look(&hello, &format!("welcome-{step}"));
+        hello.invoke_welcome_next();
+    }
 }
 
 /// Renders the window on Qt in each look ([354]), to compare Original with

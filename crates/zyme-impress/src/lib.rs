@@ -21,6 +21,9 @@
 //!   has switched the prompt off ([`prompts_on`]), and the toolset the
 //!   round is built with ([`toolset`], [`wire::Toolset`]: Full, Promise or
 //!   Minimal, the host's choice, sent with the deal).
+//! - [`rehearsal`]: a whole round of twelve played headless over loopback
+//!   and timed, one dropping and one joining late ([467]): the test's and
+//!   `zyme-impress --rehearse`'s.
 //!
 //! No Slint here, no internet, no server, no accounts: a player is a name,
 //! typed once and kept ([`player_name`]).
@@ -30,6 +33,7 @@ pub mod find;
 pub mod host;
 pub mod join;
 mod link;
+pub mod rehearsal;
 pub mod rules;
 pub mod themes;
 pub mod wire;

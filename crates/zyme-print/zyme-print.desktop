@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Print
-Comment=Prints a picture, placed and sized on the sheet
+Comment=Prints a picture, placed and sized on the sheet, and scans a page
 Exec=zyme-print %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Pr
+X-Zyme-Output=true

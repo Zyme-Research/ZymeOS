@@ -39,6 +39,7 @@ fn fill(hello: &Hello, hardware: &Hardware, rows: &[Row]) {
             name: row.name.as_str().into(),
             verdict: row.verdict.words().into(),
             reason: row.verdict.reason().into(),
+            note: row.note().into(),
             warns: row.verdict.warns(),
         })
         .collect();
@@ -64,6 +65,8 @@ fn present(hello: &Hello, welcome: &Welcome) {
         .collect();
     hello.set_welcome_choices(ModelRc::new(VecModel::from(choices)));
     hello.set_welcome_action(view.action.unwrap_or_default().into());
+    hello.set_welcome_docs(view.docs.unwrap_or_default().into());
+    hello.set_welcome_updates(view.updates.unwrap_or_default().into());
     hello.set_welcome_status(welcome.status.as_str().into());
 }
 
@@ -106,6 +109,13 @@ fn wire_welcome(hello: &Hello, welcome: &Rc<RefCell<Welcome>>) {
             welcome.status = format!("Couldn't open {}: {err}", launch.program);
         }
     }));
+    hello.on_welcome_open_docs(act(hello, welcome, |_, welcome| {
+        if let Some(entry) = welcome.docs()
+            && let Err(err) = start_docs(entry)
+        {
+            welcome.status = format!("Couldn't open Docs: {err}");
+        }
+    }));
     let (weak, chosen) = (hello.as_weak(), Rc::clone(welcome));
     hello.on_welcome_choose(move |index| {
         let Some(hello) = weak.upgrade() else { return };
@@ -115,6 +125,18 @@ fn wire_welcome(hello: &Hello, welcome: &Rc<RefCell<Welcome>>) {
         }
         present(&hello, &welcome);
     });
+}
+
+/// Starts Docs on `entry`, as its own program (`zyme_app::docs::show`).
+#[cfg(not(test))]
+fn start_docs(entry: &str) -> std::io::Result<()> {
+    zyme_app::docs::show(entry)
+}
+
+/// The tests' Docs: the entry noted, no program started.
+#[cfg(test)]
+fn start_docs(entry: &str) -> std::io::Result<()> {
+    tests::docs_started(entry)
 }
 
 fn main() -> Result<(), slint::PlatformError> {

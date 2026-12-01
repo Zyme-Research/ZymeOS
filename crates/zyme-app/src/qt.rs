@@ -22,6 +22,7 @@ use slint::PlatformError;
 /// first, and says on stderr why it fell back. `SLINT_BACKEND` overrides the
 /// choice, for testing (`SLINT_BACKEND=winit`).
 pub(crate) fn init(app_id: &str) -> Result<(), PlatformError> {
+    headless_alone();
     if env::var_os("SLINT_BACKEND").is_some_and(|backend| !backend.is_empty()) {
         slint::BackendSelector::new().select()?;
         return slint::set_xdg_app_id(app_id);
@@ -35,6 +36,28 @@ pub(crate) fn init(app_id: &str) -> Result<(), PlatformError> {
         return crate::init_winit(app_id);
     }
     slint::set_xdg_app_id(app_id)
+}
+
+/// The session's Qt plugins for a display, kept from a window with none
+/// ([439]): under `QT_QPA_PLATFORM=offscreen` (an app's `--screenshot`, a
+/// render test) Qt would still load the desktop's platform theme and input
+/// method from the environment. The GTK theme ends the process where
+/// there's no display, and an input method such as fcitx5's segfaults at
+/// exit, deleting a window from Qt's posted events after Qt's thread data
+/// is gone, so a screenshot saved its file and then dumped core.
+/// Offscreen, neither has anything to do, so both are cleared before Qt
+/// reads them. A window on a real display is untouched.
+fn headless_alone() {
+    if env::var_os("QT_QPA_PLATFORM").is_none_or(|platform| platform != "offscreen") {
+        return;
+    }
+    // SAFETY: `init` comes first in an app's `main`, before Qt starts or
+    // the app makes a thread, so nothing reads the environment meanwhile.
+    unsafe {
+        env::set_var("QT_QPA_PLATFORMTHEME", "");
+        env::remove_var("QT_IM_MODULE");
+        env::remove_var("QT_IM_MODULES");
+    }
 }
 
 /// Why Qt can't start here, if it can't.

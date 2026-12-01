@@ -1,8 +1,9 @@
 //! Matte: cuts the subject out of a picture, on the device. A small
 //! segmentation model (U²-Net's `u2netp`, Apache-2.0; [`Model`]) runs on the
-//! CPU through tract, a pure-Rust ONNX runtime, so there's nothing to install
-//! beside it on Linux, macOS or Windows. Its weights are downloaded on first
-//! use and cached ([`model`]).
+//! CPU on ONNX Runtime, the suite's shared runtime (`zyme-onnxruntime`,
+//! through `zyme-onnx`; [455], [459]); where that library can't be loaded
+//! the cutout can't run, and says why ([`Error::Unavailable`]). Its weights
+//! are downloaded on first use and cached ([`model`]).
 //!
 //! The library is one call: a picture in, an 8-bit greyscale mask out at the
 //! picture's own size ([`Matte::mask`]). [`cut`] turns a picture and its mask
@@ -13,6 +14,7 @@
 //! exported ([`cut_at`], at the edge chosen there).
 
 mod cut;
+mod engine;
 pub mod model;
 pub mod subject;
 #[cfg(test)]
@@ -21,13 +23,12 @@ mod tests;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use image::imageops::{self, FilterType};
 use image::{GrayImage, RgbaImage};
-use tract_onnx::prelude::*;
 
 pub use cut::{FLOOR, bounds, bounds_at, cut, cut_at, edged};
+pub use engine::{MOST_THREADS, Options, default_threads};
 pub use model::{Model, Weights, cache_dir, fetch, weights};
 
 /// Why a mask couldn't be made.
@@ -44,6 +45,9 @@ pub enum Error {
     Io { path: PathBuf, error: io::Error },
     /// The runtime couldn't load or run the model.
     Model(String),
+    /// ONNX Runtime can't be loaded here (not installed, or older than
+    /// 1.17), so the model can't run: said with what to do about it.
+    Unavailable(zyme_onnx::Unavailable),
 }
 
 impl Error {
@@ -68,15 +72,19 @@ impl fmt::Display for Error {
             ),
             Error::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Error::Model(reason) => write!(f, "the cutout model failed: {reason}"),
+            Error::Unavailable(why) => write!(f, "the cutout can't run here: {why}"),
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-impl From<TractError> for Error {
-    fn from(error: TractError) -> Error {
-        Error::Model(error.to_string())
+impl From<zyme_onnx::Error> for Error {
+    fn from(error: zyme_onnx::Error) -> Error {
+        match error {
+            zyme_onnx::Error::Unavailable(why) => Error::Unavailable(why),
+            zyme_onnx::Error::Model(reason) => Error::Model(reason),
+        }
     }
 }
 
@@ -84,27 +92,28 @@ impl From<TractError> for Error {
 /// for many pictures. It can be shared between threads.
 pub struct Matte {
     model: Model,
-    plan: Arc<TypedRunnableModel>,
+    net: engine::Net,
 }
 
 impl Matte {
     /// `model`, its weights from the platform cache, downloaded first if
     /// they aren't there. `notice` gets a line to show while downloading,
-    /// and is called only then.
+    /// and is called only then. On ONNX Runtime, which must load here.
     pub fn open(model: Model, notice: impl FnOnce(&str)) -> Result<Matte, Error> {
         let dir = cache_dir().ok_or(Error::NoCache)?;
         Matte::load(model, &weights(model, &dir, notice)?)
     }
 
-    /// `model` from weights already at `path`, unchecked.
+    /// `model` from weights already at `path`, unchecked, on the default
+    /// thread count.
     pub fn load(model: Model, path: &Path) -> Result<Matte, Error> {
-        let side = model.side() as usize;
-        let plan = tract_onnx::onnx()
-            .model_for_path(path)?
-            .with_input_fact(0, f32::fact([1, 3, side, side]).into())?
-            .into_optimized()?
-            .into_runnable()?;
-        Ok(Matte { model, plan })
+        Matte::load_with(model, path, Options::default())
+    }
+
+    /// `model` from weights already at `path`, unchecked, at `options`.
+    pub fn load_with(model: Model, path: &Path, options: Options) -> Result<Matte, Error> {
+        let threads = options.threads.filter(|&threads| threads > 0).unwrap_or_else(default_threads);
+        Ok(Matte { model, net: engine::Net::new(path, threads)? })
     }
 
     pub fn model(&self) -> Model {
@@ -126,13 +135,14 @@ impl Matte {
         let brightest = small.pixels().flat_map(|pixel| pixel.0[..3].iter().copied()).max().unwrap_or(0).max(1);
         let scale = 1.0 / f32::from(brightest);
         let (mean, std) = self.model.normalise();
-        let input = tract_ndarray::Array4::from_shape_fn((1, 3, side as usize, side as usize), |(_, c, y, x)| {
-            (f32::from(small.get_pixel(x as u32, y as u32)[c]) * scale - mean[c]) / std[c]
-        });
-        let outputs = self.plan.run(tvec!(Tensor::from(input).into()))?;
-        let map = outputs.first().ok_or_else(|| Error::Model("no output".to_owned()))?;
-        let plain = map.try_as_plain_ram()?;
-        let values = plain.as_slice::<f32>()?;
+        let plane = (side * side) as usize;
+        let mut input = vec![0.0; 3 * plane];
+        for (at, pixel) in small.pixels().enumerate() {
+            for c in 0..3 {
+                input[c * plane + at] = (f32::from(pixel[c]) * scale - mean[c]) / std[c];
+            }
+        }
+        let values = self.net.run(input, side as usize)?;
         if values.len() != (side * side) as usize {
             return Err(Error::Model(format!("an output of {} values, not {side} × {side}", values.len())));
         }

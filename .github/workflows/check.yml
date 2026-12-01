@@ -35,7 +35,10 @@ jobs:
   rust:
     name: fmt, clippy, test
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 90 since 29 November 2026: a cold build (a PR into a branch other than
+    # master restores no cache) is about 48 minutes before a test runs, and
+    # one run was cancelled at 60 with every test passing.
+    timeout-minutes: 90
     env:
       # Slint's Qt backend (every app, through zyme-app, since 3 November
       # 2026) finds Qt 6 through qmake.

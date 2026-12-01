@@ -1,0 +1,22 @@
+[package]
+name = "zyme-onnx"
+version = "0.1.0"
+description = "Zyme OS's one way onto ONNX Runtime: finding the library, its minimum version, the thread count's default and a session's setup, for every AI tool in the suite"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# No UI toolkit, no package of its own: it ships inside the apps that run a
+# model (Zyme Lite, the Upscaler, Matte, and through Matte Z, Promise and
+# Deck), each of which depends on `zyme-onnxruntime` for the library itself.
+[dependencies]
+# ONNX Runtime's Rust binding. `load-dynamic`: the runtime's library is
+# opened at run time (ORT_DYLIB_PATH, else the system's library path, where
+# zyme-onnxruntime puts it), so the build downloads nothing (ort's default
+# fetches a library from a CDN) and CI needs no runtime. No `api-NN`
+# feature: ort's lowest, API 17, so any ONNX Runtime from 1.17 on loads. No
+# `ndarray`: tensors go in as (shape, Vec<f32>). The exact version, so the
+# tree holds one `ort`.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+# The physical cores, for the default thread count.
+num_cpus = "1.15"

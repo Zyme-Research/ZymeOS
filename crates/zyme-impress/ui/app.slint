@@ -87,10 +87,13 @@ export struct LayerRow {
 }
 
 // A button of the building ([290]): a command by its id, or with
-// `choices` a list of them, dropped from it (`@zyme`'s `ZFlyout`).
+// `choices` a list of them, dropped from it (`@zyme`'s `ZFlyout`). `hint`
+// is what the status line says while the pointer is on it: a tool's name
+// and key ("Gwarp — G", [473]); empty for none.
 export struct ButtonRow {
     id: string,
     label: string,
+    hint: string,
     active: bool,
     choices: [ZFlyoutItem],
 }
@@ -303,6 +306,9 @@ export component App inherits AppWindow {
 
     in property <Screen> screen: Screen.opening;
     in property <string> status;
+    // The hint of the tool button under the pointer, said in the status
+    // line's place while it's there ([472]).
+    property <string> hover-hint;
     // The player's name, as kept.
     in property <string> name;
     // Why the opening screen was come back to, or a name refused.
@@ -472,7 +478,7 @@ export component App inherits AppWindow {
             }
             Rectangle { }
             Text {
-                text: root.status;
+                text: root.hover-hint != "" && root.screen == Screen.building ? root.hover-hint : root.status;
                 font-size: Theme.text-sm;
                 color: Theme.muted;
                 vertical-alignment: center;
@@ -1199,6 +1205,13 @@ export component App inherits AppWindow {
                                     enabled: root.can-build;
                                     clicked => {
                                         root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                    }
+                                    changed hovered => {
+                                        if self.hovered {
+                                            root.hover-hint = button.hint;
+                                        } else if root.hover-hint == button.hint {
+                                            root.hover-hint = "";
+                                        }
                                     }
                                 }
                             }

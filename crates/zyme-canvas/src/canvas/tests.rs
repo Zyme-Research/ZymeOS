@@ -195,6 +195,42 @@ fn frames_from_the_layers_below_are_the_whole_flatten() {
     assert!(!studio.piece.holds_below(), "another layer is chosen");
 }
 
+/// [452]: an app's held view (`Piece::hold_view`, Deck's Gwarp and
+/// sliders) shows a filter, an opacity or a picture standing in the
+/// current layer without flattening, and once let go the piece is the
+/// whole flatten, as if it had never been held; a gesture ends it.
+#[test]
+fn a_held_view_waits_and_lands_as_the_whole_flatten() {
+    let filter = zyme_format::Filter { hue_rotate: 90.0, saturate: 150.0, ..zyme_format::Filter::NONE };
+    let mut studio = studio_with_a_stack();
+    studio.piece.choose(2);
+    assert!(studio.piece.hold_view());
+    let flat = studio.piece.flat().clone();
+    assert!(studio.piece.filter_layer(filter) && studio.piece.adjust_opacity(0.5));
+    assert!(studio.piece.overlaid(), "still held through its looks");
+    assert!(studio.redraw().is_some(), "the view shows them");
+    assert!(*studio.piece.flat() == flat, "nothing flattened while held");
+    let rect = studio.piece.layer_rect();
+    assert!(studio.piece.stand_view(RgbaImage::from_pixel(30, 25, image::Rgba([200, 10, 10, 255])), rect));
+    assert!(studio.redraw().is_some());
+    assert!(studio.piece.let_go_view() && !studio.piece.overlaid());
+    assert!(!studio.piece.let_go_view(), "once");
+    studio.redraw();
+    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc), "landed");
+
+    // A gesture ends it.
+    assert!(studio.piece.hold_view());
+    studio.tool = Kind::Noise;
+    let (x, y) = (studio.piece.layer_rect().x0 as f32 + 20.0, studio.piece.layer_rect().y0 as f32 + 20.0);
+    studio.press(x, y);
+    assert!(!studio.piece.let_go_view(), "the press let it go");
+    studio.release();
+    studio.redraw();
+    assert!(*studio.piece.flat() == zyme_format::flatten(&studio.piece.doc));
+
+    assert!(!studio.piece.stand_view(RgbaImage::new(1, 1), rect), "nothing stands unheld");
+}
+
 /// `tool` in hand at `size` canvas pixels, whatever the zoom.
 fn brush(studio: &mut Studio, tool: Kind, size: f32) {
     studio.tool = tool;
@@ -1512,6 +1548,34 @@ fn a_new_gesture_ends_the_redos_and_undo_waits_for_the_release() {
     assert!(studio.piece.can_redo(), "nothing changed, nothing recorded");
 }
 
+/// [445]: a Blur over one flat colour changes nothing, and is no step;
+/// with `steps_every_stroke` on (Deck's) it's one, which undo takes back
+/// and which ends the redos, as a stroke that missed the picture still
+/// isn't.
+#[test]
+fn every_stroke_is_a_step_only_where_an_app_asks() {
+    for every in [false, true] {
+        let mut studio = undoable(Cap::DEFAULT);
+        studio.steps_every_stroke = every;
+        let mut doc = zyme_format::Document::new(SIZE.0, SIZE.1);
+        doc.layers.push(zyme_format::Layer::new("flat", RgbaImage::from_pixel(SIZE.0, SIZE.1, image::Rgba([90; 4]))));
+        studio.open(doc, std::path::PathBuf::new());
+        let before = studio.piece.flat().clone();
+        brush(&mut studio, Kind::Blur, 60.0);
+        assert!(!studio.piece.can_undo());
+        drag_stroke(&mut studio, (800.0, 1000.0), (900.0, 1000.0), 6);
+        assert!(*studio.piece.flat() == before, "a blur over one colour changes nothing");
+        assert_eq!(studio.piece.can_undo(), every, "every {every}: a step only where asked");
+        if every {
+            assert!(studio.undo() && studio.piece.can_redo() && !studio.piece.can_undo());
+            assert!(*studio.piece.flat() == before);
+            // A stroke off the picture reaches nothing, and is no step.
+            drag_stroke(&mut studio, (4000.0, 5000.0), (4100.0, 5000.0), 6);
+            assert!(studio.piece.can_redo(), "a press that misses is no step");
+        }
+    }
+}
+
 /// What undo adds to a stroke across the whole canvas on a 1600 × 2000
 /// layer (the press's copy of the layer, the release's comparison and
 /// crops), against the same stroke with undo off. Run in release:
@@ -2447,6 +2511,55 @@ fn the_brush_paints_its_grey_onto_a_targeted_mask() {
     assert_eq!(promise.greys, Greys::DEFAULT);
 }
 
+/// [442]: while an app softens, the mask Brush feathers the mask under
+/// its stroke as `brushCore.js`'s `soften` does: towards the blur of the
+/// mask as the press found it (sigma half the dab's radius), at the
+/// stroke's strength, so a hard stroke at full strength along the edge
+/// leaves the mask's blur there and nothing past the dab. One undo step;
+/// the pixels untouched; the view the flatten. Off the mask it misses.
+#[test]
+fn soften_feathers_a_mask_s_edge_as_brush_core_does() {
+    for strength in [1.0, 0.5] {
+        let mut studio = masked_studio();
+        studio.soften = true;
+        let pixels = studio.piece.layer().map(|layer| layer.pixels().clone());
+        let before = mask_of(&studio);
+        // Hard, 40 px across: sigma 10, the layer's corner at (700, 900).
+        mask_brush(&mut studio, Kind::Brush, 40.0, strength);
+        drag_stroke(&mut studio, (800.0, 960.0), (800.0, 1040.0), 8);
+        let after = mask_of(&studio);
+        let blurred = reveal::blur(&mask::proxy(&before), 10.0);
+        let mut feathered = 0;
+        for (x, y, pixel) in after.enumerate_pixels() {
+            let value = pixel[0];
+            let (cx, cy) = (x as f32 + 0.5 - 100.0, y as f32 + 0.5);
+            let off = cx.hypot(cy - cy.clamp(60.0, 140.0));
+            let was = before.get_pixel(x, y)[0];
+            if off > 21.0 {
+                assert_eq!(value, was, "past the dab, unchanged at ({x}, {y})");
+            } else if off < 18.0 {
+                let want = reveal::soften([was; 4], blurred.get_pixel(x, y).0, 1.0, strength)[0];
+                assert!(value.abs_diff(want) <= 1, "({x}, {y}) at {strength}: {value}, not {want}");
+                feathered += usize::from(value != was);
+            }
+        }
+        assert!(feathered > 1000, "the edge feathered: {feathered}");
+        let (inside, outside) = (after.get_pixel(95, 100)[0], after.get_pixel(105, 100)[0]);
+        assert!(255 > inside && inside > outside && outside > 0, "a ramp across the edge: {inside}, {outside}");
+        assert!(studio.piece.layer().map(|layer| layer.pixels().clone()) == pixels, "the pixels are untouched");
+        assert!(shows_the_flatten(&mut studio), "it exports as shown");
+        assert!(studio.undo());
+        assert!(mask_of(&studio) == before, "one step, undone");
+        assert!(!studio.undo());
+    }
+    // Off the mask the Brush misses, softening or not.
+    let mut studio = masked_studio();
+    studio.soften = true;
+    assert!(studio.piece.target_mask(false));
+    studio.tool = Kind::Brush;
+    assert!(matches!(studio.press(740.0, 950.0), Pressed::Missed));
+}
+
 /// Every mask command, a mask stroke, and Move, resize and warp carrying
 /// the mask: each one step, undone and redone byte for byte (the mask
 /// included), with the view the whole flatten.
@@ -3006,6 +3119,81 @@ fn region_tools_read_the_current_layer() {
     studio.release();
     let (hit, stray) = disc_score(&studio, centre);
     assert!(hit > 0.999 && stray == 0, "the disc under the cover: {hit}, {stray}");
+}
+
+/// A frame laid by the app (Deck's Closer): moved and turned as a shape
+/// is, its corners keeping its aspect, no edge handles, never past its
+/// largest (it stops there, full size where it last fitted), and a press
+/// off it drags nothing out. Lifted, it's gone. Never a step.
+#[test]
+fn a_frame_keeps_its_aspect_and_its_limit() {
+    let mut studio = new_studio();
+    studio.tool = Kind::Shape;
+    let rectangle = Arc::new(Stencil::primitive(crate::shapes::Primitive::Rectangle));
+    let start = Frame { centre: (200.0, 150.0), size: (160.0, 200.0), angle: 0.0 };
+    studio.lay_frame(rectangle, start, (240.0, 300.0));
+    assert_eq!(studio.nodes().len(), 5, "four corners and the knob");
+    assert_eq!(studio.press(20.0, 20.0), Pressed::Missed, "nothing dragged out");
+    assert_eq!(studio.placement().expect("laid").frame, start);
+    // An edge's handle is the frame itself: it moves.
+    let (hx, hy) = start.handle(Handle::Right);
+    studio.press(hx, hy);
+    studio.drag(hx + 10.0, hy);
+    studio.release();
+    let moved = studio.placement().expect("laid").frame;
+    assert_eq!((moved.centre, moved.size), ((210.0, 150.0), (160.0, 200.0)));
+    // A corner scales both ways at its aspect, the opposite corner pinned.
+    let (cx, cy) = moved.handle(Handle::BottomRight);
+    studio.press(cx, cy);
+    studio.drag(cx + 40.0, cy + 10.0);
+    let grown = studio.placement().expect("laid").frame;
+    assert!((grown.size.0 / grown.size.1 - 0.8).abs() < 1e-4, "{:?}", grown.size);
+    assert!(grown.size.0 > 160.0);
+    let pinned = moved.handle(Handle::TopLeft);
+    let now = grown.handle(Handle::TopLeft);
+    assert!((pinned.0 - now.0).abs() < 1e-3 && (pinned.1 - now.1).abs() < 1e-3);
+    // Past its largest it stops: full size, where it last fitted.
+    studio.drag(cx + 400.0, cy + 500.0);
+    let stopped = studio.placement().expect("laid").frame;
+    assert_eq!((stopped.centre, stopped.size), (grown.centre, (240.0, 300.0)));
+    studio.release();
+    assert!(!studio.piece.can_undo(), "no step");
+    assert_eq!(studio.lift_frame(), Some(stopped));
+    assert!(studio.placement().is_none() && studio.lift_frame().is_none());
+    // Lifted, the Shape tool drags shapes out again.
+    studio.choose_stencil(Arc::new(Stencil::primitive(crate::shapes::Primitive::Circle)));
+    assert_eq!(studio.press(20.0, 20.0), Pressed::Started);
+}
+
+/// Z's Deeper's frame ([469], `lay_frame_with`): upright, so it has no
+/// knob and a press where the knob would be turns nothing; and its corners
+/// stop at its least size, the frame as it last was.
+#[test]
+fn an_upright_frame_has_no_knob_and_a_least_size() {
+    let mut studio = new_studio();
+    studio.tool = Kind::Shape;
+    let rectangle = Arc::new(Stencil::primitive(crate::shapes::Primitive::Rectangle));
+    let start = Frame { centre: (200.0, 150.0), size: (160.0, 200.0), angle: 0.0 };
+    let framing = Framing { largest: (240.0, 300.0), smallest: (60.0, 75.0), upright: true };
+    studio.lay_frame_with(rectangle, start, framing);
+    assert!(studio.framed());
+    assert_eq!(studio.nodes().len(), 4, "four corners, no knob");
+    assert!(!studio.guides().contains("M 200.0 50.0 L"), "no stalk: {}", studio.guides());
+    let (kx, ky) = start.knob(studio.camera.zoom());
+    assert_eq!(studio.press(kx, ky), Pressed::Missed, "no knob to turn");
+    assert_eq!(studio.placement().expect("laid").frame, start);
+    // A corner dragged inward shrinks it, at its aspect, down to the least.
+    let (cx, cy) = start.handle(Handle::BottomRight);
+    studio.press(cx, cy);
+    studio.drag(cx - 60.0, cy - 75.0);
+    let shrunk = studio.placement().expect("laid").frame;
+    assert!((shrunk.size.0 - 100.0).abs() < 1e-3, "{:?}", shrunk.size);
+    // Past it, the corner stops.
+    studio.drag(cx - 150.0, cy - 190.0);
+    assert_eq!(studio.placement().expect("laid").frame, shrunk);
+    studio.release();
+    assert_eq!(studio.lift_frame(), Some(shrunk));
+    assert!(!studio.framed());
 }
 
 /// A Shape gesture: dragged out, moved, scaled by a handle, turned by
@@ -4356,7 +4544,7 @@ fn each_type_is_added_above_the_current_layer_empty() {
     let mut studio = adjusting();
     let before = studio.piece.flat().clone();
     studio.piece.choose(0);
-    for (effect, name) in [(BLUR, "Blur"), (NOISE, "Noise"), (HSV, "Hue/Saturation")] {
+    for (effect, name) in [(BLUR, "Blur"), (NOISE, "Dust"), (HSV, "Hue/Saturation")] {
         let below = studio.piece.current().expect("a layer");
         assert!(studio.add_adjustment(effect, true));
         let layer = studio.piece.layer().expect("current");
@@ -5349,4 +5537,192 @@ fn a_stroke_that_never_reaches_the_picture_changes_nothing() {
         assert!(!studio.piece.can_undo(), "{name}: no step");
         assert_eq!(studio.piece.unsaved, unsaved, "{name}: nothing to save");
     }
+}
+
+/// [434]: a piece of one layer, `picture`, the canvas's size, with `kind`
+/// in hand at `strength` (a hard 200 px dab, a 6 px blur) and its grain
+/// `cell` pixels a side; with `keep`, kept from as it opens
+/// (`keep_source`), the grain's seed fixed so two pieces share it.
+fn dealt(picture: &RgbaImage, kind: Kind, strength: f32, keep: bool, cell: u32) -> Studio {
+    let size = picture.dimensions();
+    let mut studio = Canvas::new(&Kind::ALL, Counted::default(), size);
+    let mut doc = zyme_format::Document::new(size.0, size.1);
+    doc.layers.push(zyme_format::Layer::new("piece", picture.clone()));
+    studio.open(doc, std::path::PathBuf::new());
+    studio.tool = kind;
+    studio.grain = cell;
+    let zoom = studio.camera.zoom();
+    *studio.settings_mut() = Settings { size: 200.0 * zoom, softness: 0.0, strength, radius: 6.0, ..studio.settings() };
+    if keep {
+        assert!(studio.keep_source(), "a layer to keep");
+        if let Some(source) = &mut studio.source {
+            source.seed = 434;
+        }
+    }
+    studio
+}
+
+/// `strokes` dabs at (150, 150), each a stroke of its own, and the layer
+/// they leave.
+fn dabbed(studio: &mut Studio, strokes: usize) -> RgbaImage {
+    for _ in 0..strokes {
+        studio.press(150.0, 150.0);
+        studio.release();
+    }
+    studio.piece.layer().map(|layer| layer.pixels().clone()).unwrap_or_default()
+}
+
+/// The most two pictures differ by in a channel where every dab covers
+/// fully.
+fn inside_differ(a: &RgbaImage, b: &RgbaImage) -> u8 {
+    let inside = (120..180).flat_map(|y| (120..180).map(move |x| (x, y)));
+    inside
+        .flat_map(|(x, y)| (0..4).map(move |c| a.get_pixel(x, y)[c].abs_diff(b.get_pixel(x, y)[c])))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Stripes wide enough that a blur of them blurred again is softer still.
+fn stripes() -> RgbaImage {
+    RgbaImage::from_fn(300, 300, |x, _| {
+        if (x / 20) % 2 == 0 { image::Rgba([20, 40, 60, 255]) } else { image::Rgba([230, 200, 170, 255]) }
+    })
+}
+
+/// [434], Zyme Draw's reveal (`brushCore.js`): kept from the piece as it
+/// was dealt, a second Blur or Noise stroke over the first at full
+/// strength leaves what one stroke did: blur over blur covers. Under full
+/// strength strokes pile up towards the one effect, source-over, as Zyme
+/// Draw's do: two at 70% are one at 91%. With nothing kept, the default
+/// is as it was: a second stroke blurs the blur, and grains the grain.
+#[test]
+fn a_kept_source_covers_and_doesnt_compound() {
+    for kind in [Kind::Blur, Kind::Noise] {
+        let name = name(kind);
+        let mut studio = dealt(&stripes(), kind, 1.0, true, 1);
+        let one = dabbed(&mut studio, 1);
+        let two = dabbed(&mut studio, 1);
+        assert!(inside_differ(&one, &stripes()) > 30, "{name}: one stroke changes the piece");
+        assert_eq!(inside_differ(&one, &two), 0, "{name}: a second covers the first exactly");
+        let piled = dabbed(&mut dealt(&stripes(), kind, 0.7, true, 1), 2);
+        let once = dabbed(&mut dealt(&stripes(), kind, 0.91, true, 1), 1);
+        assert!(inside_differ(&piled, &once) <= 1, "{name}: two at 70% are one at 91%");
+        let mut default = dealt(&stripes(), kind, 1.0, false, 1);
+        let (one, two) = (dabbed(&mut default, 1), dabbed(&mut default, 1));
+        assert!(inside_differ(&one, &two) > 10, "{name}: by default the second works on the first");
+    }
+}
+
+/// [434]: the kept source is the piece's it was kept from, and only its
+/// current layer's where it lay: a new piece lets it go.
+#[test]
+fn a_kept_source_goes_with_its_piece() {
+    let mut studio = dealt(&stripes(), Kind::Blur, 1.0, true, 1);
+    assert!(studio.keeps_source());
+    studio.drop_source();
+    assert!(!studio.keeps_source(), "dropped");
+    assert!(studio.keep_source());
+    let mut doc = zyme_format::Document::new(300, 300);
+    doc.layers.push(zyme_format::Layer::new("piece", stripes()));
+    studio.open(doc, std::path::PathBuf::new());
+    assert!(!studio.keeps_source(), "a new piece lets it go");
+    studio.clear((300, 300));
+    assert!(!studio.keep_source(), "nothing to keep with no layer");
+}
+
+/// [434], `dust.jsx`: with the grain 3 pixels a side, each 3 × 3 square
+/// (from the layer's corner) takes one offset, and the squares differ
+/// from one another as pixels did. At 1, the grain is per pixel, as ever.
+#[test]
+fn grain_is_as_many_pixels_across_as_the_app_asks() {
+    let grey = RgbaImage::from_pixel(300, 300, image::Rgba([128, 128, 128, 255]));
+    for keep in [false, true] {
+        let grained = dabbed(&mut dealt(&grey, Kind::Noise, 1.0, keep, 3), 1);
+        let red = |x: u32, y: u32| grained.get_pixel(x, y)[0];
+        let squares: Vec<(u32, u32)> = (40..60).flat_map(|y| (40..60).map(move |x| (3 * x, 3 * y))).collect();
+        for &(x, y) in &squares {
+            for (dx, dy) in (0..3).flat_map(|dy| (0..3).map(move |dx| (dx, dy))) {
+                assert_eq!(red(x + dx, y + dy), red(x, y), "one offset to the square at ({x}, {y})");
+            }
+        }
+        let differ = squares.iter().filter(|&&(x, y)| red(x, y) != red(x + 3, y)).count();
+        assert!(differ > squares.len() * 9 / 10, "neighbouring squares differ: {differ}");
+    }
+    let fine = dabbed(&mut dealt(&grey, Kind::Noise, 1.0, true, 1), 1);
+    let differ = (120..180).filter(|&x| fine.get_pixel(x, 150)[0] != fine.get_pixel(x + 1, 150)[0]).count();
+    assert!(differ > 50, "per pixel at 1: {differ} of 60 neighbours differ");
+}
+
+/// [431]: a nudge moves the current layer by its step, whatever is in
+/// hand and whether Move's handles show, as one undo step each; nothing
+/// during a press or for no distance.
+#[test]
+fn a_nudge_moves_the_current_layer_one_step_each() {
+    let (mut studio, _) = transforming(1.0);
+    let before = state(&studio);
+    let at = studio.piece.layer_rect();
+    studio.tool = Kind::Noise;
+    assert!(!studio.nudge(0, 0), "no distance");
+    assert!(studio.nudge(3, 0));
+    assert!(studio.nudge(0, -30));
+    assert_eq!(studio.piece.layer_rect(), Rect::sized(at.x0 + 3, at.y0 - 30, 300, 240));
+    assert!(studio.piece.unsaved);
+    assert!(studio.undo());
+    assert_eq!(studio.piece.layer_rect(), Rect::sized(at.x0 + 3, at.y0, 300, 240), "one step each");
+    assert!(studio.undo());
+    assert_eq!(state(&studio), before);
+    studio.tool = Kind::Move;
+    studio.pointer_down(10.0, 10.0, true);
+    assert!(studio.pressing());
+    assert!(!studio.nudge(1, 0), "not during a press");
+}
+
+/// [431]: a key's turn is a drag's turn: about the layer's centre,
+/// clockwise on screen, mapped once from the kept pose (two eighth turns
+/// are a quarter turn, no blur compounded), one undo step each, with
+/// transforms on only.
+#[test]
+fn a_key_turn_is_a_drag_s_turn() {
+    let (mut studio, source) = transforming(1.0);
+    let before = state(&studio);
+    let at = studio.piece.layer_rect();
+    assert!(studio.rotate_by(90.0));
+    let now = studio.piece.layer_rect();
+    assert_eq!(now, Rect::sized(at.x0 + 30, at.y0 - 30, 240, 300), "about the centre");
+    let turned = image::imageops::rotate90(&source);
+    assert!(within_one(studio.piece.layer().expect("a layer").pixels(), &turned), "clockwise");
+    assert!(studio.undo());
+    assert_eq!(state(&studio), before, "one step");
+
+    assert!(studio.rotate_by(45.0));
+    assert!(studio.rotate_by(45.0));
+    assert_eq!(studio.piece.layer_rect(), now);
+    assert!(within_one(studio.piece.layer().expect("a layer").pixels(), &turned), "no blur compounded");
+    assert!(studio.undo() && studio.undo());
+    assert_eq!(state(&studio), before);
+    assert!(!studio.rotate_by(0.0), "no turn");
+
+    let (mut flat, _) = transforming(1.0);
+    flat.transforms = false;
+    assert!(!flat.rotate_by(15.0), "transforms off");
+}
+
+/// [431]: a key's scale takes the corners from the centre by its factor,
+/// both ways, from the kept pose (2× then ½ is the layer again), one undo
+/// step each; after a nudge it scales about the moved centre.
+#[test]
+fn a_key_scale_scales_about_the_centre() {
+    let (mut studio, source) = transforming(1.0);
+    let at = studio.piece.layer_rect();
+    assert!(studio.scale_by(2.0));
+    assert_eq!(studio.piece.layer_rect(), Rect::sized(at.x0 - 150, at.y0 - 120, 600, 480));
+    assert!(studio.scale_by(0.5));
+    assert_eq!(studio.piece.layer_rect(), at);
+    assert!(within_one(studio.piece.layer().expect("a layer").pixels(), &source), "from the kept pose");
+    assert!(studio.undo());
+    assert_eq!(studio.piece.layer_rect().x1 - studio.piece.layer_rect().x0, 600, "one step each");
+    assert!(!studio.scale_by(0.0) && !studio.scale_by(f32::NAN) && !studio.scale_by(1.0));
+    assert!(studio.nudge(10, 20));
+    assert!(studio.scale_by(0.5));
+    assert_eq!(studio.piece.layer_rect(), Rect::sized(at.x0 + 10, at.y0 + 20, 300, 240));
 }

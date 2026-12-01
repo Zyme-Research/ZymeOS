@@ -1,5 +1,7 @@
 //! `zyme-print`: a small print centre (`apps/print.md`). Choose a printer
-//! CUPS can see, a sheet, place and size one picture on it, and print it.
+//! CUPS can see, a sheet, place and size one picture on it, and print it;
+//! or, in Scan mode, choose a scanner SANE can see and scan a page into a
+//! PNG.
 //!
 //! ```text
 //! zyme-print            open the window
@@ -12,10 +14,17 @@
 //! the sheet as shown into a one-page PDF ([`pdf`]) and hands it to `lp`;
 //! the status line then follows the job every two seconds until it leaves
 //! the queue.
+//!
+//! Scan mode is [`desk::Desk`] on screen, SANE asked through `scanimage`
+//! ([`sane`]) the same way, each call on a thread of its own. SANE is
+//! asked nothing until Scan is first chosen.
 
 mod cups;
+mod desk;
 mod layout;
 mod pdf;
+mod sane;
+mod scanning;
 mod studio;
 
 use std::cell::RefCell;
@@ -31,7 +40,9 @@ use image::RgbaImage;
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::cups::System;
+use crate::desk::Desk;
 use crate::layout::{Orientation, Units};
+use crate::scanning::Desked;
 use crate::studio::{Picture, Studio};
 
 slint::include_modules!();
@@ -50,7 +61,8 @@ const FOLLOW: Duration = Duration::from_secs(2);
 /// is kept for printing.
 const SHOWN: u32 = 2048;
 
-/// What a key leaves for the window to do.
+/// What a key leaves for the window to do. Print's keys, in Print mode
+/// only.
 #[derive(Debug, PartialEq, Eq)]
 enum Then {
     OpenImage,
@@ -121,16 +133,17 @@ fn settings_file() -> Option<PathBuf> {
     zyme_io::Config::open().and_then(|config| zyme_io::settings::beside(config.file(), SLUG))
 }
 
-fn remembered(file: Option<&Path>) -> Option<String> {
+/// The printer (`"printer"`) or scanner (`"scanner"`) last used.
+fn remembered(file: Option<&Path>, key: &str) -> Option<String> {
     let settings = zyme_io::settings::read(file?)?;
-    settings.get("printer")?.as_str().map(str::to_owned)
+    settings.get(key)?.as_str().map(str::to_owned)
 }
 
-fn remember(file: Option<&Path>, printer: &str) {
+fn remember(file: Option<&Path>, key: &str, name: &str) {
     if let Some(file) = file
-        && let Err(e) = zyme_io::settings::store(file, "printer", Some(zyme_io::settings::Value::from(printer)))
+        && let Err(e) = zyme_io::settings::store(file, key, Some(zyme_io::settings::Value::from(name)))
     {
-        eprintln!("zyme-print: couldn't keep the printer used: {e}");
+        eprintln!("zyme-print: couldn't keep the {key} used: {e}");
     }
 }
 
@@ -226,6 +239,25 @@ fn show(app: &App, studio: &Studio) {
 type Shared = Rc<RefCell<Studio>>;
 
 /// Runs `work` on a thread of its own, then `then` on the UI thread with
+/// its answer.
+fn on_thread<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&App, T) + 'static,
+) {
+    let (send, receive) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(work());
+    });
+    let weak = app.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Ok(answer) = receive.await else { return };
+        let Some(app) = weak.upgrade() else { return };
+        then(&app, answer);
+    });
+}
+
+/// Runs `work` on a thread of its own, then `then` on the UI thread with
 /// its answer, and shows the studio.
 fn background<T: Send + 'static>(
     app: &App,
@@ -233,16 +265,10 @@ fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(&App, &Shared, T) + 'static,
 ) {
-    let (send, receive) = oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = send.send(work());
-    });
-    let (weak, shared) = (app.as_weak(), Rc::clone(shared));
-    let _ = slint::spawn_local(async move {
-        let Ok(answer) = receive.await else { return };
-        let Some(app) = weak.upgrade() else { return };
-        then(&app, &shared, answer);
-        show(&app, &shared.borrow());
+    let shared = Rc::clone(shared);
+    on_thread(app, work, move |app, answer| {
+        then(app, &shared, answer);
+        show(app, &shared.borrow());
     });
 }
 
@@ -350,7 +376,7 @@ fn print(app: &App, shared: &Shared) {
             if sent.is_ok()
                 && let Some(printer) = studio.printer.clone()
             {
-                remember(settings_file().as_deref(), &printer);
+                remember(settings_file().as_deref(), "printer", &printer);
                 studio.remembered = Some(printer);
             }
             studio.sent(sent);
@@ -489,6 +515,9 @@ fn wire(app: &App, shared: &Shared) {
         let (weak, shared) = (app.as_weak(), Rc::clone(shared));
         app.on_dispatch(move |text, command, shift| {
             let Some(app) = weak.upgrade() else { return false };
+            if app.get_scan_mode() {
+                return false;
+            }
             match key(&text, command, shift) {
                 Then::OpenImage => open(&app, &shared),
                 Then::Print => print(&app, &shared),
@@ -509,8 +538,12 @@ fn run(start: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     // And the windows' transparency, the same way (`zyme_app::transparency`).
     zyme_app::transparency::follow(&app, |app, opacity| app.global::<Theme>().set_windows_opacity(opacity));
 
-    let shared: Shared = Rc::new(RefCell::new(Studio::new(remembered(settings_file().as_deref()))));
+    let settings = settings_file();
+    let shared: Shared = Rc::new(RefCell::new(Studio::new(remembered(settings.as_deref(), "printer"))));
     wire(&app, &shared);
+    let desk: Desked =
+        Rc::new(RefCell::new(Desk::new(remembered(settings.as_deref(), "scanner"), scanning::scan_folder())));
+    scanning::wire(&app, &desk, &shared);
     refresh(&app, &shared);
     if let Some(path) = start {
         load(&app, &shared, path);

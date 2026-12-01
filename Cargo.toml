@@ -62,9 +62,14 @@ zyme-filing = { path = "crates/zyme-filing" }
 zyme-format = { path = "crates/zyme-format" }
 zyme-io = { path = "crates/zyme-io" }
 zyme-matte = { path = "crates/zyme-matte" }
+# ONNX Runtime for every AI tool ([459]): the library found, the session set
+# up, the thread count's default, in one place.
+zyme-onnx = { path = "crates/zyme-onnx" }
 # The store and the Wayfire generator without the app: zyme-session links it.
 zyme-settings = { path = "crates/zyme-settings", default-features = false }
 zyme-thumbs = { path = "crates/zyme-thumbs" }
+# Its library: Deck's Deeper restores detail with it ([333]).
+zyme-upscaler = { path = "crates/zyme-upscaler" }
 
 # Line tables only: backtraces keep file and line, without the full debug info
 # that made each debug app binary about 1 GB. CI runs with debug=0 (its

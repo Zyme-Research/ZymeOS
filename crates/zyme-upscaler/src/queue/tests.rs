@@ -19,7 +19,7 @@ impl Network for Plain {
     }
 }
 
-fn plain(_denoise: f32) -> Result<Upscaler, String> {
+fn plain(_denoise: f32) -> Result<Upscaler, Error> {
     Ok(Upscaler::with_network(Box::new(Plain)))
 }
 
@@ -129,17 +129,17 @@ fn the_queue_runs_in_order_and_a_failure_does_not_stop_the_rest() {
     let mut order = Vec::new();
     for event in &events {
         order.push(match event {
-            Event::Engine(Ok((engine, _))) => format!("engine {engine}"),
+            Event::Engine(Ok(())) => "engine".to_owned(),
             Event::Started { id, .. } => format!("start {id}"),
             Event::Done { id, result, .. } => format!("{} {id}", if result.is_ok() { "done" } else { "failed" }),
             other => panic!("{other:?}"),
         });
     }
-    assert_eq!(order, ["engine tract", "start 0", "done 0", "start 1", "failed 1", "start 2", "done 2"]);
+    assert_eq!(order, ["engine", "start 0", "done 0", "start 1", "failed 1", "start 2", "done 2"]);
 
     let mut events = events.into_iter();
     queue.heard(events.next().expect("the engine"));
-    assert_eq!(queue.engine_line(), "on tract");
+    assert_eq!(queue.engine_line(), "on ONNX Runtime");
     queue.heard(events.next().expect("started"));
     assert_eq!(queue.items[0].state, State::Running);
     assert_eq!(queue.items[1].state, State::Queued);
@@ -208,9 +208,9 @@ fn a_very_large_result_is_warned_about_before_the_run() {
 }
 
 #[test]
-fn the_rough_time_follows_the_engine() {
-    assert_eq!(estimate(1000, 1000, Engine::Ort), 20);
-    assert_eq!(estimate(1000, 1000, Engine::Tract), 40);
+fn the_rough_time_is_20_s_a_megapixel() {
+    assert_eq!(estimate(1000, 1000), 20);
+    assert_eq!(estimate(2048, 2048), 84);
     assert_eq!(rough(3), "about 10 s");
     assert_eq!(rough(41), "about 50 s");
     assert_eq!(rough(300), "about 5 min");
@@ -237,11 +237,15 @@ fn the_before_after_shows_the_same_place() {
 fn the_engine_is_named() {
     let mut queue = Queue::new(None);
     assert_eq!(queue.engine_line(), "loading the model…");
-    queue.heard(Event::Engine(Ok((Engine::Ort, None))));
+    queue.heard(Event::Engine(Ok(())));
     assert_eq!(queue.engine_line(), "on ONNX Runtime");
-    queue.heard(Event::Engine(Ok((Engine::Tract, Some("libonnxruntime.so.1 not found".to_owned())))));
-    assert_eq!(queue.engine_line(), "on tract (slower)");
-    assert!(queue.engine_note().contains("libonnxruntime.so.1 not found"));
+    // Without ONNX Runtime: it can't run here, said plainly, why in full.
+    let why = "the Upscaler can't run here: ONNX Runtime can't be loaded (libonnxruntime.so.1 not found)";
+    queue.heard(Event::Engine(Err(Unloaded::NoRuntime(why.to_owned()))));
+    assert_eq!(queue.engine_line(), "can't run here: ONNX Runtime isn't installed");
+    assert_eq!(queue.engine_note(), why);
+    queue.heard(Event::Engine(Err(Unloaded::Model("realesr-general-x4v3.onnx not found".to_owned()))));
+    assert_eq!(queue.engine_line(), "the model couldn't load");
     // No home folder: nothing to write into, said so.
     queue.items.push(Item {
         id: 0,
@@ -311,4 +315,30 @@ fn a_finished_picture_is_shown_in_its_folder() {
     queue.show_in_folder(0, start);
     assert_eq!(handed.borrow().as_slice(), [scratch.0.join("Upscaler")]);
     assert!(queue.status.starts_with(&format!("{name} isn't in ")), "{}", queue.status);
+}
+
+/// Without ONNX Runtime every picture of a run fails with the reason, and
+/// the window's engine line says the Upscaler can't run here.
+#[test]
+fn without_onnx_runtime_each_picture_says_why() {
+    let scratch = Scratch::new("no-runtime");
+    let mut queue = scratch.queue();
+    queue.add(&[scratch.picture("a.png", 4, 4), scratch.picture("b.png", 4, 4)]);
+    let jobs = queue.upscale();
+    let (send, receive) = mpsc::channel();
+    for job in jobs {
+        send.send(job).expect("sent");
+    }
+    drop(send);
+    let missing = |_: f32| Err(Error::Unavailable(zyme_onnx::Unavailable::new("libonnxruntime.so.1 not found")));
+    let heard = RefCell::new(Vec::new());
+    work(&receive, &queue.batch, 0.5, missing, |event| heard.borrow_mut().push(event));
+    for event in heard.into_inner() {
+        if let Event::Done { result, .. } = &event {
+            let Err(why) = result else { panic!("upscaled without ONNX Runtime") };
+            assert!(why.contains("can't run here") && why.contains("libonnxruntime.so.1 not found"), "{why}");
+        }
+        queue.heard(event);
+    }
+    assert_eq!(queue.engine_line(), "can't run here: ONNX Runtime isn't installed");
 }

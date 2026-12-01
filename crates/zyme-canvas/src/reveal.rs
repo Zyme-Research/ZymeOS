@@ -20,6 +20,17 @@
 //!
 //! Mixing and blurring happen with premultiplied alpha, so colour doesn't
 //! bleed in from transparent pixels.
+//!
+//! By default a stroke's effect is made from the layer as its press finds
+//! it, so a second stroke over the first blurs the blur and grains the
+//! grain again. Since [434] an app can keep a copy of the layer instead
+//! (`Canvas::keep_source`, Deck's, from the piece as a card is dealt): the
+//! effect is then made from that copy, as Zyme Draw's reveal makes every
+//! stroke's from the master (`brushCore.js`), and each stroke mixes the
+//! layer as it stands towards it. Blur over blur covers and doesn't
+//! compound; at full strength a second stroke over the first changes
+//! nothing. Under full strength strokes still pile up towards the one
+//! effect, as Zyme Draw's source-over accumulation does.
 
 use std::sync::Arc;
 
@@ -35,8 +46,14 @@ use crate::tiles::{Grid, TILE, pixels_in};
 pub(crate) enum Effect {
     /// Blur with this radius (its Gaussian sigma), in pixels.
     Blur(f32),
-    /// Monochrome grain, from this seed.
-    Noise(u64),
+    /// Monochrome grain from `seed`, one offset to each square of `cell`
+    /// pixels a side (1 by default; Deck's 3, a working pixel of Zyme
+    /// Draw's on its master, [434]).
+    Noise { seed: u64, cell: u32 },
+    /// A mask's stand-in feathered under the stroke ([442], Deck's Soften,
+    /// `brushCore.js`'s `soften` op): taken towards its own blur of this
+    /// sigma, from the mask as the press found it, by `soften`.
+    Soften(f32),
     /// Transparency.
     Erase,
     /// One colour everywhere: what Erase (black) and the mask Brush (its
@@ -72,23 +89,31 @@ pub(crate) struct Reveal {
     dab: Dab,
     /// Where its dabs land, and each one's turn, size and flow ([286]).
     trail: Trail,
+    /// What Blur and Noise make their effect from, when an app keeps it
+    /// ([434]): a copy of the layer, its size, as it was before this
+    /// stroke and the ones before it. `None` is the layer as the press
+    /// finds it.
+    source: Option<Arc<RgbaImage>>,
 }
 
 impl Reveal {
     /// A stroke on `layer`: nothing is copied or made yet. With `tip`
     /// (scaled to the stroke's size) its dabs are that mask; without,
     /// round. Either way they're spaced by the settings' `spacing`, and
-    /// `seed` is the stroke's randomness, for its dynamics.
+    /// `seed` is the stroke's randomness, for its dynamics. With `source`
+    /// (the layer's size) the effect is made from it, not from `layer`.
     pub(crate) fn begin(
         layer: &RgbaImage,
         effect: Effect,
         settings: Settings,
         tip: Option<Arc<Scaled>>,
         seed: u64,
+        source: Option<Arc<RgbaImage>>,
     ) -> Reveal {
         let dab = Dab::new(&settings, tip);
         let trail = Trail::new(&settings, seed);
-        Reveal { effect, tiles: Grid::new(layer.dimensions()), settings, dab, trail }
+        let source = source.filter(|source| source.dimensions() == layer.dimensions());
+        Reveal { effect, tiles: Grid::new(layer.dimensions()), settings, dab, trail, source }
     }
 
     /// Moves the stroke to (`x`, `y`) in the layer's own pixels, and returns
@@ -127,23 +152,27 @@ impl Reveal {
     /// Makes the tiles `area` reaches that aren't made yet: their pixels
     /// as they are (the brush hasn't touched them), a clear mask, and the
     /// effect there. A blur's tiles are blurred together, from the pixels
-    /// as the press found them reaching as far as the blur does around
-    /// them, so each is the whole layer's blur there, to rounding.
+    /// as the press found them (or the kept source) reaching as far as the
+    /// blur does around them, so each is the whole layer's blur there, to
+    /// rounding.
     fn reach(&mut self, layer: &RgbaImage, area: Rect) {
         let missing = self.tiles.missing(area);
         if missing.is_empty() {
             return;
         }
         let blurred = match self.effect {
-            Effect::Blur(sigma) => {
+            Effect::Blur(sigma) | Effect::Soften(sigma) => {
                 let cover =
                     missing.iter().fold(Rect::sized(0, 0, 0, 0), |c, &(tx, ty)| c.union(self.tiles.rect(tx, ty)));
                 let reach = box_radii(sigma).iter().sum::<usize>() as i32;
                 let window = cover.grown(reach).clip(layer.width(), layer.height());
                 let keep = cover.offset(-window.x0, -window.y0);
-                // Read from the layer itself while the stroke hasn't
-                // changed any of the window (its first dab, at the press).
-                let blurred = if self.tiles.missing(window).len() == self.tiles.count(window) {
+                // Read from the kept source, which no stroke changes; or
+                // from the layer itself while the stroke hasn't changed
+                // any of the window (its first dab, at the press).
+                let blurred = if let Some(source) = &self.source {
+                    blur_part(source, window, sigma, keep)
+                } else if self.tiles.missing(window).len() == self.tiles.count(window) {
                     blur_part(layer, window, sigma, keep)
                 } else {
                     let source = self.tiles.original(layer, window, |tile| &tile.before);
@@ -153,11 +182,11 @@ impl Reveal {
             }
             _ => None,
         };
-        let (effect, grid) = (self.effect, &self.tiles);
+        let (effect, grid, source) = (self.effect, &self.tiles, self.source.as_deref());
         let mut made: Vec<((usize, usize), Option<Tile>)> = missing.into_iter().map(|at| (at, None)).collect();
         let slots = made.iter_mut().collect();
         brush::in_bands(slots, (TILE * TILE) as usize, |(at, tile): &mut ((usize, usize), Option<Tile>)| {
-            *tile = Some(make_tile(layer, grid.rect(at.0, at.1), effect, blurred.as_ref()));
+            *tile = Some(make_tile(layer, grid.rect(at.0, at.1), effect, blurred.as_ref(), source));
         });
         for (at, tile) in made {
             if let Some(tile) = tile {
@@ -255,8 +284,9 @@ impl Reveal {
                         let k = tile_at.mask[i] * strength;
                         let before = tile_at.before[i];
                         *pixel = match effect {
-                            Effect::Blur(_) | Effect::Noise(_) => mix(before, tile_at.target[i], k),
+                            Effect::Blur(_) | Effect::Noise { .. } => mix(before, tile_at.target[i], k),
                             Effect::Flat(colour) => mix(before, colour.0, k),
+                            Effect::Soften(_) => soften(before, tile_at.target[i], tile_at.mask[i], strength),
                             Effect::Erase => {
                                 let mut cleared = before;
                                 cleared[3] = byte(f32::from(before[3]) * (1.0 - k));
@@ -273,22 +303,62 @@ impl Reveal {
 
 /// Tile `rect` of `layer` as a stroke first reaches it: its pixels as they
 /// are (no dab has touched it), a clear mask, and `effect` there, a blur's
-/// from `blurred` (the blur where it is, and that rectangle).
-fn make_tile(layer: &RgbaImage, rect: Rect, effect: Effect, blurred: Option<&(Rect, RgbaImage)>) -> Tile {
+/// from `blurred` (the blur where it is, and that rectangle), a grain's on
+/// `source` when there's one kept, else on the pixels as they are.
+fn make_tile(
+    layer: &RgbaImage,
+    rect: Rect,
+    effect: Effect,
+    blurred: Option<&(Rect, RgbaImage)>,
+    source: Option<&RgbaImage>,
+) -> Tile {
     let before = pixels_in(layer, rect);
-    let width = layer.width() as usize;
     let target = match (effect, blurred) {
-        (Effect::Blur(_), Some((at, blurred))) => pixels_in(blurred, rect.offset(-at.x0, -at.y0)),
-        (Effect::Noise(seed), _) => {
+        (Effect::Blur(_) | Effect::Soften(_), Some((at, blurred))) => pixels_in(blurred, rect.offset(-at.x0, -at.y0)),
+        (Effect::Noise { seed, cell }, _) => {
+            let kept = source.map(|source| pixels_in(source, rect));
+            let ground = kept.as_deref().unwrap_or(&before);
             let side = (rect.x1 - rect.x0) as usize;
-            let corner = rect.y0 as usize * width + rect.x0 as usize;
-            (before.iter().enumerate())
-                .map(|(i, &pixel)| grained(pixel, seed, (corner + i / side * width + i % side) as u64))
+            let (x0, y0) = (rect.x0 as usize, rect.y0 as usize);
+            (ground.iter().enumerate())
+                .map(|(i, &pixel)| {
+                    let index = grain_index(x0 + i % side, y0 + i / side, layer.width() as usize, cell);
+                    grained(pixel, seed, index)
+                })
                 .collect()
         }
         _ => Vec::new(),
     };
     Tile { mask: vec![0.0; before.len()], before, target }
+}
+
+/// Which grain pixel (`x`, `y`) of a layer `width` wide takes, with one
+/// to each square of `cell` pixels a side: the squares are counted row by
+/// row, so at 1 it's the pixel's own place, as ever.
+fn grain_index(x: usize, y: usize, width: usize, cell: u32) -> u64 {
+    let cell = cell.max(1) as usize;
+    (y / cell * width.div_ceil(cell) + x / cell) as u64
+}
+
+/// A mask's stand-in pixel `before` softened towards `blurred` (the
+/// stand-in's blur there, transparent past the layer's edge) under a
+/// stroke `reach` deep at `strength`: `brushCore.js`'s `applyMaskOp` for
+/// `soften`, worked in its concealment (1 − grey), where past the mask's
+/// edge conceals nothing. The blur is masked by the stroke
+/// (`destination-in`), the mask has the stroke cut out of it at the
+/// strength (`destination-out`), and the masked blur goes back over it at
+/// the strength (`source-over`): s·a·b + c·(1 − s·a)·(1 − s·a·b).
+pub(crate) fn soften(before: [u8; 4], blurred: [u8; 4], reach: f32, strength: f32) -> [u8; 4] {
+    let concealed = 1.0 - f32::from(before[0]) / 255.0;
+    // The blur's premultiplied grey is what of it shows, so what conceals
+    // is its alpha less that.
+    let alpha = f32::from(blurred[3]) / 255.0;
+    let blur = alpha * (1.0 - f32::from(blurred[0]) / 255.0);
+    let cut = strength * reach;
+    let laid = cut * blur;
+    let softened = laid + concealed * (1.0 - cut) * (1.0 - laid);
+    let grey = byte(255.0 * (1.0 - softened));
+    [grey, grey, grey, 255]
 }
 
 /// `a` towards `b` by `k`, in premultiplied alpha. Two opaque pixels
@@ -569,7 +639,10 @@ fn take<const N: usize>(sum: &mut [f32; N], value: &[f32; N]) {
 
 /// Zyme Draw's "Dust": a random offset, up to ±90, added to red, green
 /// and blue, so the grain is grey. One offset per canvas pixel ([128]):
-/// white noise, so the grain is as fine as the picture.
+/// white noise, so the grain is as fine as the picture. An app can make
+/// it coarser (`Canvas::grain`, [434]): Deck's is one offset to a 3 × 3
+/// square, `dust.jsx`'s grain per working pixel on its master, so the
+/// export shows the grain the fit view does.
 ///
 /// Zoomed out, the screen now averages ([178], `view`): the view is sampled
 /// from the canvas halved until it's at most twice the size on screen, so
@@ -617,6 +690,25 @@ fn grain(seed: u64, index: u64) -> i32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// [442]: Soften is `brushCore.js`'s `applyMaskOp` for `soften`, in
+    /// its concealment (1 − grey): s·a·b + c·(1 − s·a)·(1 − s·a·b), with
+    /// what's past the mask's edge (the blur's transparent share)
+    /// concealing nothing.
+    #[test]
+    fn soften_is_brush_core_s_soften_op() {
+        // c 0.2, b 0.8, a 1, s 0.5: 0.4 + 0.2 × 0.5 × 0.6 = 0.46 concealed.
+        assert_eq!(soften([204; 4], [51, 51, 51, 255], 1.0, 0.5), [138, 138, 138, 255]);
+        // The same reached half as deep at full strength.
+        assert_eq!(soften([204; 4], [51, 51, 51, 255], 0.5, 1.0), [138, 138, 138, 255]);
+        // At full, the mask becomes its blur.
+        assert_eq!(soften([0, 0, 0, 255], [100, 100, 100, 255], 1.0, 1.0), [100, 100, 100, 255]);
+        // Half the blur past the edge: of the black inside, half conceals.
+        assert_eq!(soften([0, 0, 0, 255], [0, 0, 0, 128], 1.0, 1.0), [127, 127, 127, 255]);
+        assert_eq!(soften([0, 0, 0, 255], [255, 255, 255, 128], 1.0, 1.0), [255, 255, 255, 255]);
+        // Unreached, nothing changes.
+        assert_eq!(soften([77, 77, 77, 255], [200, 200, 200, 255], 0.0, 1.0), [77, 77, 77, 255]);
+    }
 
     fn settings(size: f32, strength: f32) -> Settings {
         Settings::plain(size, 0.5, strength, 4.0)
@@ -728,8 +820,9 @@ pub(crate) mod tests {
         ) -> Whole {
             let target = match effect {
                 Effect::Blur(radius) => Some(blur_on_one_thread(layer, radius)),
-                Effect::Noise(seed) => Some(grain(layer, seed)),
-                Effect::Erase | Effect::Flat(_) => None,
+                Effect::Noise { seed, .. } => Some(grain(layer, seed)),
+                // Soften has a test of its own (`soften_is_brush_core_s_soften_op`).
+                Effect::Erase | Effect::Flat(_) | Effect::Soften(_) => None,
             };
             let trail = Trail::new(&settings, 0);
             Whole { before: layer.clone(), target, effect, mask: vec![0.0; layer.len() / 4], settings, trail }
@@ -812,7 +905,7 @@ pub(crate) mod tests {
         let effects = [
             Effect::Blur(4.0),
             Effect::Blur(15.0),
-            Effect::Noise(7),
+            Effect::Noise { seed: 7, cell: 1 },
             Effect::Erase,
             Effect::Flat(Rgba([90, 90, 90, 255])),
         ];
@@ -832,7 +925,7 @@ pub(crate) mod tests {
                 let mut old = painting(230 * scale, 190 * scale);
                 let mut new = old.clone();
                 let mut whole = Whole::begin(&old, effect, settings, grain_run);
-                let mut tiled = Reveal::begin(&new, effect, settings, None, 0);
+                let mut tiled = Reveal::begin(&new, effect, settings, None, 0, None);
                 for (x, y) in path {
                     let (x, y) = (x * scale as f32, y * scale as f32);
                     whole.to(&mut old, x, y);
@@ -859,13 +952,13 @@ pub(crate) mod tests {
     #[test]
     fn erase_goes_to_transparent_and_doesnt_add_up_in_one_stroke() {
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0), None, 0);
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 1.0), None, 0, None);
         stroke.to(&mut layer, 10.5, 10.5);
         assert_eq!(layer.get_pixel(10, 10)[3], 0);
         assert_eq!(layer.get_pixel(0, 0)[3], 255);
 
         let mut layer = RgbaImage::from_pixel(20, 20, Rgba([10, 20, 30, 255]));
-        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5), None, 0);
+        let mut stroke = Reveal::begin(&layer, Effect::Erase, settings(10.0, 0.5), None, 0, None);
         for x in [10.5, 11.0, 11.5, 10.5] {
             stroke.to(&mut layer, x, 10.5);
         }
@@ -881,7 +974,7 @@ pub(crate) mod tests {
         let flowed = |flow: f32, strength: f32, path: &[f32]| {
             let mut layer = RgbaImage::from_pixel(60, 20, Rgba([10, 20, 30, 255]));
             let settings = Settings { softness: 0.0, flow, ..settings(10.0, strength) };
-            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0);
+            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0, None);
             for &x in path {
                 stroke.to(&mut layer, x, 10.5);
             }
@@ -905,7 +998,7 @@ pub(crate) mod tests {
         let standing = |spacing: f32| {
             let mut layer = RgbaImage::from_pixel(900, 340, Rgba([10, 20, 30, 255]));
             let settings = Settings { softness: 0.0, spacing, ..settings(300.0, 1.0) };
-            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0);
+            let mut stroke = Reveal::begin(&layer, Effect::Erase, settings, None, 0, None);
             stroke.to(&mut layer, 200.0, 170.0);
             stroke.to(&mut layer, 700.0, 170.0);
             stroke.finish(&mut layer);

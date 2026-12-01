@@ -6,7 +6,8 @@
 //! Plain Rust, no Slint. Screen points are logical pixels from the view's top left;
 //! canvas points are the canvas's own pixels.
 
-/// The zoom range, in screen pixels per canvas pixel.
+/// The zoom range, in screen pixels per canvas pixel: the defaults, which
+/// an app may narrow for a while (`Camera::set_zoom_bounds`).
 pub(crate) const MIN_ZOOM: f32 = 0.1;
 pub(crate) const MAX_ZOOM: f32 = 8.0;
 
@@ -62,12 +63,21 @@ pub struct Camera {
     zoom: f32,
     /// Where the canvas's top left corner is in the view.
     origin: (f32, f32),
+    /// The band a wheel zoom keeps to: `MIN_ZOOM` to `MAX_ZOOM`, unless an
+    /// app has narrowed it (`set_zoom_bounds`).
+    bounds: (f32, f32),
 }
 
 impl Camera {
     /// A camera on a canvas `width` × `height`, before the view has a size.
     pub(crate) fn new(width: u32, height: u32) -> Camera {
-        Camera { canvas: (width as f32, height as f32), view: (0.0, 0.0), zoom: 1.0, origin: (0.0, 0.0) }
+        Camera {
+            canvas: (width as f32, height as f32),
+            view: (0.0, 0.0),
+            zoom: 1.0,
+            origin: (0.0, 0.0),
+            bounds: (MIN_ZOOM, MAX_ZOOM),
+        }
     }
 
     /// The canvas has a new size (Canvas size, or New at another): the
@@ -123,6 +133,45 @@ impl Camera {
         self.clamp();
     }
 
+    /// Frames the canvas rectangle `rect` (x, y, width, height, in canvas
+    /// pixels): fitted at `margin` of the view and centred on it, as `fit`
+    /// frames the whole canvas (Zyme Draw's `canvasNav.focusRect`, which a
+    /// card uses to dive to a region). The app commanding the camera, so
+    /// it isn't held to the wheel's band; the soft clamp still holds.
+    /// Returns the zoom it landed on, for a band set around it; `None`,
+    /// and nothing moved, before the view has a size or for an empty
+    /// rectangle.
+    pub fn focus(&mut self, rect: [f32; 4], margin: f32) -> Option<f32> {
+        let [x, y, width, height] = rect;
+        let (vw, vh) = self.view;
+        if vw <= 0.0 || vh <= 0.0 || width <= 0.0 || height <= 0.0 || margin <= 0.0 {
+            return None;
+        }
+        self.zoom = (vw / width).min(vh / height) * margin;
+        let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+        self.origin = (vw / 2.0 - cx * self.zoom, vh / 2.0 - cy * self.zoom);
+        self.clamp();
+        Some(self.zoom)
+    }
+
+    /// Narrows the band a wheel zoom keeps to, (min, max) in screen pixels
+    /// per canvas pixel, or with `None` puts the defaults back (Zyme Draw's
+    /// `setZoomBounds`, a card's soft lock for its round). It moves
+    /// nothing: the zoom now stays until the wheel next turns. A band
+    /// that's empty or not positive is no band, and changes nothing.
+    pub fn set_zoom_bounds(&mut self, bounds: Option<(f32, f32)>) {
+        match bounds {
+            None => self.bounds = (MIN_ZOOM, MAX_ZOOM),
+            Some((min, max)) if min > 0.0 && min <= max => self.bounds = (min, max),
+            Some(_) => {}
+        }
+    }
+
+    /// The band a wheel zoom keeps to now.
+    pub fn zoom_bounds(&self) -> (f32, f32) {
+        self.bounds
+    }
+
     /// A wheel step with Ctrl/Cmd held, `delta` as Slint gives it (positive
     /// away from you): zooms toward `at`, the cursor's point on the screen,
     /// which stays where it is.
@@ -130,10 +179,11 @@ impl Camera {
         self.zoom_at(at, wheel_zoom(self.zoom, delta));
     }
 
-    /// Zooms to `zoom` (clamped to the range) keeping the screen point `at`
-    /// still: the canvas point under it before is under it after.
+    /// Zooms to `zoom` (clamped to the band, `zoom_bounds`) keeping the
+    /// screen point `at` still: the canvas point under it before is under
+    /// it after.
     pub fn zoom_at(&mut self, at: (f32, f32), zoom: f32) {
-        let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = zoom.clamp(self.bounds.0, self.bounds.1);
         self.origin = zoomed_origin(self.origin, at, zoom / self.zoom);
         self.zoom = zoom;
         self.clamp();
@@ -353,6 +403,57 @@ mod tests {
         assert!(close(camera.to_screen(1200.0, 800.0), (450.0, 400.0)));
         assert!(!camera.set_canvas(2400, 1600), "the same size is no change");
         assert_eq!(camera.canvas(), (2400.0, 1600.0));
+    }
+
+    /// [438], G-60: a rectangle is framed as the whole canvas is, at the
+    /// margin given, past the wheel's band, and the zoom it landed on comes
+    /// back; before the view has a size, or for no rectangle, nothing moves.
+    #[test]
+    fn a_rectangle_is_focused_at_its_margin() {
+        let mut camera = camera();
+        let zoom = camera.focus([700.0, 900.0, 200.0, 100.0], FIT);
+        // 900 / 200 against 800 / 100: the width leads, at nine tenths.
+        assert!(zoom.is_some_and(|zoom| (zoom - 4.05).abs() < 1e-5), "{zoom:?}");
+        assert_eq!(zoom, Some(camera.zoom()));
+        assert!(close(camera.to_screen(800.0, 950.0), (450.0, 400.0)), "centred: {:?}", camera.origin());
+        // Smaller than the band lets the wheel go: a command, not a wheel.
+        let zoom = camera.focus([799.0, 999.0, 2.0, 2.0], 1.0);
+        assert!(zoom.is_some_and(|zoom| (zoom - 400.0).abs() < 1e-3), "{zoom:?}");
+        assert!(close(camera.to_screen(800.0, 1000.0), (450.0, 400.0)));
+        let before = (camera.zoom(), camera.origin());
+        assert_eq!(camera.focus([0.0, 0.0, 0.0, 10.0], FIT), None);
+        assert_eq!((camera.zoom(), camera.origin()), before, "no rectangle, nothing moved");
+        let mut unseen = Camera::new(1600, 2000);
+        assert_eq!(unseen.focus([0.0, 0.0, 100.0, 100.0], FIT), None);
+        // The whole canvas focused is the fit.
+        let mut camera = self::camera();
+        let fit = (camera.zoom(), camera.origin());
+        camera.wheel((100.0, 100.0), 120.0);
+        camera.focus([0.0, 0.0, 1600.0, 2000.0], FIT);
+        assert!((camera.zoom() - fit.0).abs() < 1e-6 && close(camera.origin(), fit.1));
+    }
+
+    /// [438], G-60: a narrowed band holds the wheel, a bad one changes
+    /// nothing, and `None` puts the defaults back.
+    #[test]
+    fn the_zoom_band_narrows_and_comes_back() {
+        let mut camera = camera();
+        assert_eq!(camera.zoom_bounds(), (MIN_ZOOM, MAX_ZOOM));
+        camera.set_zoom_bounds(Some((0.3, 0.5)));
+        assert_eq!(camera.zoom_bounds(), (0.3, 0.5));
+        assert!((camera.zoom() - 0.36).abs() < 1e-6, "setting the band moves nothing");
+        (0..100).for_each(|_| camera.wheel((450.0, 400.0), 120.0));
+        assert_eq!(camera.zoom(), 0.5);
+        (0..100).for_each(|_| camera.wheel((450.0, 400.0), -120.0));
+        assert_eq!(camera.zoom(), 0.3);
+        for bad in [(0.0, 1.0), (2.0, 1.0), (-1.0, 4.0)] {
+            camera.set_zoom_bounds(Some(bad));
+            assert_eq!(camera.zoom_bounds(), (0.3, 0.5), "{bad:?} is no band");
+        }
+        camera.set_zoom_bounds(None);
+        assert_eq!(camera.zoom_bounds(), (MIN_ZOOM, MAX_ZOOM));
+        (0..400).for_each(|_| camera.wheel((450.0, 400.0), 120.0));
+        assert_eq!(camera.zoom(), MAX_ZOOM);
     }
 
     #[test]

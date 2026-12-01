@@ -95,6 +95,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// as they are, and the source averaged down for the drag's previews.
     pub(super) fn pose_stroke(&mut self, take: Take, from: (f32, f32), quad: Quad) -> Option<Stroke> {
         let scale = self.camera.zoom().min(1.0);
+        self.pose_of(take, from, quad, Some(scale)).map(|posing| Stroke::Pose(Box::new(posing)))
+    }
+
+    /// As `pose_stroke`, with the previews made at the display scale
+    /// `previews`, or with none (a key's turn or scale, mapped at once and
+    /// never dragged).
+    fn pose_of(&mut self, take: Take, from: (f32, f32), quad: Quad, previews: Option<f32>) -> Option<Posing> {
+        let scale = previews.unwrap_or(1.0);
         let layers = self.piece.gesture_layers();
         let mut members = Vec::with_capacity(layers.len());
         for index in layers {
@@ -118,17 +126,105 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
                 }
             };
             // Previewed through its adjustment, made once here ([162]).
-            let shown = through_adjust(layer, &pose.source, held.is_none());
+            let shown = previews.and_then(|_| through_adjust(layer, &pose.source, held.is_none()));
             let adjusted = shown.is_some();
-            let small = transform::level(shown.as_ref().unwrap_or(&pose.source), &start, scale).or(shown);
-            let mask_small = pose.mask.as_ref().and_then(|mask| transform::level(mask, &start, scale));
+            let (small, mask_small) = match previews {
+                Some(scale) => (
+                    transform::level(shown.as_ref().unwrap_or(&pose.source), &start, scale).or(shown),
+                    pose.mask.as_ref().and_then(|mask| transform::level(mask, &start, scale)),
+                ),
+                None => (None, None),
+            };
             let kept = held.is_some();
             members.push(Posed { index, start, kept, pose, held, at, mask, bend, small, mask_small, adjusted });
         }
         if members.is_empty() {
             return None;
         }
-        Some(Stroke::Pose(Box::new(Posing { take, from, start: quad, to: quad, members, scale, stale: false })))
+        Some(Posing { take, from, start: quad, to: quad, members, scale, stale: false })
+    }
+
+    /// Nudge: the current layer moved by (`dx`, `dy`) canvas pixels, as a
+    /// Move's drag moves it, whatever tool is in hand and whether or not
+    /// its handles show. One undo step. Nothing during a press, on an
+    /// adjustment layer, or for no distance. True if it moved.
+    pub fn nudge(&mut self, dx: i32, dy: i32) -> bool {
+        if (dx, dy) == (0, 0) || !self.keyed() {
+            return false;
+        }
+        let Some(index) = self.piece.current() else { return false };
+        self.piece.begin_step();
+        let old = self.piece.rect_of(index);
+        if let Some(layer) = self.piece.doc.layers.get_mut(index) {
+            layer.props.x += dx;
+            layer.props.y += dy;
+        }
+        self.piece.touch(old.union(self.piece.rect_of(index)));
+        self.piece.unsaved = true;
+        // With Mirror on, the twins move with it, as a drag's do.
+        self.piece.follow_twins();
+        self.piece.end_step();
+        true
+    }
+
+    /// Rotate-by: the current layer turned by `degrees` about its centre
+    /// (the middle of its corners), clockwise on screen for a positive
+    /// angle, as a turn's drag turns it: mapped once from its kept pose,
+    /// so turns don't compound blur. With transforms on; otherwise as
+    /// `nudge`. One undo step. True if it turned.
+    pub fn rotate_by(&mut self, degrees: f32) -> bool {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        self.pose_by(|(cx, cy), (x, y)| {
+            let (dx, dy) = (x - cx, y - cy);
+            (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+        })
+    }
+
+    /// Scale-by: the current layer's corners taken `factor` times as far
+    /// from its centre, both ways, as `rotate_by` turns it (from the kept
+    /// pose, one undo step, with transforms on). True if it changed.
+    pub fn scale_by(&mut self, factor: f32) -> bool {
+        if !(factor.is_finite() && factor > 0.0) {
+            return false;
+        }
+        self.pose_by(|(cx, cy), (x, y)| (cx + (x - cx) * factor, cy + (y - cy) * factor))
+    }
+
+    /// A key's turn or scale: the current layer's corners, its kept
+    /// pose's or its rectangle's, each taken through `map` about their
+    /// centre, and the pose committed as a drag's release commits it.
+    fn pose_by(&mut self, map: impl Fn((f32, f32), (f32, f32)) -> (f32, f32)) -> bool {
+        if !self.transforms || !self.keyed() {
+            return false;
+        }
+        let rect = self.piece.layer_rect();
+        if rect.is_empty() {
+            return false;
+        }
+        let quad = match self.piece.pose() {
+            Some(pose) => transform::offset(&pose.corners, rect.x0 as f32, rect.y0 as f32),
+            None => transform::rect_corners(rect),
+        };
+        let centre = transform::centre(&quad);
+        let to = quad.map(|corner| map(centre, corner));
+        if to == quad {
+            return false;
+        }
+        self.piece.begin_step();
+        let Some(mut posing) = self.pose_of(Take::Turn, centre, quad, None) else {
+            self.piece.end_step();
+            return false;
+        };
+        posing.to = to;
+        self.commit_pose(posing);
+        self.piece.end_step();
+        true
+    }
+
+    /// A key may move, turn or scale the current layer now: there is one,
+    /// it's not an adjustment layer, and no press is under way.
+    fn keyed(&self) -> bool {
+        !self.pressing() && self.piece.layer().is_some() && !self.piece.on_adjustment()
     }
 
     /// The current layer's four corners on the canvas, while Move is in

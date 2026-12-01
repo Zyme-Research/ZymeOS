@@ -232,6 +232,20 @@ fn picture(layer: &Layer, zoom: f32) -> Option<(RgbaImage, u32)> {
     }
 }
 
+/// `layer`'s pixels through its mask but not its looks (adjust and
+/// filter), averaged down for `zoom`, as `picture`: for a drag of the
+/// looks themselves (`Overlay::live`), which go on at the view's size.
+fn bare_picture(layer: &Layer, zoom: f32) -> Option<(RgbaImage, u32)> {
+    let masked = layer.masked();
+    match warp::shrink(&masked, zoom.min(1.0)) {
+        Some(small) => Some((small, factor(zoom))),
+        None => match masked {
+            Cow::Owned(pixels) => Some((pixels, 1)),
+            Cow::Borrowed(_) => None,
+        },
+    }
+}
+
 /// `layer` drawn into `out` (the view's pixels `covers`) from its
 /// `picture`, its corner at `corner`.
 fn draw(
@@ -283,6 +297,10 @@ pub(crate) struct Overlay {
     scratch: RgbaImage,
     /// Something moved since the last frame.
     pub(crate) due: bool,
+    /// The moving layers' looks (adjust and filter) are what's dragged
+    /// ([452]): they're drawn from their masked pixels and their looks put
+    /// on at the view's size each frame.
+    live: bool,
 }
 
 impl Overlay {
@@ -348,7 +366,7 @@ impl Overlay {
             }
         }
         stack.extend(run.take());
-        Overlay { sight, covers, below: view_below, stack, movers, frame: blank(), scratch, due: false }
+        Overlay { sight, covers, below: view_below, stack, movers, frame: blank(), scratch, due: false, live: false }
     }
 
     /// The same overlay made again for another sight (`new`), keeping the
@@ -359,6 +377,21 @@ impl Overlay {
                 mover.standing = old.standing;
             }
         }
+    }
+
+    /// The moving layers' looks are what's dragged (the field's doc):
+    /// their pictures are made again, without them.
+    pub(crate) fn live(&mut self) {
+        self.live = true;
+        for mover in &mut self.movers {
+            mover.picture = None;
+        }
+        self.due = true;
+    }
+
+    /// Its looks are what's dragged.
+    pub(crate) fn is_live(&self) -> bool {
+        self.live
     }
 
     /// The view's pixels it shows.
@@ -405,7 +438,7 @@ impl Overlay {
             let Some(view) = self.stack.get_mut(mover.slot) else { continue };
             let mut pixels = std::mem::take(view.pixels_mut());
             pixels.fill(0);
-            let mut adjust = zyme_format::Adjust::default();
+            let mut looks = (zyme_format::Adjust::default(), zyme_format::Filter::NONE);
             match &mover.standing {
                 Some(standing) => {
                     let stand = Stand::over(standing.rect, standing.image.dimensions());
@@ -416,8 +449,19 @@ impl Overlay {
                         hide(&mut pixels, &self.scratch);
                     }
                     if !standing.adjusted {
-                        adjust = layer.props.adjust;
+                        looks = layer.props.looks();
                     }
+                }
+                None if self.live => {
+                    let picture = mover.picture.get_or_insert_with(|| bare_picture(layer, sight.zoom));
+                    let corner = (layer.props.x, layer.props.y);
+                    match picture {
+                        Some((image, factor)) => {
+                            place(image, Stand::at(corner, *factor), sight, covers, Edge::Clear, &mut pixels);
+                        }
+                        None => place(&layer.masked(), Stand::at(corner, 1), sight, covers, Edge::Clear, &mut pixels),
+                    }
+                    looks = layer.props.looks();
                 }
                 None => {
                     let picture = mover.picture.get_or_insert_with(|| picture(layer, sight.zoom));
@@ -425,7 +469,7 @@ impl Overlay {
                 }
             }
             view.set_pixels(pixels);
-            view.props.adjust = adjust;
+            (view.props.adjust, view.props.filter) = looks;
             (view.props.blend, view.props.opacity, view.props.visible) =
                 (layer.props.blend, layer.props.opacity, layer.props.visible);
         }

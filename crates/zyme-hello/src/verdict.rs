@@ -119,13 +119,28 @@ pub fn verdict(needs: &Needs, machine: &Machine) -> Verdict {
 pub struct Row {
     pub name: String,
     pub verdict: Verdict,
+    /// Its core feature needs the network once to set up ([474]): said
+    /// beside the verdict, never a warning.
+    pub network: bool,
+}
+
+/// What a row says beside its verdict where the app needs the network once.
+pub const NETWORK_NOTE: &str = "needs the network once, to set up";
+
+impl Row {
+    /// The note beside the verdict: the network one, or nothing.
+    pub fn note(&self) -> &'static str {
+        if self.network { NETWORK_NOTE } else { "" }
+    }
 }
 
 /// Every app with its verdict: the ones that warn first, worst first, each
 /// group keeping the order it came in (by name).
 pub fn rows<'a>(apps: impl IntoIterator<Item = (&'a str, &'a Needs)>, machine: &Machine) -> Vec<Row> {
-    let mut rows: Vec<Row> =
-        apps.into_iter().map(|(name, needs)| Row { name: name.to_owned(), verdict: verdict(needs, machine) }).collect();
+    let mut rows: Vec<Row> = apps
+        .into_iter()
+        .map(|(name, needs)| Row { name: name.to_owned(), verdict: verdict(needs, machine), network: needs.network })
+        .collect();
     rows.sort_by_key(|row| row.verdict.order());
     rows
 }
@@ -144,9 +159,9 @@ pub fn summary(rows: &[Row]) -> String {
 mod tests {
     use super::*;
 
-    const GALLERY: Needs = Needs { gpu: Lean::Wants, wants_ram: None, needs_ram: None };
-    const Z: Needs = Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0) };
-    const FILES: Needs = Needs { gpu: Lean::No, wants_ram: None, needs_ram: None };
+    const GALLERY: Needs = Needs { gpu: Lean::Wants, wants_ram: None, needs_ram: None, network: false };
+    const Z: Needs = Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0), network: false };
+    const FILES: Needs = Needs { gpu: Lean::No, wants_ram: None, needs_ram: None, network: false };
 
     /// A stand-in machine: its graphics, and its RAM in tenths of a GB.
     fn machine(graphics: Graphics, tenths: u64) -> Machine {
@@ -191,7 +206,7 @@ mod tests {
 
     #[test]
     fn the_worst_finding_wins_and_equals_share_the_line() {
-        let both = Needs { gpu: Lean::Wants, wants_ram: Some(8.0), needs_ram: Some(2.0) };
+        let both = Needs { gpu: Lean::Wants, wants_ram: Some(8.0), needs_ram: Some(2.0), network: false };
         assert_eq!(
             verdict(&both, &machine(Graphics::Software, 37)),
             Verdict::MayBeSlow("no graphics card: drawn in software · 3.7 GB of memory: it wants 8 GB".into())
@@ -225,5 +240,18 @@ mod tests {
         assert_eq!(summary(&rows(apps, &big)), "Every app runs well on this machine.");
         assert_eq!(summary(&rows([("Gallery", &GALLERY)], &small)), "1 app may run badly on this machine.");
         assert_eq!(summary(&[]), "No Zyme apps are installed.");
+    }
+
+    /// [474]: an app whose core feature needs the network once says so
+    /// beside its verdict; it's no warning, so the verdict, the order and
+    /// the summary are as without it.
+    #[test]
+    fn needing_the_network_is_a_note_not_a_warning() {
+        let lite = Needs { network: true, ..FILES };
+        let big = machine(Graphics::Real, 310);
+        let listed = rows([("Files", &FILES), ("Zyme Lite", &lite)], &big);
+        let notes: Vec<_> = listed.iter().map(|row| (row.name.as_str(), row.verdict.words(), row.note())).collect();
+        assert_eq!(notes, [("Files", "runs well", ""), ("Zyme Lite", "runs well", NETWORK_NOTE)]);
+        assert_eq!(summary(&listed), "Every app runs well on this machine.");
     }
 }

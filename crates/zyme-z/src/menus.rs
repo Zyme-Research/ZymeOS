@@ -81,6 +81,7 @@ pub fn item(id: &str) -> Option<Item> {
         "image.axis-1" => Some(Item::Axis(1)),
         "image.axis-2" => Some(Item::Axis(2)),
         "image.mirror-duplicate" => key(Action::MirrorDuplicate),
+        "image.deeper" => key(Action::Deeper),
         "layer.new-adjustment.blur" => Some(Item::NewAdjustment(Fresh::Blur)),
         "layer.new-adjustment.noise" => Some(Item::NewAdjustment(Fresh::Noise)),
         "layer.new-adjustment.hsv" => Some(Item::NewAdjustment(Fresh::Hsv)),
@@ -163,6 +164,7 @@ mod tests {
             Item::NewAdjustment(Fresh::Blur),
             Item::NewAdjustment(Fresh::Noise),
             Item::NewAdjustment(Fresh::Hsv),
+            Item::Key(Action::Deeper),
         ] {
             assert!(reached.contains(&expected), "{expected:?}");
         }

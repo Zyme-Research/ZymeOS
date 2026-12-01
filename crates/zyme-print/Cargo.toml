@@ -1,7 +1,7 @@
 [package]
 name = "zyme-print"
-version = "0.1.0"
-description = "Zyme OS Print: a print centre: choose a printer and a sheet, place and size a picture on it, and print it through CUPS"
+version = "0.2.0"
+description = "Zyme OS Print: a print centre: choose a printer and a sheet, place and size a picture on it, and print it through CUPS; or scan a page into a PNG through SANE"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -33,10 +33,10 @@ slint-build.workspace = true
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
 # CUPS's command-line tools (`lpstat`, `lpoptions`, `lp`, `cancel`) are run,
-# not linked: `cups-client` carries them. The .desktop file is how the
-# shell's start menu finds it.
+# not linked: `cups-client` carries them. SANE's `scanimage` likewise:
+# `sane-utils`. The .desktop file is how the shell's start menu finds it.
 [package.metadata.deb]
-depends = "$auto, cups-client, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, cups-client, sane-utils, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
 section = "graphics"
 assets = [
     ["target/release/zyme-print", "usr/bin/", "755"],

@@ -9,10 +9,8 @@ The first time you log in, Hello opens by itself with a short welcome.
 The welcome walks through a few first choices, one step at a time. **next** moves on, **back** goes back, and **skip** closes the welcome and shows the rest of Hello.
 
 1. **Pick a colour:** the theme every Zyme window is painted on. More colours are in [Settings](settings) ▸ Background & Themes.
-2. **Floating or tiled:** how windows sit on the screen. In **Floating mode** windows float where you put them. In **Tiled mode** a window that opens takes the whole screen, and each new one splits the screen with the ones already open, which make room for it; closing one gives its room back. The windows open now follow your choice at once. In either, `Super + Space` opens the start menu and `Super` held while you drag a window moves it. Change it any time in [Settings](settings) ▸ Windows & keys.
-3. **Get online:** **open network settings** opens Settings on its Network page, where you join a Wi-Fi network.
-4. **Pull your first pictures:** Zyme comes with no pictures of its own. **show me in Files** opens [Files](files) on your Zyme folder with **pull** marked on the right. Press it, and pictures from the server land in that folder. Do it again whenever you want more.
-5. **A tour is coming:** a short guided tour will start here once it exists.
+2. **Get online:** **open network settings** opens Settings on its Network page, where you join a Wi-Fi network.
+3. **Pull your first pictures:** Zyme comes with no pictures of its own. **show me in Files** opens [Files](files) on your Zyme folder with **pull** marked on the right. Press it, and pictures from the server land in that folder. Do it again whenever you want more. This is the last step: under it, **open Docs** opens these pages, where every app in Zyme has one of its own.
 
 The welcome shows once for each account. To see it again, press **welcome** at the bottom of Hello.
 

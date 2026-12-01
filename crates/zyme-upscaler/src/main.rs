@@ -26,7 +26,7 @@ use std::process::ExitCode;
 
 use run::Options;
 use zyme_io::Config;
-use zyme_upscaler::{Engine, Scale, Upscaler};
+use zyme_upscaler::{Scale, Upscaler};
 
 /// The Upscaler's name in the central input/output config.
 const SLUG: &str = "upscaler";
@@ -50,8 +50,10 @@ recorded in the folder's .zyme-library.json, for Files' lineage.
   --tile <px>        the side of the tiles a picture is worked in (default
                      from the machine's memory; smaller uses less)
   --threads <n>      threads for one picture (default half the cores, 1 to 8)
-  --engine ort|tract the runtime, outright (default ONNX Runtime, or tract
-                     when its library isn't installed)";
+
+It runs on ONNX Runtime, its library from ORT_DYLIB_PATH or the system's
+(zyme-onnxruntime on Zyme OS); where that can't be loaded it says so and
+exits 1.";
 
 /// The command line as asked: `None` for `--help`.
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, String> {
@@ -90,10 +92,6 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Options>, Stri
                 options.threads = Some(
                     text.parse::<usize>().ok().filter(|&n| n > 0).ok_or(format!("--threads is a count, not {text}"))?,
                 );
-            }
-            "--engine" => {
-                let text = value("--engine", "ort or tract")?;
-                options.engine = Some(Engine::parse(&text).ok_or(format!("--engine is ort or tract, not {text}"))?);
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -191,9 +189,6 @@ fn run_headless(args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(reason) = upscaler.fell_back() {
-        eprintln!("zyme-upscaler: running on tract, not ONNX Runtime (slower, the same pictures): {reason}");
-    }
     let total = inputs.len() + failed;
     for path in &inputs {
         match run::one(&upscaler, path, &out, &options, &zyme_io::stamp_now()) {

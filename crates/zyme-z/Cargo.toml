@@ -1,6 +1,6 @@
 [package]
 name = "zyme-z"
-version = "0.57.2"
+version = "0.58.0"
 description = "Zyme OS Z: the master canvas app, every canvas tool with no limits"
 edition.workspace = true
 license.workspace = true
@@ -20,6 +20,9 @@ zyme-io.workspace = true
 zyme-brush.workspace = true
 # Cut out subject: the on-device cutout model, run on the current layer.
 zyme-matte.workspace = true
+# Deeper ([469]): Real-ESRGAN through the Upscaler's own library (its
+# model files, tiles and threads, on ONNX Runtime), as Deck's Deeper.
+zyme-upscaler.workspace = true
 # Z's own settings file, <config>/zyme/z.json: the size New remembers.
 serde_json.workspace = true
 # A picture read on a worker thread reports back to the UI thread.
@@ -48,9 +51,15 @@ slint-build.workspace = true
 
 # Qt loads its Wayland plugin (qt6-wayland), and the winit fallback EGL,
 # Vulkan, Wayland and xkbcommon, at runtime (dlopen), so $auto can't see them.
-# The .desktop file is how the shell's start menu finds it.
+# The .desktop file is how the shell's start menu finds it. Cut out subject
+# runs on ONNX Runtime alone ([459]), its library from zyme-onnxruntime,
+# opened at run time, so $auto can't see it: a hard dependency. Deeper
+# ([469]) runs on it too, with the model zyme-upscaler ships
+# (/usr/share/zyme/upscaler, found from Z's own bin as from the Upscaler's):
+# without it Deeper enlarges plainly and says so, so it's recommended.
 [package.metadata.deb]
-depends = "$auto, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+depends = "$auto, zyme-onnxruntime, qt6-wayland, libegl1, libvulkan1, mesa-vulkan-drivers, libgl1-mesa-dri, libwayland-client0, libwayland-cursor0, libxkbcommon0"
+recommends = "zyme-upscaler"
 section = "graphics"
 assets = [
     ["target/release/zyme-z", "usr/bin/", "755"],

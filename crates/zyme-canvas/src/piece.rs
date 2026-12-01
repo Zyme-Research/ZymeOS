@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{Image, SharedPixelBuffer};
-use zyme_format::{Adjust, Area, Blend, Document, Effect, Layer, LayerProps, Mask};
+use zyme_format::{Adjust, Area, Blend, Document, Effect, Filter, Layer, LayerProps, Mask};
 
 use crate::history::{Cap, Change, History, Snapshot, Step};
 use crate::mask;
@@ -123,11 +123,14 @@ pub struct Piece {
     /// Drags may be shown as an overlay: on, but for the tests that
     /// compare with the flatten every frame.
     pub(crate) overlays: bool,
+    /// An app holds the view (`hold_view`, [452]): the overlay is its.
+    held_view: bool,
     /// Each layer's pixels as an image of their own, by index, made when the
     /// layer first hangs off the canvas and again after its pixels change:
     /// what shows of it past the edge, under the crop matte. Each with the
-    /// HSL it was made through: another makes it again.
-    loose: Vec<Option<(Adjust, Image)>>,
+    /// HSL (and filter, [433]) it was made through: another makes it
+    /// again.
+    loose: Vec<Option<((Adjust, Filter), Image)>>,
     /// Where the last import landed, for the next one to cascade from.
     landed: Option<Landing>,
     /// The layer a stroke grew to cover the canvas, until it's trimmed.
@@ -270,11 +273,13 @@ pub fn effected(layer: &Layer, effect: Effect, selection: Option<&Selection>) ->
     pixels
 }
 
-/// The name a new adjustment layer gets ([133]): its effect's.
+/// The name a new adjustment layer gets ([133]): its effect's, as Z and
+/// Promise show it, noise as Dust ([470]). A layer saved with an older name
+/// keeps it. Only Z and Promise read this; Deck names its own cards.
 pub fn adjustment_name(effect: Effect) -> &'static str {
     match effect {
         Effect::Blur { .. } => "Blur",
-        Effect::Noise { .. } => "Noise",
+        Effect::Noise { .. } => "Dust",
         Effect::Hsv { .. } => "Hue/Saturation",
     }
 }
@@ -430,6 +435,7 @@ impl Piece {
             above_covers: Rect::sized(0, 0, 0, 0),
             overlay: None,
             overlays: true,
+            held_view: false,
             loose: Vec::new(),
             landed: None,
             grown: None,
@@ -677,7 +683,10 @@ impl Piece {
         }
         self.touch(area);
         self.unsaved = true;
-        self.drop_below();
+        // A held view shows the moving layer's opacity as it changes.
+        if !selected.iter().all(|&index| self.holds_view_of(index)) {
+            self.drop_below();
+        }
         true
     }
 
@@ -703,7 +712,36 @@ impl Piece {
         self.doc.layers[index].props.adjust = adjust;
         self.touch(rect);
         self.unsaved = true;
-        self.drop_below();
+        if !self.holds_view_of(index) {
+            self.drop_below();
+        }
+        true
+    }
+
+    /// Sets the current layer's CSS filter live ([433], Deck's Ghost,
+    /// Stain and Hue): `hue-rotate()`, `saturate()`, `brightness()` and
+    /// `contrast()`, as `adjust_layer` sets its adjust. No step yet, until
+    /// the slider is let go (`settle_props`). True if anything changed.
+    pub fn filter_layer(&mut self, filter: Filter) -> bool {
+        if self.pending.is_some() || self.gesture || self.on_adjustment() {
+            return false;
+        }
+        let filter = filter.clamped();
+        let Some(index) = self.current.filter(|&index| index < self.doc.layers.len()) else { return false };
+        if self.doc.layers[index].props.filter == filter {
+            return false;
+        }
+        if !self.adjusting.iter().any(|(at, _)| *at == index) {
+            self.adjusting.push((index, self.doc.layers[index].props.clone()));
+        }
+        let rect = self.rect_of(index);
+        self.doc.layers[index].props.filter = filter;
+        self.touch(rect);
+        self.unsaved = true;
+        // A held view puts the looks on at its own size ([452]).
+        if !self.holds_view_of(index) {
+            self.drop_below();
+        }
         true
     }
 
@@ -1055,6 +1093,64 @@ impl Piece {
         true
     }
 
+    /// An app's own drag of the current layer shown at the view's pixels
+    /// ([452], Deck's Gwarp and its Hue and Bruise sliders), as the
+    /// canvas's Move and warp are ([179]): what's below it held flat and
+    /// sampled once, here, with what's above, and the layer drawn over it
+    /// each frame, until `let_go_view`. Meanwhile the flatten waits: what
+    /// the drag touches gathers and is flattened once, at full size, when
+    /// it's let go. With nothing standing in the layer (`stand_view`), it
+    /// shows its pixels through its mask, with its looks (adjust and CSS
+    /// filter, and its opacity) put on at the view's size each frame, so
+    /// a slider moving them redraws the view, not the canvas. Nothing for
+    /// an app that never calls it; not during a gesture, or where the
+    /// canvas's own drag couldn't be shown so. True if it's held.
+    pub fn hold_view(&mut self) -> bool {
+        if self.held_view {
+            return true;
+        }
+        if self.gesture || self.pending.is_some() || !self.group.is_empty() {
+            return false;
+        }
+        self.hold_below();
+        if !self.hold_overlay(false) {
+            self.drop_below();
+            return false;
+        }
+        if let Some(overlay) = &mut self.overlay {
+            overlay.live();
+        }
+        self.held_view = true;
+        true
+    }
+
+    /// While the view is held (`hold_view`), `image` stands in the current
+    /// layer from the next frame, stretched over canvas rectangle `rect`
+    /// (an app's reduced preview of what it will draw there at the
+    /// release), through the layer's looks. True if it stands.
+    pub fn stand_view(&mut self, image: RgbaImage, rect: Rect) -> bool {
+        let Some(index) = self.current.filter(|_| self.held_view) else { return false };
+        self.stand(index, Standing { image, mask: None, rect, adjusted: false });
+        true
+    }
+
+    /// The view held by `hold_view` let go: the flatten is brought up to
+    /// date where the drag touched, at the next redraw. True if it was
+    /// held.
+    pub fn let_go_view(&mut self) -> bool {
+        if !self.held_view {
+            return false;
+        }
+        self.drop_below();
+        true
+    }
+
+    /// The view is held by `hold_view`, for layer `index` among those it
+    /// shows moving: a change to that layer's looks needn't drop it.
+    fn holds_view_of(&self, index: usize) -> bool {
+        self.held_view && self.overlay.as_ref().is_some_and(|overlay| overlay.moving().contains(&index))
+    }
+
     /// A drag is shown as an overlay.
     pub(crate) fn overlaid(&self) -> bool {
         self.overlay.is_some()
@@ -1081,6 +1177,7 @@ impl Piece {
     /// redraw brings up to date where the drag went.
     pub(crate) fn end_overlay(&mut self) {
         self.overlay = None;
+        self.held_view = false;
     }
 
     /// Stops using `above`; what was drawn from it is drawn exactly once
@@ -1386,6 +1483,10 @@ impl Piece {
     /// `deferred`: the current layer's pixels aren't copied
     /// (`begin_stroke_step`).
     fn begin_steps(&mut self, others: Vec<usize>, deferred: bool) {
+        // A gesture ends an app's held view ([452]).
+        if self.held_view {
+            self.drop_below();
+        }
         self.settle_props();
         self.gesture = true;
         self.deferred = false;
@@ -1431,8 +1532,8 @@ impl Piece {
     /// The gesture ends: whatever it changed in its layer (or a group's
     /// layers), if anything, is one step.
     /// With Mirror on, each one's twins become it, flipped, and the whole
-    /// of it is one step.
-    pub(crate) fn end_step(&mut self) {
+    /// of it is one step. True if a step was recorded.
+    pub(crate) fn end_step(&mut self) -> bool {
         let mirrored = std::mem::take(&mut self.gesture);
         let layers = self.gesture_layers();
         let mut steps: Vec<Step> = self.take_step().into_iter().collect();
@@ -1448,7 +1549,24 @@ impl Piece {
             }
         }
         self.group.clear();
+        let recorded = self.history.is_some() && !steps.is_empty();
         self.push_steps(steps);
+        recorded
+    }
+
+    /// A step that changes nothing, for an app whose stroke reached the
+    /// picture and left every pixel as it was ([445], Deck's, as Zyme
+    /// Draw's stroke engine records every stroke that reaches its
+    /// target): undo takes it back, and so takes back that stroke, and it
+    /// clears what was undone, as any step does. Nothing is kept with undo
+    /// off or during a gesture. True if it was.
+    pub fn keep_unchanged_step(&mut self) -> bool {
+        if self.pending.is_some() || self.gesture {
+            return false;
+        }
+        let Some(history) = &mut self.history else { return false };
+        history.push(Step::Many(Vec::new()));
+        true
     }
 
     /// The gesture under way is dropped without a step: it changed nothing.
@@ -2341,7 +2459,13 @@ impl Piece {
         };
         let mut pixels = RgbaImage::new((rect.x1 - rect.x0) as u32, (rect.y1 - rect.y0) as u32);
         let base = &self.doc.layers[lower];
-        let props = LayerProps { x: rect.x0, y: rect.y0, adjust: Adjust::default(), ..base.props.clone() };
+        let props = LayerProps {
+            x: rect.x0,
+            y: rect.y0,
+            adjust: Adjust::default(),
+            filter: Filter::NONE,
+            ..base.props.clone()
+        };
         let at = (i64::from(base.props.x - rect.x0), i64::from(base.props.y - rect.y0));
         let keep = if self.is_adjustment(upper) { self.rect_of(lower) } else { rect };
         imageops::replace(&mut pixels, &*base.shown(), at.0, at.1);
@@ -2453,9 +2577,30 @@ impl Piece {
         self.settle_props();
         self.view_mask(false);
         let flat = zyme_format::flatten(&self.doc);
+        self.become_one(Layer::new(FLATTENED, flat));
+        true
+    }
+
+    /// The whole document becomes `layer` alone, current, as Flatten image
+    /// leaves it (the piece's own lineage kept): one undo step, which
+    /// keeps the whole document before, every layer as it was. Z's Deeper
+    /// ([469]) lays its upscaled crop so. Nothing happens during a gesture.
+    /// True if it changed.
+    pub fn replace_with(&mut self, layer: Layer) -> bool {
+        if self.gesture || self.pending.is_some() {
+            return false;
+        }
+        self.settle_props();
+        self.view_mask(false);
+        self.become_one(layer);
+        true
+    }
+
+    /// `layer` is the whole document, one undo step.
+    fn become_one(&mut self, layer: Layer) {
         let mut doc = Document::new(self.doc.width, self.doc.height);
         doc.derived_from.clone_from(&self.doc.derived_from);
-        doc.layers.push(Layer::new(FLATTENED, flat));
+        doc.layers.push(layer);
         let before = std::mem::replace(&mut self.doc, doc);
         let current = self.current.replace(0);
         let picked = std::mem::take(&mut self.picked);
@@ -2466,7 +2611,6 @@ impl Piece {
             Step::Picked { picked: Vec::new(), forward: true },
         ]);
         self.unsaved = true;
-        true
     }
 
     /// `doc` becomes the piece, opened from `path` ([133]): the top layer
@@ -2791,17 +2935,18 @@ impl Piece {
         if self.loose.len() < self.doc.layers.len() {
             self.loose.resize(self.doc.layers.len(), None);
         }
-        let Some(hsl) = self.doc.layers.get(current).map(|layer| layer.props.adjust) else { return };
-        // Through the layer's HSL, as the canvas shows it ([122]).
-        let image = if adjusted || hsl.is_none() {
+        let Some(props) = self.doc.layers.get(current).map(|layer| &layer.props) else { return };
+        // Through the layer's HSL and filter, as the canvas shows it ([122]).
+        let image = if adjusted || props.is_plain() {
             loose_image(shown)
         } else {
             let mut adjusted = shown.clone();
-            adjusted.pixels_mut().for_each(|pixel| pixel.0 = hsl.adjust(pixel.0));
+            adjusted.pixels_mut().for_each(|pixel| pixel.0 = props.adjust_pixel(pixel.0));
             loose_image(&adjusted)
         };
+        let looks = props.looks();
         if let Some(loose) = self.loose.get_mut(current) {
-            *loose = Some((hsl, image));
+            *loose = Some((looks, image));
         }
     }
 
@@ -2824,10 +2969,10 @@ impl Piece {
                 if at.is_empty() || canvas.union(at) == canvas {
                     return None;
                 }
-                let hsl = layer.props.adjust;
-                if loose.as_ref().is_none_or(|(made, _)| *made != hsl) {
-                    // As it shows: through its HSL and its mask.
-                    *loose = Some((hsl, loose_image(&layer.shown())));
+                let looks = layer.props.looks();
+                if loose.as_ref().is_none_or(|(made, _)| *made != looks) {
+                    // As it shows: through its HSL, its filter and its mask.
+                    *loose = Some((looks, loose_image(&layer.shown())));
                 }
                 let image = loose.as_ref().map(|(_, image)| image.clone())?;
                 Some(Overhang { image, at, opacity: layer.props.opacity })
@@ -2977,7 +3122,11 @@ impl Piece {
             let lowest = old.moving().into_iter().min().unwrap_or(0);
             let moving = old.moving();
             self.hold_all();
-            let mut overlay = Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), sight, true);
+            let live = old.is_live();
+            let mut overlay = Overlay::new(&self.doc.layers, (lowest, &moving), &self.below, self.size(), sight, !live);
+            if live {
+                overlay.live();
+            }
             overlay.carry(old);
             overlay.due = true;
             overlay

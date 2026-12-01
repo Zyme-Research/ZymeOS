@@ -13,9 +13,9 @@ You see the tools down the left, the canvas in the middle, the options bar along
 ## Using it
 
 - **Import** (`I`) draws a picture at random from your input folder into hand, committing the one there first. Pictures dropped on the canvas, or copied in [Files](files) and pasted, land in hand the same way.
-- The tools, each with its own page saying what it makes permanent: [Move](promise/move) (resize, turn, distort, flip), [Blur](promise/blur), [Noise](promise/noise), [Erase](promise/erase), [Smudge](promise/smudge), [Warp](promise/warp), [Select](promise/select) and [Shape](promise/shape). Select cuts: `Ctrl + X` lifts what is selected into hand. Right-click a tool and choose **Show documentation** to read its page.
+- The tools, each with its own page saying what it makes permanent: [Move](promise/move) (resize, turn, distort, flip), [Blur](promise/blur), [Dust](promise/dust), [Erase](promise/erase), [Smieer](promise/smieer), [Gwarp](promise/gwarp), [Select](promise/select) and [Shape](promise/shape). Select cuts: `Ctrl + X` lifts what is selected into hand. Right-click a tool and choose **Show documentation** to read its page.
 - **ADJUST** changes the hue, saturation, lightness, brightness and contrast of the picture in hand, or of the ground when nothing is in hand. It bakes in when you let go.
-- **Image ▸ Blur…, Noise… and Hue/Saturation…** apply to the whole canvas once, for good.
+- **Image ▸ Blur…, Dust… and Hue/Saturation…** apply to the whole canvas once, for good.
 - **Cut out subject** erases everything but the main subject of the picture in hand.
 - **Save** commits, asks for a name the first time, then saves in place. **Export as PNG** writes the whole canvas into your output folder.
 
@@ -23,7 +23,7 @@ You see the tools down the left, the canvas in the middle, the options bar along
 
 `?` opens the Keys sheet. The main ones:
 
-- `V` Move, `B` Blur, `N` Noise, `E` Erase, `S` Smudge, `W` Warp, `Q` Select (again for the next kind, `Shift + Q` the previous), `U` Shape.
+- `V` Move, `B` Blur, `D` Dust, `E` Erase, `S` Smieer, `G` Gwarp, `Q` Select (again for the next kind, `Shift + Q` the previous), `U` Shape.
 - `Enter` commits the picture in hand to the ground.
 - `Delete` clears what is selected, or throws the picture in hand away.
 - `I` imports a picture; `Ctrl + V` pastes one copied in Files.

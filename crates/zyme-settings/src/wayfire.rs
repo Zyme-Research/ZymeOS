@@ -374,17 +374,57 @@ fn push_keys<'a>(out: &mut String, keys: impl Iterator<Item = &'a (String, Strin
 
 /// The whole generated file: the header, then the base with the settings
 /// laid over it, the `blur` plugin loaded if the Blur switch is on and
-/// `simple-tile` if the mode is Tiled.
+/// `simple-tile` if the mode is Tiled. While Tiled isn't offered ([466],
+/// [`Mode::offer_tiled`]) the base's `[simple-tile]` section, its binds
+/// with it, is left out of the file altogether.
 pub fn generate(base: &str, settings: &Settings) -> String {
+    let mode = Mode::read(settings);
+    let trimmed;
+    let base = if mode.offer_tiled {
+        base
+    } else {
+        trimmed = without_section(base, SIMPLE_TILE);
+        trimmed.as_str()
+    };
     let mut overlay = Overlay::from_settings(settings);
     if Transparency::read(settings).blur() {
         overlay.load_plugin(base, BLUR);
     }
-    if Mode::read(settings).preset() == Preset::Tiled {
+    if mode.preset() == Preset::Tiled {
         overlay.load_plugin(base, SIMPLE_TILE);
     }
     let mut out = String::from(HEADER);
     out.push_str(&apply(base, &overlay));
+    out
+}
+
+/// `base` without `[name]`: its header, its keys, the comment lines right
+/// above the header that introduce it, and the blank lines it ends on. The
+/// comment introducing the section after it stays.
+fn without_section(base: &str, name: &str) -> String {
+    let lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let is_header = |line: &str| matches!(classify(line), Line::Header(_));
+    let Some(header) = lines.iter().position(|line| classify(line) == Line::Header(name)) else {
+        return base.to_owned();
+    };
+    let is_comment = |line: &str| line.trim_start().starts_with('#');
+    let mut start = header;
+    while start > 0 && is_comment(lines[start - 1]) {
+        start -= 1;
+    }
+    let mut end = lines[header + 1..].iter().position(|line| is_header(line)).map_or(lines.len(), |at| header + 1 + at);
+    if end < lines.len() {
+        while end > header + 1 && is_comment(lines[end - 1]) {
+            end -= 1;
+        }
+    }
+    let mut out: String = lines[..start].concat();
+    if end == lines.len() {
+        while out.ends_with("\n\n") {
+            out.pop();
+        }
+    }
+    out.push_str(&lines[end..].concat());
     out
 }
 
@@ -508,6 +548,12 @@ mod tests {
     /// The packaged base the session ships.
     const BASE: &str = include_str!("../../zyme-session/wayfire.ini");
 
+    /// The base as 1.0 writes it: without `[simple-tile]`, since Tiled
+    /// isn't offered ([466]).
+    fn held() -> String {
+        without_section(BASE, SIMPLE_TILE)
+    }
+
     fn passthrough(sections: Value) -> Settings {
         let mut settings = Settings::default();
         settings.set_area(PASSTHROUGH, &sections).expect("an object");
@@ -526,7 +572,7 @@ mod tests {
     #[test]
     fn no_settings_is_the_base_unchanged() {
         assert_eq!(apply(BASE, &Overlay::default()), BASE);
-        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{BASE}"));
+        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{}", held()));
     }
 
     #[test]
@@ -535,7 +581,7 @@ mod tests {
         let ini = generate(BASE, &settings);
         let expected = format!(
             "{HEADER}{}",
-            BASE.replace("close_top_view = <alt> KEY_F4 | <ctrl> KEY_Q\n", "close_top_view = <super> KEY_Q\n")
+            held().replace("close_top_view = <alt> KEY_F4 | <ctrl> KEY_Q\n", "close_top_view = <super> KEY_Q\n")
         );
         assert_eq!(ini, expected);
         for untouched in ["workarounds", "decoration", "autostart", "command", "fast-switcher", "place"] {
@@ -553,7 +599,7 @@ mod tests {
             settings.set_area(AREA, &theme).expect("serialise");
             generate(BASE, &settings)
         };
-        assert_eq!(themed(&GREY), format!("{HEADER}{BASE}"), "Grey's colours are the base's own");
+        assert_eq!(themed(&GREY), format!("{HEADER}{}", held()), "Grey's colours are the base's own");
         let blue = themed(&RESEARCH_BLUE);
         let decoration = section(&blue, "decoration");
         assert!(decoration.contains("\nactive_color = #0047abff\ninactive_color = #1354afff\n"), "{decoration}");
@@ -578,14 +624,14 @@ mod tests {
     #[test]
     fn the_blur_switch_loads_the_plugin_and_off_leaves_the_base() {
         assert!(!plugins(BASE).contains(&BLUR), "the base never loads it");
-        assert_eq!(generate(BASE, &blurred(false)), format!("{HEADER}{BASE}"), "off: the base, line for line");
+        assert_eq!(generate(BASE, &blurred(false)), format!("{HEADER}{}", held()), "off: the base, line for line");
 
         let on = generate(BASE, &blurred(true));
         let mut expected = plugins(BASE);
         expected.push(BLUR);
         assert_eq!(plugins(&on), expected, "on: the base's plugins, then blur");
         let line = format!("plugins = {}\n", plugins(BASE).join(" "));
-        assert_eq!(on, format!("{HEADER}{}", BASE.replace(&line, &format!("plugins = {}\n", expected.join(" ")))));
+        assert_eq!(on, format!("{HEADER}{}", held().replace(&line, &format!("plugins = {}\n", expected.join(" ")))));
 
         // What it's loaded with is the base's: Zyme's apps, the cheap method.
         let blur = section(BASE, "blur");
@@ -635,11 +681,11 @@ mod tests {
             generate(BASE, &settings)
         };
         assert!(section(BASE, "decoration").contains("\nignore_views = none\n"), "the base: every window");
-        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{BASE}"), "nothing saved: the base");
-        assert_eq!(switched(false), format!("{HEADER}{BASE}"), "off: the base, line for line");
+        assert_eq!(generate(BASE, &Settings::default()), format!("{HEADER}{}", held()), "nothing saved: the base");
+        assert_eq!(switched(false), format!("{HEADER}{}", held()), "off: the base, line for line");
         let on = switched(true);
         let line = format!("ignore_views = {}\n", crate::title_bars::ignore_views());
-        assert_eq!(on, format!("{HEADER}{}", BASE.replace("ignore_views = none\n", &line)), "on: that line alone");
+        assert_eq!(on, format!("{HEADER}{}", held().replace("ignore_views = none\n", &line)), "on: that line alone");
         assert!(
             section(&on, "workarounds").contains("\nforce_preferred_decoration_mode = true\n"),
             "every window is still told \"server\""
@@ -664,10 +710,10 @@ mod tests {
             generate(BASE, &settings)
         };
         let line = format!("ignore_views = {}\n", crate::title_bars::ignore_views());
-        let on = format!("{HEADER}{}", BASE.replace("ignore_views = none\n", &line));
+        let on = format!("{HEADER}{}", held().replace("ignore_views = none\n", &line));
         assert_eq!(bevel(None), on, "the look's default: Wayfire's bar off for the apps");
         assert_eq!(bevel(Some(true)), on);
-        assert_eq!(bevel(Some(false)), format!("{HEADER}{BASE}"), "switched off: the base");
+        assert_eq!(bevel(Some(false)), format!("{HEADER}{}", held()), "switched off: the base");
     }
 
     #[test]
@@ -718,7 +764,7 @@ mod tests {
 
     fn moded(preset: Option<Preset>) -> Settings {
         let mut settings = Settings::default();
-        settings.set_area(crate::mode::AREA, &Mode { preset }).expect("serialise");
+        settings.set_area(crate::mode::AREA, &Mode { preset, offer_tiled: true }).expect("serialise");
         settings
     }
 
@@ -726,8 +772,7 @@ mod tests {
     fn floating_is_the_base_and_tiled_loads_simple_tile() {
         assert!(!plugins(BASE).contains(&SIMPLE_TILE), "the base never loads it");
         let floating = format!("{HEADER}{BASE}");
-        assert_eq!(generate(BASE, &Settings::default()), floating, "nothing saved: Floating");
-        assert_eq!(generate(BASE, &moded(None)), floating);
+        assert_eq!(generate(BASE, &moded(None)), floating, "nothing saved, Tiled offered: Floating");
         assert_eq!(generate(BASE, &moded(Some(Preset::Floating))), floating, "Floating: the base, line for line");
 
         let tiled = generate(BASE, &moded(Some(Preset::Tiled)));
@@ -744,6 +789,41 @@ mod tests {
         let mut expected = plugins(BASE);
         expected.extend([BLUR, SIMPLE_TILE]);
         assert_eq!(plugins(&generate(BASE, &both)), expected);
+    }
+
+    /// Tiled held back from 1.0 ([466]): nothing saved, Floating or a saved
+    /// Tiled all make the base without `[simple-tile]` (its binds gone with
+    /// it, the section before and the comment of the one after kept), and a
+    /// saved Tiled starts Floating, the word left in the file.
+    #[test]
+    fn without_tiled_offered_no_simple_tile_is_written() {
+        let saving = |preset: Option<Preset>| {
+            let mut settings = Settings::default();
+            settings.set_area(crate::mode::AREA, &Mode { preset, offer_tiled: false }).expect("serialise");
+            settings
+        };
+        let floating = generate(BASE, &Settings::default());
+        assert_eq!(floating, format!("{HEADER}{}", held()));
+        assert!(!floating.contains("\n[simple-tile]\n"), "no section");
+        assert!(!floating.contains("\nbutton_move = "), "no tiling bind");
+        assert!(!floating.contains("Tiled mode ([355])"), "nor the comment that introduces it");
+        assert!(
+            floating.ends_with(
+                "kawase_iterations = 2
+"
+            ),
+            "the section before kept, one line ending it"
+        );
+        assert!(!plugins(&floating).contains(&SIMPLE_TILE));
+        assert_eq!(generate(BASE, &saving(Some(Preset::Floating))), floating);
+        let saved = saving(Some(Preset::Tiled));
+        assert_eq!(generate(BASE, &saved), floating, "a saved Tiled starts Floating");
+        assert_eq!(Mode::read(&saved).saved(), Preset::Tiled, "and is left alone");
+
+        // In the middle of a file, the next section's own comment stays.
+        let base = "[a]\nx = 1\n\n# Tiling.\n[simple-tile]\nbutton_move = <super> BTN_LEFT\n\n# B.\n[b]\ny = 2\n";
+        assert_eq!(without_section(base, SIMPLE_TILE), "[a]\nx = 1\n\n# B.\n[b]\ny = 2\n");
+        assert_eq!(without_section(base, "nothing"), base);
     }
 
     /// What the plugin is loaded with: simple-tile.xml's option names as
@@ -814,7 +894,11 @@ mod tests {
         let mut follower = Regenerate::new(base, store.clone(), out.clone()).with_windows(Box::new(seen.clone()));
         let choose = |preset: Preset| {
             store
-                .change(|settings| settings.set_area(crate::mode::AREA, &Mode { preset: Some(preset) }).expect("set"))
+                .change(|settings| {
+                    settings
+                        .set_area(crate::mode::AREA, &Mode { preset: Some(preset), offer_tiled: true })
+                        .expect("set")
+                })
                 .expect("write settings");
         };
 
@@ -897,7 +981,7 @@ mod tests {
         let mut follower = Regenerate::new(base.clone(), store.clone(), out.clone());
 
         assert!(follower.now().expect("first"), "the file is made at the start");
-        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{BASE}"));
+        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{}", held()));
         assert!(!follower.tick().expect("tick"), "nothing changed");
 
         store.change(|s| s.set(PASSTHROUGH, "core", json!({"zyme_test": "on"}))).expect("write settings");
@@ -924,6 +1008,6 @@ mod tests {
         fs::write(store.file(), "{ nope").expect("broken");
         let out = scratch.0.join("out.ini");
         assert!(regenerate(&base, &store, &out).expect("regenerate"));
-        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{BASE}"));
+        assert_eq!(fs::read_to_string(&out).expect("read"), format!("{HEADER}{}", held()));
     }
 }

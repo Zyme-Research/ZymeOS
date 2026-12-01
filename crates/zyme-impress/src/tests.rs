@@ -450,3 +450,20 @@ fn the_toolset_is_kept_in_the_apps_settings() {
     assert_eq!(crate::toolset(&config), Toolset::Promise);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A round of twelve over loopback, timed ([467]): found by its beacon,
+/// joined at once, dealt, clocked alike on every machine, twelve pictures
+/// handed in and shown to everyone, one player dropping mid-showing and one
+/// joining late into the seat, and the results with every picture on every
+/// machine. `rehearsal::run` checks each of those, and the clock's
+/// tolerance and that the showing never waited out a picture's time.
+#[test]
+fn a_round_of_twelve_over_loopback() {
+    let plan = crate::rehearsal::Plan::new(scratch("twelve"));
+    let ran = crate::rehearsal::run(&plan);
+    crate::rehearsal::clear(&plan);
+    let report = ran.unwrap_or_else(|reason| panic!("the round of twelve failed: {reason}"));
+    assert_eq!((report.players, report.joins.len()), (12, 12));
+    assert!(report.clock_spread <= crate::rehearsal::CLOCK_TOLERANCE, "{report}");
+    println!("{report}");
+}

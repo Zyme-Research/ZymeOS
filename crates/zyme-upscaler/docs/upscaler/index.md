@@ -25,7 +25,7 @@ Each Upscale runs at the settings as they are when it's clicked.
 
 A result over 8192 pixels on a side is very large. Before such a run, Upscaler says which pictures, how big they will be and roughly how long they will take, and asks before it goes on.
 
-The status line names the engine. Upscaler runs on ONNX Runtime, which Zyme OS ships. Where that library is missing it runs on its own slower engine, tract, and says so: the pictures come out the same.
+The status line names the engine. Upscaler runs on ONNX Runtime, which Zyme OS ships as the `zyme-onnxruntime` package. If that is missing, the status line says Upscaler can't run here, and the panel on the right says why.
 
 The input and output folders are set the way every app's are, in Nodes or from Files.
 

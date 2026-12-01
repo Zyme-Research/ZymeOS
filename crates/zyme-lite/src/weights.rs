@@ -1,18 +1,14 @@
-//! Reading safetensors files into tensors, and fusing the LCM LoRA into the
-//! UNet's.
+//! Reading a safetensors file's f32 tensors: SD 1.5's text encoder, the one
+//! set of weights Zyme Lite still runs itself ([`crate::clip`]).
 //!
-//! *Read, not mapped:* candle's own loader maps the file and copies each
-//! tensor out, so while a model is built both the copies and the mapped
-//! pages count in the process's memory: the UNet alone would peak near
-//! 7 GB. Reading tensor by tensor keeps the peak at the weights themselves.
-//! It also gives the fusion owned tensors to change.
+//! *Read, not mapped,* tensor by tensor in file order, so the peak is the
+//! weights themselves (about 490 MB), dropped once the prompt is encoded.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use candle_core::{DType, Device, Tensor};
 use serde::Deserialize;
 
 use crate::Error;
@@ -24,9 +20,17 @@ struct Entry {
     data_offsets: [u64; 2],
 }
 
-/// The tensors in the safetensors file at `path` whose names `keep`
-/// accepts, as stored (F32, F16 or BF16; anything else is skipped).
-pub(crate) fn read(path: &Path, keep: impl Fn(&str) -> bool) -> Result<HashMap<String, Tensor>, Error> {
+/// One tensor: its shape and its values, row-major.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Weight {
+    pub shape: Vec<usize>,
+    pub values: Vec<f32>,
+}
+
+/// The f32 tensors in the safetensors file at `path` whose names `keep`
+/// accepts. Tensors of any other type (the text encoder's I64
+/// `position_ids`) are skipped.
+pub(crate) fn read(path: &Path, keep: impl Fn(&str) -> bool) -> Result<HashMap<String, Weight>, Error> {
     let io = |e| Error::io(path, e);
     let bad = |reason: String| Error::Weights(format!("{}: {reason}", path.display()));
     let mut file = BufReader::new(File::open(path).map_err(io)?);
@@ -52,74 +56,30 @@ pub(crate) fn read(path: &Path, keep: impl Fn(&str) -> bool) -> Result<HashMap<S
     let mut tensors = HashMap::with_capacity(entries.len());
     let mut buffer = Vec::new();
     for (name, entry) in entries {
-        let dtype = match entry.dtype.as_str() {
-            "F32" => DType::F32,
-            "F16" => DType::F16,
-            "BF16" => DType::BF16,
-            _ => continue,
-        };
+        if entry.dtype != "F32" {
+            continue;
+        }
         let [start, end] = entry.data_offsets;
-        let expected = entry.shape.iter().product::<usize>() * dtype.size_in_bytes();
+        let expected = entry.shape.iter().product::<usize>() * 4;
         if end < start || (end - start) as usize != expected {
             return Err(bad(format!("{name} holds {} bytes for its shape's {expected}", end.saturating_sub(start))));
         }
         file.seek(SeekFrom::Start(data + start)).map_err(io)?;
         buffer.resize(expected, 0);
         file.read_exact(&mut buffer).map_err(io)?;
-        let tensor = Tensor::from_raw_buffer(&buffer, dtype, &entry.shape, &Device::Cpu)?;
-        tensors.insert(name, tensor);
+        let values = buffer.as_chunks::<4>().0.iter().map(|&bytes| f32::from_le_bytes(bytes)).collect();
+        tensors.insert(name, Weight { shape: entry.shape, values });
     }
     Ok(tensors)
 }
 
-/// The LoRA's name for the UNet layer whose weight is `weight`:
-/// kohya's, the layer's path with its dots as underscores
-/// (`down_blocks.0.attentions.0.proj_in.weight` →
-/// `lora_unet_down_blocks_0_attentions_0_proj_in`).
-fn kohya(weight: &str) -> Option<String> {
-    weight.strip_suffix(".weight").map(|layer| format!("lora_unet_{}", layer.replace('.', "_")))
-}
-
-/// Adds the LoRA in `lora` to the UNet's weights in `unet`, layer by layer:
-/// W += (alpha / rank) · up · down, as diffusers' `fuse_lora` does at its
-/// scale of one. Every LoRA layer must find its UNet layer, with a shape
-/// that fits. Returns how many layers were fused.
-pub(crate) fn fuse_lora(unet: &mut HashMap<String, Tensor>, lora: &HashMap<String, Tensor>) -> Result<usize, Error> {
-    let by_kohya: HashMap<String, String> =
-        unet.keys().filter_map(|name| kohya(name).map(|kohya| (kohya, name.clone()))).collect();
-    let layers: Vec<&str> = lora.keys().filter_map(|key| key.strip_suffix(".lora_down.weight")).collect();
-    let part = |layer: &str, part: &str| {
-        lora.get(&format!("{layer}.{part}")).ok_or_else(|| Error::Weights(format!("the LoRA's {layer} has no {part}")))
-    };
-    for &layer in &layers {
-        let name =
-            by_kohya.get(layer).ok_or_else(|| Error::Weights(format!("the LoRA's {layer} matches no UNet layer")))?;
-        let down = part(layer, "lora_down.weight")?.to_dtype(DType::F32)?;
-        let up = part(layer, "lora_up.weight")?.to_dtype(DType::F32)?;
-        let rank = down.dim(0)?;
-        let alpha = part(layer, "alpha")?.to_dtype(DType::F32)?.to_scalar::<f32>()?;
-        let weight = &unet[name];
-        let delta = up.flatten_from(1)?.matmul(&down.flatten_from(1)?)?;
-        if delta.elem_count() != weight.elem_count() || delta.dim(0)? != weight.dim(0)? {
-            return Err(Error::Weights(format!(
-                "the LoRA's {layer} is {:?}, its UNet layer {:?}",
-                delta.dims(),
-                weight.dims()
-            )));
-        }
-        let fused = (weight + (delta.reshape(weight.shape())? * f64::from(alpha / rank as f32))?)?;
-        unet.insert(name.clone(), fused);
-    }
-    Ok(layers.len())
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
     /// A safetensors file of `tensors` (name, dtype name, shape, bytes).
-    fn file(name: &str, tensors: &[(&str, &str, Vec<usize>, Vec<u8>)]) -> std::path::PathBuf {
+    pub(crate) fn file(name: &str, tensors: &[(&str, &str, Vec<usize>, Vec<u8>)]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("zyme-lite-{name}-{}.safetensors", std::process::id()));
         let mut header = serde_json::Map::new();
         header.insert("__metadata__".into(), serde_json::json!({"format": "pt"}));
@@ -142,7 +102,7 @@ mod tests {
         path
     }
 
-    fn f32s(values: &[f32]) -> Vec<u8> {
+    pub(crate) fn f32s(values: &[f32]) -> Vec<u8> {
         values.iter().flat_map(|value| value.to_le_bytes()).collect()
     }
 
@@ -159,7 +119,7 @@ mod tests {
         let tensors = read(&path, |name| name != "b.weight")?;
         let _ = std::fs::remove_file(&path);
         assert_eq!(tensors.len(), 1, "b was left out, and the I64 skipped");
-        assert_eq!(tensors["a.weight"].to_vec2::<f32>()?, vec![vec![1.0, 2.0], vec![3.0, 4.0]]);
+        assert_eq!(tensors["a.weight"], Weight { shape: vec![2, 2], values: vec![1.0, 2.0, 3.0, 4.0] });
         Ok(())
     }
 
@@ -169,49 +129,5 @@ mod tests {
         let result = read(&path, |_| true);
         let _ = std::fs::remove_file(&path);
         assert!(matches!(result, Err(Error::Weights(_))));
-    }
-
-    #[test]
-    fn names_layers_as_kohya() {
-        assert_eq!(
-            kohya("down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_out.0.weight").as_deref(),
-            Some("lora_unet_down_blocks_0_attentions_0_transformer_blocks_0_attn1_to_out_0")
-        );
-        assert_eq!(kohya("conv_in.bias"), None);
-    }
-
-    #[test]
-    fn fuses_up_times_down_scaled_by_alpha_over_rank() -> Result<(), Error> {
-        let device = Device::Cpu;
-        // A 2 × 3 linear layer and a rank-1 LoRA with alpha 2: scale 2.
-        let mut unet = HashMap::from([
-            ("mid.proj.weight".to_owned(), Tensor::zeros((2, 3), DType::F32, &device)?),
-            ("mid.proj.bias".to_owned(), Tensor::ones(2, DType::F32, &device)?),
-        ]);
-        let lora = HashMap::from([
-            (
-                "lora_unet_mid_proj.lora_down.weight".to_owned(),
-                Tensor::new(&[[1.0f32, 2.0, 3.0]], &device)?.to_dtype(DType::F16)?,
-            ),
-            ("lora_unet_mid_proj.lora_up.weight".to_owned(), Tensor::new(&[[1.0f32], [-1.0]], &device)?),
-            ("lora_unet_mid_proj.alpha".to_owned(), Tensor::new(2.0f32, &device)?),
-        ]);
-        assert_eq!(fuse_lora(&mut unet, &lora)?, 1);
-        assert_eq!(unet["mid.proj.weight"].to_vec2::<f32>()?, vec![vec![2.0, 4.0, 6.0], vec![-2.0, -4.0, -6.0]]);
-        assert_eq!(unet["mid.proj.bias"].to_vec1::<f32>()?, vec![1.0, 1.0]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_lora_layer_with_no_unet_layer_is_an_error() -> Result<(), Error> {
-        let device = Device::Cpu;
-        let mut unet = HashMap::from([("a.weight".to_owned(), Tensor::zeros((1, 1), DType::F32, &device)?)]);
-        let lora = HashMap::from([
-            ("lora_unet_b.lora_down.weight".to_owned(), Tensor::ones((1, 1), DType::F32, &device)?),
-            ("lora_unet_b.lora_up.weight".to_owned(), Tensor::ones((1, 1), DType::F32, &device)?),
-            ("lora_unet_b.alpha".to_owned(), Tensor::new(1.0f32, &device)?),
-        ]);
-        assert!(matches!(fuse_lora(&mut unet, &lora), Err(Error::Weights(_))));
-        Ok(())
     }
 }

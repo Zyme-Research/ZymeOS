@@ -132,6 +132,6 @@ pub use outline::{Finish, Lasso, Marquee, Shape, Trace};
 pub use piece::{Arrange, Merge};
 pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
-pub use shapes::{Placement, Primitive, Stencil};
+pub use shapes::{Framing, Placement, Primitive, Stencil};
 pub use tool::{Budget, Kind, Tool, Unlimited};
 pub use view::{Shown, Sight};

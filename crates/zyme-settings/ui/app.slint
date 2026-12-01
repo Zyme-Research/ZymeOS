@@ -115,6 +115,14 @@ export struct LayoutRow {
 
 // A time zone in the Date & Time page's list: its ID (`America/New_York`),
 // its city in words ("New York"), and whether it's the zone now.
+// A package an update changes, as the Updates page lists it: its name, its
+// versions ("1.0 → 1.1", "new, 2.0", "3.1, removed") and its download.
+export struct UpdateRow {
+    package: string,
+    versions: string,
+    size: string,
+}
+
 export struct ZoneRow {
     id: string,
     city: string,
@@ -987,13 +995,15 @@ export component App inherits AppWindow {
     // Windows & keys: the binds; the one waiting for a combo ("" for none);
     // why a combo was refused or what to know about one taken; whether any
     // bind is off the base's; where new windows open ("center", "cascade");
-    // the mode ("floating", "tiled", [355]).
+    // the mode ("floating", "tiled", [355]) and whether Tiled is offered at
+    // all (off for 1.0, [466]: no MODE row then).
     in property <[BindRow]> binds;
     in property <string> capturing;
     in property <string> keys-notice;
     in property <bool> keys-changed;
     in property <string> placement: "center";
     in property <string> mode: "floating";
+    in property <bool> tiled-offered: false;
 
     callback keys-capture(id: string);
     callback keys-cancel();
@@ -1019,6 +1029,33 @@ export component App inherits AppWindow {
     callback gallery-folder-accepted(text: string);
     callback gallery-quality-chosen(name: string);
     callback gallery-probed(level: string, adapter: string);
+
+    // Updates ([464]): the installed Zyme OS; the line saying where things
+    // stand; why the last run failed, in words and in apt's own lines; the
+    // changes a check found; while updating, the progress and apt's latest
+    // lines; what needs a restart ("" for nothing) and whether Restart was
+    // pressed once; and the sheet shown when the window is closed mid-update.
+    in property <string> updates-version: "…";
+    in property <string> updates-headline;
+    in property <string> updates-failure;
+    in property <string> updates-detail;
+    in property <[UpdateRow]> updates-changes;
+    in property <bool> updates-busy;
+    in property <bool> updates-updating;
+    in property <bool> updates-can-update;
+    in property <float> updates-percent;
+    in property <string> updates-log;
+    in property <string> updates-restart;
+    in property <bool> updates-confirming-restart;
+    in property <bool> updates-closing;
+    callback updates-ready();
+    callback updates-check();
+    callback updates-update();
+    callback updates-restart-ask();
+    callback updates-restart-now();
+    callback updates-not-yet();
+    callback updates-keep-open();
+    callback updates-close-when-done();
 
     function open-display-menu(kind: string, x: length, y: length) {
         root.display-menu-kind = kind;
@@ -1061,7 +1098,7 @@ export component App inherits AppWindow {
             // 120px: the theme row and no more ([221]).
             alignment: root.areas[root.current].id == "input" || root.areas[root.current].id == "keys"
                 || root.areas[root.current].id == "datetime" || root.areas[root.current].id == "bluetooth"
-                || root.areas[root.current].id == "background"
+                || root.areas[root.current].id == "background" || root.areas[root.current].id == "updates"
                 ? LayoutAlignment.stretch : LayoutAlignment.start;
 
             if root.areas[root.current].id == "displays": VerticalLayout {
@@ -2138,7 +2175,9 @@ export component App inherits AppWindow {
                         Label { text: "WINDOWS"; height: 22px; }
                         // Whether windows tile ([355]): Wayfire's simple-tile
                         // on or off, the open windows following at once.
-                        ControlRow {
+                        // Held back from 1.0 ([466]): shown only while
+                        // settings.json's "mode" offers Tiled.
+                        if root.tiled-offered: ControlRow {
                             label: "MODE";
                             HorizontalLayout {
                                 spacing: 4px;
@@ -2221,6 +2260,165 @@ export component App inherits AppWindow {
                 }
             }
 
+            // Updates ([464]): the version, Check for updates, and what a
+            // check found; nothing is checked until the button is pressed.
+            // The changes take what's left of the column and scroll.
+            if root.areas[root.current].id == "updates": VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Label { text: "UPDATES"; height: 22px; }
+                Rectangle { height: Theme.hairline; background: Theme.line; }
+                Rectangle { height: 8px; }
+
+                ControlRow {
+                    label: "ZYME OS";
+                    Text {
+                        text: root.updates-version;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-sm;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 80px;
+                    }
+                }
+                ControlRow {
+                    label: "";
+                    HorizontalLayout {
+                        spacing: 4px;
+                        ZButton {
+                            text: "Check for updates";
+                            enabled: !root.updates-busy;
+                            clicked => { root.updates-check(); }
+                        }
+                        if root.updates-can-update: ZButton {
+                            text: "Update now";
+                            primary: true;
+                            clicked => { root.updates-update(); }
+                        }
+                    }
+                }
+
+                if root.updates-headline != "": Text {
+                    min-height: 22px;
+                    text: root.updates-headline;
+                    font-size: Theme.text-base;
+                    color: root.updates-busy ? Theme.muted : Theme.ink;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.updates-updating: Rectangle {
+                    height: 4px;
+                    background: Theme.line;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.updates-percent, 0, 1);
+                        background: Theme.ink;
+                    }
+                }
+                if root.updates-updating && root.updates-log != "": Text {
+                    text: root.updates-log;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    overflow: elide;
+                    min-width: 80px;
+                }
+
+                if root.updates-failure != "": Text {
+                    text: root.updates-failure;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+                if root.updates-detail != "": Text {
+                    text: root.updates-detail;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    color: Theme.muted;
+                    wrap: char-wrap;
+                }
+
+                if root.updates-restart != "": Text {
+                    text: root.updates-restart;
+                    font-size: Theme.text-base;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+                if root.updates-restart != "" && !root.updates-confirming-restart: HorizontalLayout {
+                    alignment: start;
+                    ZButton {
+                        text: "Restart…";
+                        enabled: !root.updates-busy;
+                        clicked => { root.updates-restart-ask(); }
+                    }
+                }
+                if root.updates-confirming-restart: Text {
+                    text: "Open apps close without asking to save their work. Restart now?";
+                    font-size: Theme.text-sm;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                if root.updates-confirming-restart: HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    ZButton {
+                        text: "Restart now";
+                        primary: true;
+                        clicked => { root.updates-restart-now(); }
+                    }
+                    ZButton {
+                        text: "Not yet";
+                        clicked => { root.updates-not-yet(); }
+                    }
+                }
+
+                // What will change, a row a package.
+                if !root.updates-updating && root.updates-changes.length > 0: Rectangle { height: 8px; }
+                if !root.updates-updating && root.updates-changes.length > 0: update-list := Flickable {
+                    vertical-stretch: 1;
+                    min-height: 2 * Theme.control;
+                    preferred-height: 2 * Theme.control;
+                    content-height: root.updates-changes.length * Theme.control;
+                    VerticalLayout {
+                        alignment: start;
+                        for change in root.updates-changes: HorizontalLayout {
+                            height: Theme.control;
+                            spacing: 12px;
+                            Text {
+                                width: 180px;
+                                text: change.package;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 60px;
+                                text: change.versions;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 72px;
+                                text: change.size;
+                                font-size: Theme.text-sm;
+                                color: Theme.muted;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                // Nothing to list: the rest of the column stays empty.
+                if root.updates-updating || root.updates-changes.length == 0: Rectangle { vertical-stretch: 1; }
+            }
+
             if root.areas[root.current].id == "about": VerticalLayout {
                 spacing: 12px;
                 Label { text: "ABOUT"; }
@@ -2273,6 +2471,55 @@ export component App inherits AppWindow {
                 root.theme-colour-chosen(hex);
             } else {
                 root.background-colour-chosen(hex);
+            }
+        }
+    }
+
+    // Closing mid-update ([464]): the window stays, and says why. Modal: a
+    // press outside does nothing.
+    if root.updates-closing: TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        scroll-event(event) => { accept }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: max(52px, (parent.height - self.height) / 2);
+            width: 360px;
+            height: closing-sheet.preferred-height;
+            background: Theme.ground;
+            border-width: Theme.hairline;
+            border-color: Theme.edge;
+            border-radius: Theme.corner;
+            drop-shadow-blur: Theme.sheet-shadow;
+            drop-shadow-color: Theme.sheet-shadow-color;
+            TouchArea { }
+            closing-sheet := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Label { text: "UPDATING"; height: 22px; }
+                Rectangle { height: Theme.hairline; background: Theme.edge; }
+                Text {
+                    text: "Zyme OS is being updated. Closing Settings now would stop the update half way, so it stays open until the update is over.";
+                    wrap: word-wrap;
+                    font-size: Theme.text-sm;
+                    color: Theme.ink;
+                }
+                Rectangle { height: Theme.hairline; background: Theme.edge; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ZButton {
+                        text: "Keep open";
+                        clicked => { root.updates-keep-open(); }
+                    }
+                    ZButton {
+                        text: "Close when done";
+                        primary: true;
+                        clicked => { root.updates-close-when-done(); }
+                    }
+                }
             }
         }
     }

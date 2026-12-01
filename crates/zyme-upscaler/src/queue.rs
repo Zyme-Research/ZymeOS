@@ -22,7 +22,7 @@ use image::imageops::{self, FilterType};
 use image::{Rgba, RgbaImage};
 use zyme_io::{AppIo, Draw};
 use zyme_upscaler::tile::{LARGE, result_size};
-use zyme_upscaler::{Engine, Scale, Upscaler};
+use zyme_upscaler::{Scale, Upscaler};
 
 use crate::run;
 
@@ -40,11 +40,11 @@ pub const DETAIL: u32 = 240;
 /// machine's memory) and three fixed ones.
 pub const TILES: [Option<u32>; 4] = [None, Some(128), Some(256), Some(512)];
 
-/// Rough seconds a megapixel of input takes, on each engine: the model runs
+/// Rough seconds a megapixel of input takes on ONNX Runtime: the model runs
 /// at 4× whatever the scale, so 2× costs what 4× does. From §6's figures
-/// (a Ryzen 9 3900X at 4 threads: 1024 × 1040 in 19.7 s on ONNX Runtime,
-/// 39–40 s on tract; 2048² in 52 s and 114 s), rounded up for a laptop.
-const SECONDS_PER_MEGAPIXEL: [(Engine, f64); 2] = [(Engine::Ort, 20.0), (Engine::Tract, 40.0)];
+/// (a Ryzen 9 3900X at 4 threads: 1024 × 1040 in 19.7 s; 2048² in 52 s),
+/// rounded up for a laptop.
+const SECONDS_PER_MEGAPIXEL: f64 = 20.0;
 
 /// The grey a result's transparent parts are shown over.
 const GROUND: [u8; 3] = [0x7a, 0x7a, 0x7a];
@@ -109,9 +109,18 @@ pub struct Finished {
     pub preview: RgbaImage,
 }
 
-/// The engine the worker loaded, and why ONNX Runtime isn't it if it fell
-/// back; or why the model couldn't be loaded.
-pub type Loaded = Result<(Engine, Option<String>), String>;
+/// Why the worker couldn't load the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unloaded {
+    /// ONNX Runtime can't be loaded here: the Upscaler can't run, and says
+    /// why in full.
+    NoRuntime(String),
+    /// The model itself couldn't load (missing, or not the file pinned).
+    Model(String),
+}
+
+/// Whether the worker loaded the model, on ONNX Runtime, or why not.
+pub type Loaded = Result<(), Unloaded>;
 
 /// What the threads say.
 #[derive(Debug)]
@@ -190,11 +199,10 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
     image::image_dimensions(path).ok()
 }
 
-/// Rough seconds `engine` takes on a `width` × `height` picture.
-pub fn estimate(width: u32, height: u32, engine: Engine) -> u64 {
-    let per = SECONDS_PER_MEGAPIXEL.iter().find(|(e, _)| *e == engine).map_or(40.0, |(_, per)| *per);
+/// Rough seconds a `width` × `height` picture takes.
+pub fn estimate(width: u32, height: u32) -> u64 {
     let megapixels = f64::from(width) * f64::from(height) / 1e6;
-    (megapixels * per).ceil() as u64
+    (megapixels * SECONDS_PER_MEGAPIXEL).ceil() as u64
 }
 
 /// `seconds` as a rough time: "about 40 s", "about 3 min", "about 1 h 20 min".
@@ -245,15 +253,15 @@ pub fn work(
     jobs: &Receiver<Job>,
     current: &AtomicU64,
     denoise: f32,
-    open: impl Fn(f32) -> Result<Upscaler, String>,
+    open: impl Fn(f32) -> Result<Upscaler, zyme_upscaler::Error>,
     send: impl Fn(Event),
 ) {
     let load = |denoise: f32| {
-        let opened = open(denoise);
-        send(Event::Engine(match &opened {
-            Ok(upscaler) => Ok((upscaler.engine(), upscaler.fell_back().map(str::to_owned))),
-            Err(e) => Err(e.clone()),
-        }));
+        let opened = open(denoise).map_err(|e| match e {
+            zyme_upscaler::Error::Unavailable(_) => Unloaded::NoRuntime(e.to_string()),
+            e => Unloaded::Model(e.to_string()),
+        });
+        send(Event::Engine(opened.as_ref().map(drop).map_err(Clone::clone)));
         opened
     };
     let mut loaded = (denoise, load(denoise));
@@ -267,7 +275,7 @@ pub fn work(
         send(Event::Started { batch: job.batch, id: job.id });
         let result = match &loaded.1 {
             Ok(upscaler) => process(upscaler, &job),
-            Err(e) => Err(e.clone()),
+            Err(Unloaded::NoRuntime(why) | Unloaded::Model(why)) => Err(why.clone()),
         };
         send(Event::Done { batch: job.batch, id: job.id, result });
     }
@@ -438,8 +446,8 @@ impl Queue {
     pub fn heard(&mut self, event: Event) {
         match event {
             Event::Engine(loaded) => {
-                if let Err(e) = &loaded {
-                    eprintln!("zyme-upscaler: {e}");
+                if let Err(Unloaded::NoRuntime(why) | Unloaded::Model(why)) = &loaded {
+                    eprintln!("zyme-upscaler: {why}");
                 }
                 self.engine = Some(loaded);
             }
@@ -529,28 +537,17 @@ impl Queue {
         self.waiting() > 0 && self.warning.is_none()
     }
 
-    /// The engine whose speed the rough time is from: the loaded one, or
-    /// ONNX Runtime's until it's known.
-    fn engine_for_estimate(&self) -> Engine {
-        match &self.engine {
-            Some(Ok((engine, _))) => *engine,
-            _ => Engine::Ort,
-        }
-    }
-
     /// The waiting pictures whose result would be over [`LARGE`] on a side
     /// at the scale chosen: each one's name, the result's size and a rough
     /// time.
     pub fn large(&self) -> Vec<(String, (u32, u32), u64)> {
-        let engine = self.engine_for_estimate();
         self.items
             .iter()
             .filter(|item| item.state == State::Waiting)
             .filter_map(|item| {
                 let (width, height) = item.size.or_else(|| dimensions(&item.path))?;
                 let result = result_size(width, height, self.scale);
-                (result.0 > LARGE || result.1 > LARGE)
-                    .then(|| (item.name.clone(), result, estimate(width, height, engine)))
+                (result.0 > LARGE || result.1 > LARGE).then(|| (item.name.clone(), result, estimate(width, height)))
             })
             .collect()
     }
@@ -694,28 +691,24 @@ impl Queue {
         self.status = String::new();
     }
 
-    /// The engine as the status line names it.
+    /// The engine as the status line names it: where ONNX Runtime can't be
+    /// loaded, plainly that the Upscaler can't run here (principle 10).
     pub fn engine_line(&self) -> String {
         match &self.engine {
             None => "loading the model…".to_owned(),
-            Some(Ok((Engine::Ort, _))) => "on ONNX Runtime".to_owned(),
-            Some(Ok((Engine::Tract, Some(_)))) => "on tract (slower)".to_owned(),
-            Some(Ok((Engine::Tract, None))) => "on tract".to_owned(),
-            Some(Err(_)) => "the model couldn't load".to_owned(),
+            Some(Ok(())) => "on ONNX Runtime".to_owned(),
+            Some(Err(Unloaded::NoRuntime(_))) => "can't run here: ONNX Runtime isn't installed".to_owned(),
+            Some(Err(Unloaded::Model(_))) => "the model couldn't load".to_owned(),
         }
     }
 
-    /// The engine said in full, under ENGINE: why it's tract, if it fell
-    /// back, or why the model couldn't load.
+    /// The engine said in full, under ENGINE: ONNX Runtime, or why it or
+    /// the model couldn't load.
     pub fn engine_note(&self) -> String {
         match &self.engine {
             None => "The model is loading.".to_owned(),
-            Some(Ok((Engine::Ort, _))) => "ONNX Runtime, the suite's shared copy (zyme-onnxruntime).".to_owned(),
-            Some(Ok((Engine::Tract, Some(why)))) => {
-                format!("tract, not ONNX Runtime: slower, the same pictures. {why}")
-            }
-            Some(Ok((Engine::Tract, None))) => "tract.".to_owned(),
-            Some(Err(e)) => e.clone(),
+            Some(Ok(())) => "ONNX Runtime, the suite's shared copy (zyme-onnxruntime).".to_owned(),
+            Some(Err(Unloaded::NoRuntime(why) | Unloaded::Model(why))) => why.clone(),
         }
     }
 }

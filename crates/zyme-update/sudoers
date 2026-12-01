@@ -1,0 +1,4 @@
+# zyme-update (core/distro.md, "Updates"): whoever may already use sudo runs
+# these four command lines, and only these, as root without a password. The
+# program takes nothing else, so the one thing this lets anyone do is update.
+%sudo ALL=(root) NOPASSWD: /usr/sbin/zyme-update check, /usr/sbin/zyme-update check --json, /usr/sbin/zyme-update apply, /usr/sbin/zyme-update apply --json

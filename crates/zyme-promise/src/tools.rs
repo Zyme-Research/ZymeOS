@@ -11,6 +11,10 @@
 //! Shape ([225]) is Z's Shape on U ([88]), last on the bar as on Z's: a
 //! primitive or a `.zb` placed and committed to the selection, a cookie
 //! cutter for Select's Delete and Cut.
+//!
+//! Gwarp, Smieer and Dust are Deck's names, on G, S and D, as in Z ([470]):
+//! only what's shown changed, so `id` (and `promise.json`) keeps `warp`,
+//! `smudge` and `noise`.
 
 use zyme_canvas::Kind;
 use zyme_canvas::select::{self, Member};
@@ -79,10 +83,10 @@ impl Tool {
         match self {
             Tool::Move => "Move",
             Tool::Blur => "Blur",
-            Tool::Noise => "Noise",
+            Tool::Noise => "Dust",
             Tool::Erase => "Erase",
-            Tool::Smudge => "Smudge",
-            Tool::Warp => "Warp",
+            Tool::Smudge => "Smieer",
+            Tool::Warp => "Gwarp",
             Tool::Select(_) => "Select",
             Tool::Shape => "Shape",
         }
@@ -93,13 +97,19 @@ impl Tool {
         match self {
             Tool::Move => "V",
             Tool::Blur => "B",
-            Tool::Noise => "N",
+            Tool::Noise => "D",
             Tool::Erase => "E",
             Tool::Smudge => "S",
-            Tool::Warp => "W",
+            Tool::Warp => "G",
             Tool::Select(_) => "Q",
             Tool::Shape => "U",
         }
+    }
+
+    /// Its hover tip on the bar, its name and its key: "Gwarp — G",
+    /// "Blur — B" ([473]: no plain word beside a name Deck gave).
+    pub fn hint(self) -> String {
+        format!("{} — {}", self.name(), self.key())
     }
 
     /// Its slot's place in `ALL`, which `from_index` reads back: how the
@@ -126,9 +136,16 @@ impl Tool {
     }
 
     /// Its documentation entry ([265]): `promise/blur`, a page in
-    /// `docs/promise/`. Select's one page covers every kind.
+    /// `docs/promise/`, named as the tool is on screen (`promise/gwarp`,
+    /// [470]), not by `id`. Select's one page covers every kind.
     pub fn docs(self) -> String {
-        format!("{}/{}", crate::SLUG, self.id())
+        let page = match self {
+            Tool::Noise => "dust",
+            Tool::Smudge => "smieer",
+            Tool::Warp => "gwarp",
+            tool => tool.id(),
+        };
+        format!("{}/{page}", crate::SLUG)
     }
 
     /// The tool stored as `id`, if there still is one.
@@ -188,5 +205,22 @@ mod tests {
         assert_eq!((Tool::Shape.key(), Tool::Shape.id(), Tool::Shape.kind()), ("U", "shape", Kind::Shape));
         assert_eq!(Tool::from_id("shape"), Some(Tool::Shape));
         assert_eq!(Tool::from_index(Tool::Shape.index()), Some(Tool::Shape));
+    }
+
+    /// [470]: Deck's names and keys on screen, the hover tip the name and
+    /// key alone ([473]), the docs page by the new name, and the stored
+    /// names unchanged.
+    #[test]
+    fn gwarp_smieer_and_dust_keep_their_stored_names() {
+        for (tool, name, key, stored, page) in [
+            (Tool::Warp, "Gwarp", "G", "warp", "promise/gwarp"),
+            (Tool::Smudge, "Smieer", "S", "smudge", "promise/smieer"),
+            (Tool::Noise, "Dust", "D", "noise", "promise/dust"),
+        ] {
+            assert_eq!((tool.name(), tool.key(), tool.id(), tool.docs().as_str()), (name, key, stored, page));
+            assert_eq!(Tool::from_id(stored), Some(tool));
+        }
+        assert_eq!(Tool::Warp.hint(), "Gwarp — G");
+        assert_eq!(Tool::Blur.hint(), "Blur — B");
     }
 }

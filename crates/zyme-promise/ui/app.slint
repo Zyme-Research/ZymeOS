@@ -58,13 +58,15 @@ export { ToolbarRow, ShapeTile, SizePreset, ZBrush }
 // A tool on the bar: its place in `Tool::ALL` (how a click names it,
 // wherever it sits on the bar), its name and key, whether it's in hand,
 // and its documentation entry ([265], `promise/blur`), which its
-// right-click offers.
+// right-click offers. `hint` is its hover tip: name and key
+// ("Gwarp — G", [473]).
 export struct ToolButton {
     index: int,
     name: string,
     key: string,
     active: bool,
     docs: string,
+    hint: string,
 }
 
 component Label inherits Text {
@@ -753,7 +755,7 @@ export component App inherits AppWindow {
                             root.hover-name = "";
                             docs-menu.open(tool.docs, x, y);
                         }
-                        changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
+                        changed hovered => { root.hover(self.hovered, tool.hint, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
                 VRule { }
@@ -1153,7 +1155,7 @@ export component App inherits AppWindow {
                     title: "Image",
                     items: [
                         { id: "image.blur", label: "Blur…", enabled: root.can-import },
-                        { id: "image.noise", label: "Noise…", enabled: root.can-import },
+                        { id: "image.noise", label: "Dust…", enabled: root.can-import },
                         { id: "image.hsv", label: "Hue/Saturation…", enabled: root.can-import },
                     ],
                 },

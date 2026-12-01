@@ -10,9 +10,11 @@ Zyme Lite needs its models, which aren't part of Zyme OS. The first time it open
 
 The models come under their own licences: SD 1.5's CreativeML Open RAIL-M, the LCM LoRA's CreativeML Open RAIL++-M and TAESD's MIT. The prompt has a button for each, to read it before you download.
 
-If the files are already there (fetched earlier with `zyme-lite --fetch --engine ort`, or copied in by hand), Zyme Lite checks them and goes straight to its window.
+If the files are already there (fetched earlier with `zyme-lite --fetch`, or copied in by hand), Zyme Lite checks them and goes straight to its window.
 
-If the release that holds the files can't be reached, Zyme Lite says so and offers its other engine, candle: about three times slower, with its own 4.4 GB from Hugging Face. It never switches by itself.
+If the release that holds the files can't be reached, Zyme Lite says so: try again later.
+
+Zyme Lite runs its models on ONNX Runtime, which Zyme OS ships as the `zyme-onnxruntime` package. If that is missing, Zyme Lite says it can't run here and why, and Start stays off until it is installed.
 
 ## Using it
 
@@ -32,11 +34,11 @@ The input and output folders are set the way every app's are, in Nodes or from F
 Zyme Lite also blends without a window:
 
 ```
-zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--engine candle|ort] [--threads <n>]
-zyme-lite --fetch [--engine candle|ort]
+zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--threads <n>]
+zyme-lite --fetch
 ```
 
-`--run` writes one picture and prints its path; given a folder, it draws two from it. `--fetch` downloads the models without opening the window. [Command line](shell/command-line) shows how the tools chain together.
+`--run` writes one picture and prints its path; given a folder, it draws two from it. Without ONNX Runtime it says why and stops. `--fetch` downloads the models without opening the window. [Command line](shell/command-line) shows how the tools chain together.
 
 ## Keys
 

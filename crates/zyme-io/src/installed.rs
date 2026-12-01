@@ -14,8 +14,10 @@
 //! What an app needs from the machine is declared the same way ([`Needs`],
 //! read by Hello through [`apps`]): `X-Zyme-Wants-GPU=true` and
 //! `X-Zyme-Wants-RAM=8` say what it runs slowly without, `X-Zyme-Needs-GPU`
-//! and `X-Zyme-Needs-RAM` what it won't run without. RAM is in GB. An app
-//! that declares nothing needs nothing.
+//! and `X-Zyme-Needs-RAM` what it won't run without. RAM is in GB.
+//! `X-Zyme-Needs-Network=true` says its core feature can't start until it
+//! has fetched something once ([474]). An app that declares nothing needs
+//! nothing.
 //!
 //! An app with a drawn icon names it the same way ([`ICON_KEY`],
 //! `X-Zyme-Icon=z`), which the shell reads.
@@ -40,6 +42,9 @@ pub const NEEDS_GPU_KEY: &str = "X-Zyme-Needs-GPU";
 pub const WANTS_RAM_KEY: &str = "X-Zyme-Wants-RAM";
 /// The key an app names the RAM it won't run below with, in GB.
 pub const NEEDS_RAM_KEY: &str = "X-Zyme-Needs-RAM";
+/// The key an app says its core feature needs the network once to set up
+/// with (`true`): a model it downloads before it can do anything ([474]).
+pub const NEEDS_NETWORK_KEY: &str = "X-Zyme-Needs-Network";
 
 /// Every `.desktop` file the session can see, as (id, contents): the id is
 /// the file name without its extension, and the file in the earliest
@@ -174,6 +179,8 @@ pub struct Needs {
     pub wants_ram: Option<f64>,
     /// The RAM it won't run below, in GB.
     pub needs_ram: Option<f64>,
+    /// Its core feature needs the network once, to fetch what it runs on.
+    pub network: bool,
 }
 
 /// An installed Zyme app: one the start menu lists.
@@ -209,6 +216,7 @@ pub fn app(id: &str, text: &str) -> Option<App> {
             (NEEDS_GPU_KEY, value) => needs_gpu = value == "true",
             (WANTS_RAM_KEY, value) => needs.wants_ram = gb(value),
             (NEEDS_RAM_KEY, value) => needs.needs_ram = gb(value),
+            (NEEDS_NETWORK_KEY, value) => needs.network = value == "true",
             ("NoDisplay" | "Hidden", "true") => return None,
             _ => {}
         }
@@ -238,14 +246,14 @@ mod tests {
     #[test]
     fn an_app_declares_what_it_needs_from_the_machine() {
         let z = entry("Z", "X-Zyme-Wants-RAM=8\nX-Zyme-Needs-RAM=2\n");
-        let needs = Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0) };
+        let needs = Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0), network: false };
         assert_eq!(app("zyme-z", &z), Some(App { id: "zyme-z".into(), name: "Z".into(), needs }));
         let gallery = entry("Gallery", "X-Zyme-Wants-GPU=true\n");
         assert_eq!(app("zyme-gallery", &gallery).map(|app| app.needs.gpu), Some(Lean::Wants));
         // Needs outranks wants; a decimal is read; nonsense is nothing declared.
         let both =
             entry("B", "X-Zyme-Wants-GPU=true\nX-Zyme-Needs-GPU=true\nX-Zyme-Wants-RAM=1.5\nX-Zyme-Needs-RAM=lots\n");
-        let needs = Needs { gpu: Lean::Needs, wants_ram: Some(1.5), needs_ram: None };
+        let needs = Needs { gpu: Lean::Needs, wants_ram: Some(1.5), needs_ram: None, network: false };
         assert_eq!(app("b", &both).map(|app| app.needs), Some(needs));
         // In another group, it doesn't count.
         let other = entry("O", "[Desktop Action new]\nX-Zyme-Needs-GPU=true\n");
@@ -270,10 +278,14 @@ mod tests {
             let text = fs::read_to_string(&path).unwrap_or_else(|_| panic!("{} reads", path.display()));
             app(slug, &text).unwrap_or_else(|| panic!("{slug} is an app")).needs
         };
-        assert_eq!(needs("gallery"), Needs { gpu: Lean::Wants, wants_ram: None, needs_ram: None });
-        assert_eq!(needs("matte"), Needs { gpu: Lean::No, wants_ram: Some(4.0), needs_ram: Some(2.0) });
-        assert_eq!(needs("z"), Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0) });
-        assert_eq!(needs("promise"), Needs { gpu: Lean::No, wants_ram: Some(4.0), needs_ram: Some(2.0) });
+        assert_eq!(needs("gallery"), Needs { gpu: Lean::Wants, wants_ram: None, needs_ram: None, network: false });
+        assert!(needs("lite").network, "Zyme Lite's engine is a download");
+        assert_eq!(needs("matte"), Needs { gpu: Lean::No, wants_ram: Some(4.0), needs_ram: Some(2.0), network: true });
+        assert_eq!(needs("z"), Needs { gpu: Lean::No, wants_ram: Some(8.0), needs_ram: Some(2.0), network: false });
+        assert_eq!(
+            needs("promise"),
+            Needs { gpu: Lean::No, wants_ram: Some(4.0), needs_ram: Some(2.0), network: false }
+        );
         assert_eq!(needs("hello"), Needs::default());
     }
 

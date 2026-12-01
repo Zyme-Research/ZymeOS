@@ -8,10 +8,10 @@
 //! - **Promise** is Promise's canvas: no undo, no kept poses, brushes
 //!   confined to the selection, a picture in hand over a ground. A picture
 //!   placed commits the one before; Enter commits, Delete throws away, Cut
-//!   lifts into hand, ADJUST bakes at the release, and Blur, Noise and
+//!   lifts into hand, ADJUST bakes at the release, and Blur, Dust and
 //!   Hue/Saturation are applied to the ground once.
 //! - **Minimal** is the building of [279] (Move, Erase, the layer order,
-//!   delete, undo, redo) with Blur, Smudge, a Select of three kinds that
+//!   delete, undo, redo) with Blur, Smieer, a Select of three kinds that
 //!   cuts and deletes, and Adjust.
 //!
 //! A mode's canvas is built with that mode's tools and switches
@@ -156,16 +156,18 @@ pub fn has(toolset: Toolset, id: &str) -> bool {
     }
 }
 
-/// A tool's name on the bar.
+/// A tool's name on the bar: Z's and Promise's, so Gwarp, Smieer and Dust
+/// are Deck's names on G, S and D ([470], [472]). Only what's shown: the
+/// commands ([`tool_id`]) keep `warp`, `smudge` and `noise`.
 pub fn name(tool: Kind) -> &'static str {
     match tool {
         Kind::Move => "Move",
         Kind::Blur => "Blur",
-        Kind::Noise => "Noise",
+        Kind::Noise => "Dust",
         Kind::Erase => "Erase",
         Kind::Brush => "Brush",
-        Kind::Smudge => "Smudge",
-        Kind::Warp => "Warp",
+        Kind::Smudge => "Smieer",
+        Kind::Warp => "Gwarp",
         Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Select",
         Kind::Shape => "Shape",
     }
@@ -176,14 +178,20 @@ pub fn key(tool: Kind) -> &'static str {
     match tool {
         Kind::Move => "V",
         Kind::Blur => "B",
-        Kind::Noise => "N",
+        Kind::Noise => "D",
         Kind::Erase => "E",
         Kind::Brush => "P",
         Kind::Smudge => "S",
-        Kind::Warp => "W",
+        Kind::Warp => "G",
         Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Q",
         Kind::Shape => "U",
     }
+}
+
+/// A tool's hover hint on the bar, as Z's, its name and its key:
+/// "Gwarp — G", "Blur — B" ([473]).
+pub fn hint(tool: Kind) -> String {
+    format!("{} — {}", name(tool), key(tool))
 }
 
 /// The command that takes `tool` up: Select's kinds share one.
@@ -235,7 +243,7 @@ fn fresh_effect(index: usize) -> Option<Effect> {
     }
 }
 
-/// An effect's settings as dials, in Z's ranges: Blur its Radius, Noise
+/// An effect's settings as dials, in Z's ranges: Blur its Radius, Dust
 /// its Amount and Size, Hue/Saturation its three.
 fn effect_dials(effect: Effect, ids: [&'static str; 3]) -> Vec<Dial> {
     let [a, b, c] = ids;
@@ -296,11 +304,13 @@ fn adjust_with(adjust: Adjust, place: usize, value: f32) -> Adjust {
 }
 
 /// A button: a command by its id, or (with `choices`) a list of them to
-/// pick from.
+/// pick from. `hint` is what the status line says while the pointer is on
+/// it (a tool's, [`hint`]); empty for none.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Button {
     pub id: String,
     pub label: String,
+    pub hint: String,
     pub active: bool,
     pub choices: Vec<Choice>,
 }
@@ -322,6 +332,11 @@ impl Button {
 
     fn lit(mut self, active: bool) -> Button {
         self.active = active;
+        self
+    }
+
+    fn hinted(mut self, hint: String) -> Button {
+        self.hint = hint;
         self
     }
 }
@@ -478,7 +493,7 @@ impl Game {
         placed
     }
 
-    /// A press on the canvas. Promise's Move and Warp act on the picture in
+    /// A press on the canvas. Promise's Move and Gwarp act on the picture in
     /// hand alone, never the ground, and its sheet takes the canvas while
     /// it's open.
     pub fn press(&mut self, x: f32, y: f32, control: bool) {
@@ -1073,7 +1088,8 @@ impl Game {
                 continue;
             }
             let active = tool_id(in_hand) == id;
-            buttons.push(Button::new(id, format!("{}  {}", name(tool), key(tool))).lit(active));
+            let label = format!("{}  {}", name(tool), key(tool));
+            buttons.push(Button::new(id, label).lit(active).hinted(hint(tool)));
         }
         // Undo and Redo under the tools, where the mode has them.
         if has(self.bench.toolset, "edit.undo") {
@@ -1373,7 +1389,7 @@ impl Game {
                     title: "Image",
                     items: vec![
                         Item::new("effect.blur", "Blur…"),
-                        Item::new("effect.noise", "Noise…"),
+                        Item::new("effect.noise", "Dust…"),
                         Item::new("effect.hsv", "Hue/Saturation…"),
                     ],
                 },
@@ -1407,7 +1423,7 @@ impl Game {
                     title: "Layer",
                     items: vec![
                         Item::new("adjustment.blur", "New Blur layer"),
-                        Item::new("adjustment.noise", "New Noise layer"),
+                        Item::new("adjustment.noise", "New Dust layer"),
                         Item::new("adjustment.hsv", "New Hue/Saturation layer"),
                         Item::rule(),
                         Item::new("layer.duplicate", "Duplicate"),
@@ -1730,7 +1746,7 @@ mod tests {
         assert_eq!(game.layer_dials()[0].value, 60.0, "the slider shows it");
         assert!(game.command("edit.undo"));
         assert!(game.canvas.piece.layer().expect("a layer").props.adjust.is_none());
-        // Blur and Smudge are brushes with a size, a softness and a strength.
+        // Blur and Smieer are brushes with a size, a softness and a strength.
         for tool in ["tool.blur", "tool.smudge", "tool.erase"] {
             assert!(game.command(tool));
             let dials: Vec<&str> = game.tool_dials().iter().map(|dial| dial.id).take(3).collect();
@@ -1857,5 +1873,30 @@ mod tests {
         assert!(game.command("tool.erase") && game.dial("spacing", 25.0) && game.dial("scatter", 120.0));
         let settings = game.canvas.settings();
         assert_eq!((settings.spacing, settings.dynamics.scatter), (0.25, 1.2));
+    }
+
+    /// [472]: Z's and Promise's names and keys on the bar ([470]), the
+    /// hover hint the name and key alone ([473]), the commands' ids unchanged.
+    #[test]
+    fn gwarp_smieer_and_dust_as_z_and_promise() {
+        let full = dealt(Toolset::Full).tool_buttons();
+        for (id, label, tip) in [
+            ("tool.warp", "Gwarp  G", "Gwarp — G"),
+            ("tool.smudge", "Smieer  S", "Smieer — S"),
+            ("tool.noise", "Dust  D", "Dust — D"),
+            ("tool.blur", "Blur  B", "Blur — B"),
+        ] {
+            let button = full.iter().find(|button| button.id == id).expect("on Full's bar");
+            assert_eq!((button.label.as_str(), button.hint.as_str()), (label, tip));
+        }
+        // No tool or menu line on screen says the old word.
+        for game in Toolset::ALL.map(dealt) {
+            for button in game.tool_buttons() {
+                assert!(["Warp", "Smudge", "Noise"].iter().all(|old| !button.label.contains(old)), "{}", button.label);
+            }
+            for item in game.menus().iter().flat_map(|menu| menu.items.iter()) {
+                assert!(!item.label.contains("Noise"), "{}", item.label);
+            }
+        }
     }
 }

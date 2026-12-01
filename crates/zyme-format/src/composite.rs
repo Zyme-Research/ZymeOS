@@ -7,7 +7,7 @@ use image::{ImageFormat, Rgb, RgbImage, RgbaImage};
 
 use crate::effect::{self, Effect, Frame};
 use crate::transform;
-use crate::{BAND_PIXELS, Blend, Document, Error, Layer, MAX_THREADS, Shift, UNIT, byte, unit};
+use crate::{BAND_PIXELS, Blend, Document, Error, Layer, Look, MAX_THREADS, UNIT, byte, unit};
 
 /// One pixel under an adjustment layer ([132]): `below` (the composite
 /// under it) mixed towards `effect` (that composite through its effect)
@@ -375,7 +375,7 @@ pub(crate) struct Paint {
     alpha: [u8; 256],
     /// The layer's adjustment, if it has one, for a layer that doesn't keep its
     /// adjusted pixels.
-    shift: Option<Shift>,
+    shift: Option<Look>,
 }
 
 impl Paint {
@@ -387,7 +387,7 @@ impl Paint {
             copies: layer.props.blend == Blend::Normal && opacity == 1.0,
             onto_empty: opacity >= 1e-30,
             alpha: std::array::from_fn(|a| byte(UNIT[a] * opacity)),
-            shift: layer.props.adjust.shift(),
+            shift: layer.props.look(),
         }
     }
 

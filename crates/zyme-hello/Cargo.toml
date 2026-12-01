@@ -1,6 +1,6 @@
 [package]
 name = "zyme-hello"
-version = "0.8.0"
+version = "0.9.0"
 description = "Hello: this machine's hardware, and which installed apps may run badly on it"
 edition.workspace = true
 license.workspace = true

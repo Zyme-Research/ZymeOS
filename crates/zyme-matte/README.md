@@ -92,11 +92,18 @@ with a message saying to connect once.
 
 ## Runtime
 
-[`tract`](https://github.com/sonos/tract) (MIT/Apache-2.0), a pure-Rust
-ONNX runtime, on the CPU. Chosen over `ort` because `ort` fetches or links a
-prebuilt onnxruntime, which would need the network at build time in the
-trixie container and a shared library shipped beside the binary on each
-platform; tract builds from source like everything else. GPU isn't used.
+On the CPU, on [ONNX Runtime](https://onnxruntime.ai) (MIT) alone, through
+the suite's `zyme-onnx` crate and the [`ort`](https://crates.io/crates/ort)
+crate with `load-dynamic`: its library is opened at run time from
+`ORT_DYLIB_PATH`, else `libonnxruntime.so.1`, which `zyme-onnxruntime`
+installs (the package depends on it), and nothing is fetched at build time,
+so the workspace builds with no runtime. Where the library can't be loaded,
+the cutout can't run and says so (`Error::Unavailable`; `--run` exits 1).
+Until [459] the same binary fell back to [`tract`](https://github.com/sonos/tract),
+about 2.8× slower at 2400 × 3000 (`apps/matte.md` §7). GPU isn't used.
+
+To measure it: `cargo run --release -p zyme-matte --example bench --
+<u2netp.onnx> [width] [height] [threads]`.
 
 ## Tests
 
@@ -104,9 +111,10 @@ platform; tract builds from source like everything else. GPU isn't used.
 names, the folder walk, `--run -`'s stdin, `.zyme` flattening, the download
 (once, cache reused, offline error, checksum mismatch, damaged cache)
 against a local server, and the window's review and export with a stand-in
-mask and no window (`src/review/tests.rs`). Three tests need the real
-weights and the network the first time:
+mask and no window (`src/review/tests.rs`), and a missing runtime said in
+words (`src/subject.rs`). The model's own tests need the real weights, the
+network the first time, and ONNX Runtime's library:
 
 ```sh
-cargo test -p zyme-matte --release -- --ignored
+ORT_DYLIB_PATH=<libonnxruntime.so.1.x> cargo test -p zyme-matte --release -- --ignored
 ```

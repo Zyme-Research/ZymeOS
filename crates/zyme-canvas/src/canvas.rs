@@ -51,7 +51,7 @@ use crate::region::{self, Grow, Quick, Sample, Wand};
 use crate::reveal::{Effect, Reveal};
 use crate::scale::{self, Handle};
 use crate::selection::{self, Combine, Selection};
-use crate::shapes::{Frame, Grab, Placement, Stencil};
+use crate::shapes::{Frame, Framing, Grab, Placement, Stencil};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
 use crate::transform::{self, Grab as Take, Pose, Quad};
@@ -334,8 +334,12 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The shape on the canvas, being moved, scaled and turned, until it's
     /// committed to the selection (`place`) or dropped (Esc).
     placement: Option<Placement>,
+    /// The placement is a frame laid by the app (`lay_frame`), and how it
+    /// may change (`Framing`): its corners keep its aspect, it has no edge
+    /// handles, and a press off it drags no new shape out.
+    framed: Option<Framing>,
     /// The mask Brush's two greys ([153], `Greys`): it paints the
-    /// foreground; X swaps them and D resets them in an app's keys.
+    /// foreground; X swaps them and Shift + D resets them in Z's keys.
     pub greys: Greys,
     /// Move turns (just outside a corner) and distorts (Mod on a corner)
     /// the layer ([90], `transform`): off unless an app turns it on. Z and
@@ -354,11 +358,32 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// selected (`selection::confine`). Off unless an app turns it on, so
     /// Z's brushes stay as they were; Promise's are confined.
     pub confined: bool,
+    /// Every brush stroke that reaches the picture is an undo step, even
+    /// one that changed no pixel (a blur over one flat colour), as Zyme
+    /// Draw's stroke engine records every stroke that reaches its target
+    /// ([445]). Off unless an app turns it on, so Z's and Promise's history
+    /// keeps only what changed.
+    pub steps_every_stroke: bool,
     /// Clip to canvas ([150], `clip`): layer pixels past the canvas's edge
     /// are hidden (on, the default) or shown dimmed under the matte (off).
     /// One state for every tool, Move's included; display only, so nothing
     /// saved or exported changes with it.
     pub clip: bool,
+    /// Noise's grain, in canvas pixels a side: one offset to each square
+    /// this size ([434]). 1, white noise as fine as the picture, unless an
+    /// app changes it; Deck's is 3, a working pixel of Zyme Draw's on its
+    /// master (`dust.jsx`).
+    pub grain: u32,
+    /// The mask Brush feathers the mask it paints instead of laying its
+    /// grey, while an app sets this ([442], Deck's Soften, `brushCore.js`'s
+    /// `soften` op): under the stroke the mask is taken towards its own
+    /// blur, the blur's sigma half the dab's radius. Off, the Brush lays
+    /// its grey, unless an app changes it; Z and Promise never do.
+    pub soften: bool,
+    /// The copy Blur and Noise make their effect from, when an app keeps
+    /// one (`keep_source`, [434]); without, each stroke's is made from the
+    /// layer as its press finds it.
+    source: Option<Source>,
     /// A brush stroke on the current layer's mask: the mask as opaque grey
     /// (`mask::proxy`), which the stroke works and the mask is copied
     /// back from.
@@ -380,6 +405,15 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// does nothing ([385]): no press of it moves, resizes, turns or
     /// distorts, and none is an undo step.
     handles_hidden: bool,
+}
+
+/// A layer as `Canvas::keep_source` found it ([434]): which one, where, its
+/// pixels, and the grain's seed, the same for every stroke from it.
+struct Source {
+    index: usize,
+    corner: (i32, i32),
+    pixels: Arc<RgbaImage>,
+    seed: u64,
 }
 
 /// How a selection tool's mask meets the selection, from the modifiers at
@@ -436,11 +470,16 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             outline: None,
             stencil: None,
             placement: None,
+            framed: None,
             greys: Greys::DEFAULT,
             transforms: false,
             adjustments: false,
             confined: false,
+            steps_every_stroke: false,
             clip: true,
+            grain: 1,
+            soften: false,
+            source: None,
             mask_stroke: None,
             held_outside: None,
             meets: Rect::sized(0, 0, 0, 0),
@@ -473,6 +512,39 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self
     }
 
+    /// Keeps a copy of the current layer's pixels as they are now, for Blur
+    /// and Noise to make their effect from until `drop_source` (or a new
+    /// piece, `clear` and `open`) ([434], Deck's at each Blur and Dust card,
+    /// Zyme Draw's reveal from the master): every stroke mixes the layer as
+    /// it stands towards that copy's blur or grain, so blur over blur
+    /// covers and doesn't compound, and Noise lays one grain, its seed
+    /// drawn here, however many strokes cross. A stroke uses it only on
+    /// the layer it was kept from, at the same place and size and not on
+    /// its mask; anywhere else it's the press's pixels, as without. Costs a
+    /// copy of the layer (2400 × 3000 is 28.8 MB). False, and nothing kept,
+    /// with no layer or during a press.
+    pub fn keep_source(&mut self) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        let (Some(index), Some(layer)) = (self.piece.current(), self.piece.layer()) else { return false };
+        let corner = (layer.props.x, layer.props.y);
+        let pixels = Arc::new(layer.pixels().clone());
+        self.source = Some(Source { index, corner, pixels, seed: fastrand::u64(..) });
+        true
+    }
+
+    /// The kept copy let go (`keep_source`): each stroke's effect is made
+    /// from the layer as its press finds it again.
+    pub fn drop_source(&mut self) {
+        self.source = None;
+    }
+
+    /// A copy is kept for the reveal brushes (`keep_source`).
+    pub fn keeps_source(&self) -> bool {
+        self.source.is_some()
+    }
+
     /// Starts a new, empty piece `size` pixels, refitted, with no history
     /// (undo stays on or off, and so does keeping poses). The tools keep their settings; the budget is
     /// the app's to reset.
@@ -488,8 +560,11 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self.resize = None;
         self.outline = None;
         self.placement = None;
+        self.framed = None;
         self.mask_stroke = None;
         self.held_outside = None;
+        // The kept source was the old piece's.
+        self.source = None;
         self.handles_hidden = false;
         self.camera.set_canvas(size.0, size.1);
         self.camera.fit();
@@ -507,6 +582,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         }
         // A shape placed on the old canvas is dropped with it.
         self.placement = None;
+        self.framed = None;
         self.follow_size();
         true
     }
@@ -648,6 +724,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if tool != self.tool {
             self.outline = None;
             self.placement = None;
+            self.framed = None;
         }
         self.tool = tool;
         // Taking Move up again, from another tool or from itself, brings
@@ -988,6 +1065,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         !self.pressing() && self.piece.merge(merge)
     }
 
+    /// The whole document becomes `layer` alone (`Piece::replace_with`,
+    /// Z's Deeper, [469]). One undo step; not during a press.
+    pub fn replace_with(&mut self, layer: zyme_format::Layer) -> bool {
+        !self.pressing() && self.piece.replace_with(layer)
+    }
+
     /// Switches Mirror on or off. Not during a press. True if it changed.
     pub fn set_mirror(&mut self, on: bool) -> bool {
         !self.pressing() && self.piece.set_mirror_on(on)
@@ -1311,10 +1394,22 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         // On a mask Erase hides, as black does ([153]); off one it takes
         // the pixels' alpha away.
         let erase = if on_mask { Effect::Flat(mask::CONCEAL) } else { Effect::Erase };
+        // The kept source ([434]), if it's this layer's as it lies now.
+        let current = self.piece.current();
+        let source = self.source.as_ref().filter(|source| {
+            !on_mask
+                && Some(source.index) == current
+                && source.corner == (layer.props.x, layer.props.y)
+                && source.pixels.dimensions() == layer.pixels().dimensions()
+        });
+        // Noise's grain: the kept source's, or a new one for the stroke.
+        let cell = self.grain;
+        let grain = || Effect::Noise { seed: source.map_or_else(|| fastrand::u64(..), |source| source.seed), cell };
+        let source = source.map(|source| Arc::clone(&source.pixels));
         // A revealing brush's stroke, its dynamics' randomness seeded here
         // ([286]), as Smudge's jitter is.
         let reveal = |pixels: &RgbaImage, effect: Effect| {
-            Stroke::Reveal(Reveal::begin(pixels, effect, settings, tip.clone(), fastrand::u64(..)))
+            Stroke::Reveal(Reveal::begin(pixels, effect, settings, tip.clone(), fastrand::u64(..), source.clone()))
         };
         self.stroke = match kind {
             Kind::Move => self.grip(x, y, command).or_else(|| {
@@ -1325,8 +1420,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             Kind::Blur => Some(reveal(pixels, Effect::Blur(settings.radius))),
             // Noise lays grain, on a mask as on pixels ([153]): a texture
             // of its own, never the way to paint a mask back.
-            Kind::Noise => Some(reveal(pixels, Effect::Noise(fastrand::u64(..)))),
+            Kind::Noise => Some(reveal(pixels, grain())),
             Kind::Erase => Some(reveal(pixels, erase)),
+            // Or, while an app softens ([442]), its blur, half the dab's
+            // radius, on a mask only.
+            Kind::Brush if self.soften && on_mask => {
+                Some(reveal(pixels, Effect::Soften((settings.size / 4.0).max(1.0))))
+            }
             Kind::Brush => Some(reveal(pixels, Effect::Flat(self.greys.paint()))),
             Kind::Smudge => Some(Stroke::Smudge(Smudge::begin(settings, pixels.dimensions(), fastrand::u64(..)))),
             Kind::Warp => self.grab(x, y),
@@ -1406,11 +1506,14 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         if let Some(Stroke::Place { grab, from, start, .. }) = &self.stroke {
             let (grab, from, start) = (*grab, *from, *start);
             if let Some(placement) = &mut self.placement {
-                placement.frame = match grab {
-                    Grab::Out => Frame::dragged_out(placement.stencil.aspect(), from, (x, y), keep),
-                    Grab::Move => start.moved(x - from.0, y - from.1),
-                    Grab::Scale(handle) => start.scaled(handle, from, (x, y), keep),
-                    Grab::Turn => start.turned(from, (x, y), keep),
+                placement.frame = match (grab, &self.framed) {
+                    (Grab::Scale(handle), Some(framing)) => {
+                        placement.frame.framed(&start, handle, from, (x, y), framing)
+                    }
+                    (Grab::Out, _) => Frame::dragged_out(placement.stencil.aspect(), from, (x, y), keep),
+                    (Grab::Move, _) => start.moved(x - from.0, y - from.1),
+                    (Grab::Scale(handle), None) => start.scaled(handle, from, (x, y), keep),
+                    (Grab::Turn, _) => start.turned(from, (x, y), keep),
                 };
             }
             return;
@@ -1702,7 +1805,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             }
             Stroke::Outline | Stroke::Wand { .. } | Stroke::Quick { .. } | Stroke::Place { .. } => false,
         };
-        self.piece.end_step();
+        let recorded = self.piece.end_step();
+        // A brush stroke that reached the picture and changed nothing is
+        // still a step, for an app that records every stroke.
+        if marked && !recorded && self.steps_every_stroke {
+            self.piece.keep_unchanged_step();
+        }
         if marked {
             self.budget.spend(self.tool);
             self.piece.unsaved = true;
@@ -1741,7 +1849,15 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// show.
     pub fn nodes(&self) -> Vec<(f32, f32)> {
         if let Some(placement) = &self.placement {
-            return placement.nodes(self.camera.zoom());
+            let mut nodes = placement.nodes(self.camera.zoom());
+            // A frame has no edge handles: its corners, then the knob, if
+            // it turns.
+            if let Some(framing) = &self.framed {
+                let knob = nodes.pop().filter(|_| !framing.upright);
+                let corners = Handle::ALL.into_iter().zip(nodes).filter(|(handle, _)| handle.is_corner());
+                nodes = corners.map(|(_, node)| node).chain(knob).collect();
+            }
+            return nodes;
         }
         if let Some(quad) = self.posed() {
             return Vec::from(quad);
@@ -1754,7 +1870,8 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// canvas pixels; empty when there's no lattice to show.
     pub fn guides(&self) -> String {
         if let Some(placement) = &self.placement {
-            return placement.guides(self.camera.zoom());
+            let knob = !self.framed.is_some_and(|framing| framing.upright);
+            return placement.guides(self.camera.zoom(), knob);
         }
         if let Some(quad) = self.posed() {
             let mut path = String::new();
@@ -1796,14 +1913,14 @@ fn confine(layer: &mut zyme_format::Layer, held: Option<&RgbaImage>, selection: 
 /// one: made once at a Move's press for its previews ([162]). `own`: the
 /// source is the layer's pixels, whose kept adjusted pixels it copies.
 fn through_adjust(layer: &zyme_format::Layer, source: &RgbaImage, own: bool) -> Option<RgbaImage> {
-    if layer.props.adjust.is_none() {
+    if layer.props.is_plain() {
         return None;
     }
     if own {
         return Some(layer.adjusted().into_owned());
     }
     let mut stand = zyme_format::Layer::new(String::new(), source.clone());
-    stand.props.adjust = layer.props.adjust;
+    (stand.props.adjust, stand.props.filter) = layer.props.looks();
     Some(stand.adjusted().into_owned())
 }
 

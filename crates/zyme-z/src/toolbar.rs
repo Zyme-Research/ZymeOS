@@ -75,10 +75,23 @@ impl Slot {
         }
     }
 
-    /// Its documentation entry ([265]): `z/blur`, a page in `docs/z/`.
-    /// Select's one page covers every kind.
+    /// Its documentation entry ([265]): `z/blur`, a page in `docs/z/`,
+    /// named as the tool is on screen (`z/gwarp`, [470]). Select's one page
+    /// covers every kind.
     pub fn docs(self) -> String {
-        format!("{}/{}", crate::SLUG, self.id())
+        let page = match self {
+            Slot::Tool(tool) => tools::page(tool),
+            Slot::Select => GROUP,
+        };
+        format!("{}/{page}", crate::SLUG)
+    }
+
+    /// Its hover tip on the bar: its name and its key ([473]).
+    pub fn hint(self) -> String {
+        match self {
+            Slot::Tool(tool) => tools::hint(tool),
+            Slot::Select => format!("Select — {SELECT_KEY}"),
+        }
     }
 
     /// The slot a tool sits in.

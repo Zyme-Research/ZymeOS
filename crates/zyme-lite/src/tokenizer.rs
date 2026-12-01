@@ -4,7 +4,7 @@
 //! bytes mapped to printable characters and merged pair by pair, the last
 //! character of a word marked `</w>`. Padded with `<|endoftext|>` to 77.
 //!
-//! *Why not the `tokenizers` crate* (candle-transformers links it anyway):
+//! *Why not the `tokenizers` crate:*
 //! it reads a `tokenizer.json`, which SD 1.5's repository doesn't have, so
 //! it would mean a file from another repository (candle's example takes
 //! OpenAI's CLIP's) beside stack B's own `vocab.json` and `merges.txt`. One

@@ -4,35 +4,60 @@
 //! commit flattens nothing; their deck actions go through their fence
 //! (`Card::may`), and the rules still decide whether each is legal.
 
-use super::{Canvas, Card, Control, Ctx, Input, Picture, Reply};
+use super::{Body, Canvas, Card, Control, Ctx, Input, PAGE, Page, Picture, Reply};
+use crate::cards;
 use crate::deck::{Action, Session, SkimChoice};
 
+/// A card's description, as the pool and the panel give it.
+fn description(id: &str) -> &'static str {
+    cards::design(id).map_or("", |design| design.description)
+}
+
 /// Searcher: look through what remains and take any card; it becomes this
-/// round's card.
+/// round's card. Zyme Draw's `SearcherOverlay`: a page over the canvas,
+/// the piece as it stands beside what's left, a card chosen, then taken on
+/// the button or Enter. The panel only says what to do.
 pub struct Searcher;
 
 impl Card for Searcher {
     fn begin(&mut self, _ctx: Ctx, _pictures: Vec<Picture>, _note: Option<String>) {}
 
     fn update(&mut self, ctx: Ctx, input: Input) -> Reply {
-        let Input::Choose { key: "cards", option } = input else { return Reply::Nothing };
+        let Input::Choose { key: PAGE, option } = input else { return Reply::Nothing };
         match ctx.session.findable().get(option) {
             Some(count) => Reply::Deck(Action::PickFromDeck(count.id.to_owned())),
             None => Reply::Nothing,
         }
     }
 
+    // Zyme Draw's `SearcherTools`.
     fn controls(&self, _canvas: &Canvas, session: &Session) -> Vec<Control> {
+        vec![Control::Hint(
+            if session.findable().is_empty() {
+                "The deck was empty, so this round changes nothing. Draw to end it."
+            } else {
+                "Pick any card from the deck. It becomes this round's card."
+            }
+            .to_owned(),
+        )]
+    }
+
+    // The findable cards only, as Zyme Draw's `findableCounts`: never the
+    // Coda, and never the Stash Return, which isn't a round to take.
+    fn page(&self, session: &Session) -> Option<Page> {
         let findable = session.findable();
-        if findable.is_empty() {
-            return vec![Control::Hint(
-                "The deck was empty, so this round changes nothing. Draw to end it.".to_owned(),
-            )];
-        }
-        vec![
-            Control::Hint("Pick any card from the deck. It becomes this round's card.".to_owned()),
-            Control::Cards { key: "cards", cards: findable },
-        ]
+        let (hint, body) = if findable.is_empty() {
+            ("The deck is empty.".to_owned(), Body::Empty)
+        } else {
+            (description("searcher").to_owned(), Body::Cards(findable))
+        };
+        Some(Page {
+            title: "Searcher",
+            hint,
+            body,
+            foot: ["take one", "take it, or click again to put it back"],
+            confirm: "Continue with chosen card",
+        })
     }
 
     fn touches(&self) -> bool {
@@ -50,8 +75,8 @@ impl Card for Searcher {
     }
 }
 
-/// Skim: turn the deck's top card over, on the deck, and keep it there for
-/// the next deal or bury it.
+/// Skim: turn the deck's top card over and keep it there for the next
+/// deal or bury it.
 pub struct Skim;
 
 impl Card for Skim {
@@ -69,7 +94,10 @@ impl Card for Skim {
     fn controls(&self, _canvas: &Canvas, session: &Session) -> Vec<Control> {
         let hint = |text: &str| Control::Hint(text.to_owned());
         match session.skim() {
-            None => vec![Control::Button { key: "turn", label: "Turn the top card".to_owned() }],
+            // Zyme Draw's first panel: the card's description, then the turn.
+            None => {
+                vec![hint(description("skim")), Control::Button { key: "turn", label: "Turn the top card".to_owned() }]
+            }
             Some(skim) if skim.card.is_none() => vec![hint("The deck is empty; there is nothing on top.")],
             Some(skim) => match skim.choice {
                 None => vec![
@@ -97,10 +125,12 @@ impl Card for Skim {
         matches!(action, Action::Skim | Action::SkimKeep | Action::SkimBury)
     }
 
-    // The turned card shows on the deck itself, face up, while it's being
-    // decided on and once it's kept there; buried, it's gone.
+    // The turned card shows face up only while it's being decided on:
+    // kept or buried, it goes face down again (Zyme Draw's
+    // `skimDockCard`). Where Zyme Draw lays it on the deck, Deck lays it
+    // large in the panel, the deck showing the next back ([456]).
     fn dock(&self, session: &Session) -> Option<crate::deck::Card> {
-        session.skim().filter(|skim| skim.choice != Some(SkimChoice::Buried)).and_then(|skim| skim.card)
+        session.skim().filter(|skim| skim.choice.is_none()).and_then(|skim| skim.card)
     }
 }
 
@@ -112,10 +142,11 @@ impl Card for Delay {
     fn begin(&mut self, _ctx: Ctx, _pictures: Vec<Picture>, _note: Option<String>) {}
 
     fn controls(&self, _canvas: &Canvas, _session: &Session) -> Vec<Control> {
-        vec![Control::Hint(
-            "Delay is now held: when the first Coda is dealt, you can set it aside once. Draw to end the round."
-                .to_owned(),
-        )]
+        // Zyme Draw's: the description, then `toolSuffix`.
+        vec![Control::Hint(format!(
+            "{} Delay is now held: when the first Coda is dealt, you can set it aside once. Draw to end the round.",
+            description("delay")
+        ))]
     }
 
     fn touches(&self) -> bool {
@@ -131,7 +162,8 @@ impl Card for Placeholder {
     fn begin(&mut self, _ctx: Ctx, _pictures: Vec<Picture>, _note: Option<String>) {}
 
     fn controls(&self, _canvas: &Canvas, _session: &Session) -> Vec<Control> {
-        vec![Control::Hint("This card's tools arrive in a later round of work. Draw to end it.".to_owned())]
+        // Zyme Draw's `toolsPlaceholder`, word for word.
+        vec![Control::Hint("(placeholder: this card's tools arrive in a later phase)".to_owned())]
     }
 
     fn touches(&self) -> bool {

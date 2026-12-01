@@ -1,10 +1,10 @@
 Package: zyme-desktop
-Version: 0.19.0
+Version: 0.20.0
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-lite, zyme-upscaler, zyme-onnxruntime, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brush-designer, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
  Settings, Terminal (Zyme's own, on alacritty_terminal), Write, Zyme's text
@@ -14,6 +14,8 @@ Description: Zyme OS desktop (metapackage)
  which reads the documentation each package ships; Print, which places
  a picture on a sheet and prints it through CUPS; zyme-io, the command
  that reads and changes each app's folders from the terminal;
+ zyme-update, the one command that updates Zyme's packages and Debian's
+ together, only when asked;
  Zyme Lite, two pictures blended by a diffusion model on the CPU, again
  and again until stopped (its models are downloaded at first open, not
  shipped); Upscaler, which makes pictures 2× or 4× bigger on the CPU

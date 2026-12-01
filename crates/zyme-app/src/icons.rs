@@ -37,10 +37,10 @@ pub const APPS: [&str; 18] = [
 pub const TOOLS: [(&str, &str); 9] = [
     ("V", "move"),
     ("B", "blur"),
-    ("N", "noise"),
+    ("D", "noise"),
     ("E", "erase"),
     ("S", "smudge"),
-    ("W", "warp"),
+    ("G", "warp"),
     ("Q", "select"),
     ("U", "shape"),
     ("P", "brush"),

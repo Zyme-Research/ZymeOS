@@ -6,7 +6,7 @@
 //! Background, Input and Windows & keys pages over a scratch
 //! `settings.json`, with the ini the session would make from it; and the
 //! Network page's Pull server over a scratch `settings.json` and a local
-//! HTTP folder.
+//! HTTP folder; and the Updates page over a stand-in `zyme-update`.
 
 use slint::{ComponentHandle, Model};
 
@@ -69,6 +69,7 @@ fn the_window_opens_on_its_first_area() {
             "Input",
             "Windows & keys",
             "Gallery",
+            "Updates",
             "About"
         ]
         .map(SharedString::from)
@@ -2783,13 +2784,21 @@ mod keys {
         assert!(scratch.ini().contains("[place]\nmode = cascade\n"));
     }
 
-    /// The mode ([355]): written to the `"mode"` area Hello's welcome
-    /// writes, read back by a page opened later, and a stray word ignored.
+    /// Tiled offered, as `"offer_tiled": true` turns it on ([466]).
+    fn offer_tiled(scratch: &Scratch) {
+        scratch.store().change(|settings| settings.set("mode", "offer_tiled", true.into())).expect("offer Tiled");
+    }
+
+    /// The mode ([355]), with Tiled offered: written to the `"mode"` area
+    /// Hello's welcome writes, read back by a page opened later, and a
+    /// stray word ignored.
     #[test]
     fn the_mode_is_written_where_hello_writes_it() {
         use zyme_settings::mode::{Mode, Preset};
         let scratch = Scratch::new("keys-mode");
+        offer_tiled(&scratch);
         let mut page = Page::new(Some(scratch.store()));
+        assert!(page.tiled_offered);
         assert_eq!(page.mode, Preset::Floating, "nothing saved");
         let tiled = |ini: &str| ini.lines().any(|line| line.starts_with("plugins = ") && line.contains(" simple-tile"));
         page.mode("tiled").expect("mode");
@@ -2801,6 +2810,29 @@ mod keys {
         page.mode("floating").expect("mode");
         assert!(!tiled(&scratch.ini()));
         assert!(stored(&scratch).binds.is_empty(), "the binds untouched");
+    }
+
+    /// 1.0 ships Floating only ([466]): with Tiled not offered, the page
+    /// shows Floating whatever is saved, refuses Tiled, writes no
+    /// simple-tile, and leaves a saved Tiled in the file.
+    #[test]
+    fn without_tiled_offered_the_mode_stays_floating() {
+        use zyme_settings::mode::{Mode, Preset};
+        let scratch = Scratch::new("keys-mode-held");
+        let mut page = Page::new(Some(scratch.store()));
+        assert!(!page.tiled_offered, "off by default");
+        page.mode("tiled").expect("refused quietly");
+        assert_eq!(page.mode, Preset::Floating);
+        assert_eq!(Mode::read(&scratch.store().read().expect("read")).saved(), Preset::Floating, "nothing written");
+
+        scratch.store().change(|settings| settings.set("mode", "preset", "tiled".into())).expect("a saved Tiled");
+        let mut page = Page::new(Some(scratch.store()));
+        assert_eq!(page.mode, Preset::Floating, "a saved Tiled shows Floating");
+        page.mode("floating").expect("mode");
+        let ini = scratch.ini();
+        assert!(!ini.contains("\n[simple-tile]\n"), "no section");
+        assert!(!ini.lines().any(|line| line.starts_with("plugins = ") && line.contains("simple-tile")), "no plugin");
+        assert_eq!(page.mode, Preset::Floating);
     }
 
     #[test]
@@ -2822,8 +2854,13 @@ mod keys {
     fn the_window_captures_a_combo_and_shows_a_refusal() {
         let scratch = Scratch::new("keys-window");
         let app = opened();
+        let held = Page::new(Some(scratch.store()));
+        attach(&app, Rc::new(RefCell::new(held)));
+        assert!(!app.get_tiled_offered(), "1.0: no MODE row ([466])");
+        offer_tiled(&scratch);
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
+        assert!(app.get_tiled_offered());
         app.invoke_choose(area("keys"));
         assert_eq!(app.get_binds().row_count(), 42);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Super+Space".into()));
@@ -3447,5 +3484,482 @@ mod gallery {
         assert_eq!(app.get_gallery_quality(), "auto");
         assert_eq!(quality(&store.read().expect("read")), Quality::Auto);
         fits_page(&app, "gallery");
+    }
+}
+
+/// The Updates page ([464]) over a stand-in for `zyme-update`: a script in a
+/// scratch folder under `target/`, which also answers for dpkg-query and
+/// the restart. The real `zyme-update`, sudo, apt and systemctl are never
+/// run.
+#[cfg(target_os = "linux")]
+mod updates {
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use slint::Model;
+
+    use super::*;
+    use crate::update::{Event, Failure, Plan, Updater, human_size, parse_check, parse_event, plain};
+    use crate::update_page::{Busy, Job, Outcome, Page, Sink, attach, run, show};
+
+    /// Two updates waiting: the shell (which needs a restart) and tzdata.
+    const TWO: &str = r#"{"changes":[{"package":"zyme-shell","action":"upgrade","installed":"0.30.0","new":"0.31.0","size":1200000},{"package":"tzdata","action":"upgrade","installed":"2025a-1","new":"2025b-0+deb13u1","size":260000}],"download":1460000,"status":"updates"}"#;
+
+    /// `apply --json` as zyme-update writes it, shortened from the
+    /// container run recorded in `zyme-update`'s `status.rs`.
+    const APPLIED: &str = r#"{"event":"log","line":"Reading package lists..."}
+{"event":"progress","stage":"download","percent":0.0,"message":"Retrieving file 1 of 2"}
+{"event":"log","line":"Get:1 file:/repo ./ zyme-shell 0.31.0 [1200 kB]"}
+{"event":"progress","stage":"download","percent":100.0,"message":"Retrieving file 2 of 2"}
+{"event":"progress","stage":"install","percent":20.0,"package":"zyme-shell","message":"Unpacking zyme-shell (amd64)"}
+{"event":"progress","stage":"install","percent":80.0,"package":"tzdata","message":"Installed tzdata (all)"}
+{"event":"done","ok":true,"code":0}"#;
+
+    const SCRIPT: &str = r#"#!/bin/sh
+d="@DIR@"
+echo "$*" >> "$d/calls"
+if [ -e "$d/sudo" ]; then echo "sudo: a password is required" >&2; exit 1; fi
+case "$1" in
+  -W) if [ -e "$d/applied" ]; then printf '0.40.0'; else printf '0.39.0'; fi ;;
+  restart) ;;
+  check)
+    if [ -e "$d/check" ]; then cat "$d/check"; exit 1; fi
+    if [ -e "$d/applied" ]; then echo '{"changes":[],"download":0,"status":"none"}'; exit 0; fi
+    cat "$d/two"; exit 10 ;;
+  apply)
+    if [ -e "$d/apply" ]; then cat "$d/apply"; echo '{"event":"done","ok":false,"code":100}'; exit 1; fi
+    cat "$d/applied.json"; touch "$d/applied" ;;
+  *) echo "zyme-update: unknown $1" >&2; exit 2 ;;
+esac
+"#;
+
+    /// The stand-in, in a folder of its own under `target/`, gone after.
+    struct Fake(PathBuf);
+
+    impl Fake {
+        fn new(name: &str) -> Fake {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/scratch-tests")
+                .join(format!("zyme-settings-updates-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            std::fs::write(dir.join("two"), format!("{TWO}\n")).expect("two");
+            std::fs::write(dir.join("applied.json"), format!("{APPLIED}\n")).expect("applied");
+            let program = dir.join("zyme-update");
+            std::fs::write(&program, SCRIPT.replace("@DIR@", &dir.display().to_string())).expect("script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+            Fake(dir)
+        }
+
+        fn updater(&self) -> Updater {
+            Updater::at(self.0.join("zyme-update"))
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.0.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+        }
+
+        /// `check` fails with zyme-update's message (apt's lines).
+        fn check_fails(&self, message: &str) {
+            let line = serde_json::json!({"status": "error", "message": message});
+            std::fs::write(self.0.join("check"), format!("{line}\n")).expect("check");
+        }
+
+        /// `apply` fails, apt saying `line`.
+        fn apply_fails(&self, line: &str) {
+            let line = serde_json::json!({"event": "log", "line": line});
+            std::fs::write(self.0.join("apply"), format!("{line}\n")).expect("apply");
+        }
+
+        fn sudo_refuses(&self) {
+            std::fs::write(self.0.join("sudo"), "").expect("sudo");
+        }
+
+        fn run(&self, page: &mut Page, job: Job) {
+            run(&self.updater(), job, &mut |outcome| page.apply(outcome));
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn checks_json_reads_as_a_plan_or_its_message() {
+        let plan = parse_check(TWO).expect("an object").expect("a plan");
+        assert_eq!(plan.changes.len(), 2);
+        assert_eq!(plan.download, 1_460_000);
+        assert_eq!(plan.changes[1].versions(), "2025a-1 → 2025b-0+deb13u1");
+        let none = parse_check(r#"{"changes":[],"download":0,"status":"none"}"#).expect("an object");
+        assert_eq!(none, Ok(Plan::default()));
+        assert_eq!(
+            parse_check("Refreshing…\n{\"status\":\"error\",\"message\":\"E: x\"}\n"),
+            Some(Err("E: x".to_owned()))
+        );
+        assert_eq!(parse_check("sudo: a password is required"), None);
+        let install = parse_check(
+            r#"{"status":"updates","changes":[{"package":"libnew1","action":"install","installed":null,"new":"2.0","size":0},{"package":"old","action":"remove","installed":"3.1","new":null,"size":0}],"download":0}"#,
+        )
+        .expect("an object")
+        .expect("a plan");
+        let versions: Vec<String> = install.changes.iter().map(|change| change.versions()).collect();
+        assert_eq!(versions, ["new, 2.0", "3.1, removed"]);
+    }
+
+    #[test]
+    fn applys_lines_read_as_events() {
+        let events: Vec<Event> = APPLIED.lines().filter_map(parse_event).collect();
+        assert_eq!(events.len(), 7);
+        assert_eq!(events[0], Event::Log("Reading package lists...".to_owned()));
+        assert_eq!(
+            events[4],
+            Event::Progress {
+                stage: "install".to_owned(),
+                percent: 20.0,
+                message: "Unpacking zyme-shell (amd64)".to_owned()
+            }
+        );
+        assert_eq!(events[6], Event::Done { ok: true });
+        assert_eq!(parse_event("  "), None);
+        assert_eq!(parse_event("not json"), Some(Event::Log("not json".to_owned())));
+        assert_eq!(
+            parse_event(r#"{"event":"error","package":"x","message":"trying to overwrite"}"#),
+            Some(Event::Error { message: "trying to overwrite".to_owned() })
+        );
+    }
+
+    /// Each failure the issue names, from the lines apt (trixie's 3.0) and
+    /// sudo write for it, in plain words.
+    #[test]
+    fn each_failure_is_said_plainly() {
+        let cases = [
+            (
+                "apt-get couldn't refresh the package lists:\nW: Failed to fetch http://deb.debian.org/debian/dists/trixie/InRelease  Temporary failure resolving 'deb.debian.org'\nE: Some index files failed to download. They have been ignored, or old ones used instead.",
+                "This computer isn't online. Connect in Settings ▸ Network, then check again.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nW: Failed to fetch https://stewratt.github.io/ZymeOS/apt/dists/release/InRelease  Could not connect to stewratt.github.io:443 (185.199.108.153), connection timed out\nE: Some index files failed to download.",
+                "The update server can't be reached. It may be down for a while; try again later.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: Failed to fetch https://stewratt.github.io/ZymeOS/apt/dists/release/InRelease  404  Not Found",
+                "The update server can't be reached. It may be down for a while; try again later.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nW: GPG error: https://stewratt.github.io/ZymeOS/apt release InRelease: The following signatures couldn't be verified because the public key is not available: NO_PUBKEY 0123456789ABCDEF\nE: The repository 'https://stewratt.github.io/ZymeOS/apt release InRelease' is not signed.",
+                "The repository isn't trusted: what it sent doesn't match its signature. Nothing was changed.",
+            ),
+            (
+                "E: Failed to fetch file:/repo/zhello_1.1_all.deb  Hash Sum mismatch",
+                "The repository isn't trusted: what it sent doesn't match its signature. Nothing was changed.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: Release file for http://deb.debian.org/debian/dists/trixie/InRelease is not valid yet (invalid for another 3d 2h). Updates for this repository will not be applied.",
+                "This computer's clock looks wrong, so the repository's signature can't be checked. Check Settings ▸ Date & Time.",
+            ),
+            (
+                "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt-get)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?",
+                "Another program is installing or updating software. Try again when it has finished.",
+            ),
+            (
+                "E: You don't have enough free space in /var/cache/apt/archives/.",
+                "The disk is full: there's no room for the updates. Free some space and try again.",
+            ),
+            (
+                "dpkg: error processing archive /var/cache/apt/archives/zyme-z_0.9.0_amd64.deb (--unpack):\n cannot copy extracted data for './usr/bin/zyme-z' to '/usr/bin/zyme-z.dpkg-new': failed to write (No space left on device)",
+                "The disk is full: there's no room for the updates. Free some space and try again.",
+            ),
+            (
+                "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.",
+                "An earlier update was stopped half way. Run sudo dpkg --configure -a in Terminal, then check again.",
+            ),
+            ("sudo: a password is required", "This account isn't allowed to update Zyme OS: sudo refused."),
+            (
+                "sudo: /usr/sbin/zyme-update: command not found",
+                "zyme-update isn't installed, so Settings can't update Zyme OS.",
+            ),
+            ("E: Something new went wrong.", "The update didn't finish."),
+        ];
+        for (said, words) in cases {
+            assert_eq!(plain(said), words, "for {said:?}");
+        }
+    }
+
+    #[test]
+    fn a_restart_is_needed_for_the_kernel_the_session_and_the_shell() {
+        let plan = |packages: &[(&str, &str)]| Plan {
+            changes: packages
+                .iter()
+                .map(|(package, action)| crate::update::Change {
+                    package: (*package).to_owned(),
+                    action: (*action).to_owned(),
+                    installed: Some("1".to_owned()),
+                    new: Some("2".to_owned()),
+                    size: 0,
+                })
+                .collect(),
+            download: 0,
+        };
+        assert!(plan(&[("tzdata", "upgrade"), ("zyme-z", "upgrade")]).needs_restart().is_empty());
+        assert_eq!(plan(&[("zyme-shell", "upgrade")]).needs_restart(), ["the shell"]);
+        assert_eq!(
+            plan(&[
+                ("wayfire:amd64", "upgrade"),
+                ("linux-image-6.12.48+deb13-amd64", "install"),
+                ("zyme-shell", "upgrade")
+            ])
+            .needs_restart(),
+            ["the kernel", "the session", "the shell"]
+        );
+        assert!(plan(&[("linux-image-6.1.0-9-amd64", "remove")]).needs_restart().is_empty(), "an old kernel removed");
+        assert_eq!(human_size(999), "999 B");
+        assert_eq!(human_size(1_460_000), "1.5 MB");
+    }
+
+    /// Done when: with the stand-in reporting two updates the page lists
+    /// them, and Update now runs to "up to date".
+    #[test]
+    fn two_updates_are_listed_and_update_now_runs_to_up_to_date() {
+        let fake = Fake::new("two");
+        let mut page = Page::default();
+        assert_eq!(page.headline(), "Nothing checked yet. Zyme OS looks for updates only when you ask.");
+        let opened = page.open().expect("the version");
+        assert_eq!(opened, Job::Version);
+        assert_eq!(page.open(), None, "once");
+        fake.run(&mut page, opened);
+        assert_eq!(page.version, "0.39.0");
+        assert_eq!(fake.calls(), ["-W -f ${Version} zyme-desktop"], "opening the page checks nothing");
+        assert_eq!(page.update(), None, "nothing checked: nothing to update");
+
+        let check = page.check().expect("a check");
+        assert_eq!(page.headline(), "Checking for updates…");
+        assert_eq!(page.check(), None, "one at a time");
+        fake.run(&mut page, check);
+        assert_eq!(page.busy, None);
+        assert_eq!(page.headline(), "2 updates waiting, 1.5 MB to download.");
+        let rows: Vec<(String, String, String)> =
+            page.rows().into_iter().map(|row| (row.package.into(), row.versions.into(), row.size.into())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("zyme-shell".to_owned(), "0.30.0 → 0.31.0".to_owned(), "1.2 MB".to_owned()),
+                ("tzdata".to_owned(), "2025a-1 → 2025b-0+deb13u1".to_owned(), "260.0 kB".to_owned()),
+            ]
+        );
+        assert!(page.can_update());
+        assert!(page.restart_words().is_empty(), "nothing replaced yet");
+
+        let update = page.update().expect("an update");
+        assert_eq!(page.busy, Some(Busy::Updating));
+        assert_eq!(page.headline(), "Checking for updates first…");
+        assert!(!page.can_update());
+        let mut seen = Vec::new();
+        run(&fake.updater(), update, &mut |outcome| {
+            page.apply(outcome);
+            seen.push(page.headline());
+        });
+        assert!(seen.contains(&"Downloading: Retrieving file 1 of 2".to_owned()), "progress as it comes: {seen:?}");
+        assert!(seen.contains(&"Installing: Unpacking zyme-shell (amd64)".to_owned()));
+        assert_eq!(page.headline(), "Zyme OS is up to date.");
+        assert!(page.rows().is_empty());
+        assert_eq!(page.failure, None);
+        assert_eq!(page.version, "0.40.0", "read again after");
+        assert_eq!(page.log.back().map(String::as_str), Some("Get:1 file:/repo ./ zyme-shell 0.31.0 [1200 kB]"));
+        assert_eq!(page.restart_words(), "Restart to finish: the update replaced the shell.");
+        assert_eq!(
+            fake.calls()[1..],
+            ["check --json", "check --json", "apply --json", "check --json", "-W -f ${Version} zyme-desktop"],
+            "a check just before apply, and one after"
+        );
+
+        // The restart is asked twice, then run.
+        assert_eq!(page.restart_now(), None, "not before it's asked");
+        page.ask_restart();
+        assert!(page.confirming_restart);
+        page.not_yet();
+        assert!(!page.confirming_restart);
+        page.ask_restart();
+        let restart = page.restart_now().expect("a restart");
+        fake.run(&mut page, restart);
+        assert_eq!(fake.calls().last().map(String::as_str), Some("restart"));
+    }
+
+    /// With the stand-in failing, each failure's words show, and nothing
+    /// is offered to update.
+    #[test]
+    fn a_failing_check_says_why() {
+        let fake = Fake::new("fail");
+        for (said, words) in [
+            (
+                "apt-get couldn't refresh the package lists:\nE: Failed to fetch http://deb.debian.org/debian/dists/trixie/InRelease  Temporary failure resolving 'deb.debian.org'",
+                "This computer isn't online. Connect in Settings ▸ Network, then check again.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: Failed to fetch https://stewratt.github.io/ZymeOS/apt/dists/release/InRelease  Could not connect to stewratt.github.io:443",
+                "The update server can't be reached. It may be down for a while; try again later.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: The repository 'https://stewratt.github.io/ZymeOS/apt release InRelease' is not signed.",
+                "The repository isn't trusted: what it sent doesn't match its signature. Nothing was changed.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: Could not get lock /var/lib/apt/lists/lock. It is held by process 4242 (apt-get)",
+                "Another program is installing or updating software. Try again when it has finished.",
+            ),
+            (
+                "apt-get couldn't refresh the package lists:\nE: Write error - write (28: No space left on device)",
+                "The disk is full: there's no room for the updates. Free some space and try again.",
+            ),
+        ] {
+            fake.check_fails(said);
+            let mut page = Page::default();
+            let check = page.check().expect("a check");
+            fake.run(&mut page, check);
+            let failure = page.failure.clone().expect("a failure");
+            assert_eq!(failure.words, words);
+            assert_eq!(failure.detail, said, "apt's own lines under the words");
+            assert_eq!(page.plan, None);
+            assert_eq!(page.headline(), "", "the words say it");
+            assert!(!page.can_update());
+        }
+    }
+
+    #[test]
+    fn a_failing_update_says_why_and_sudo_and_a_missing_program_too() {
+        let fake = Fake::new("apply-fail");
+        let mut page = Page::default();
+        let check = page.check().expect("a check");
+        fake.run(&mut page, check);
+        fake.apply_fails("E: You don't have enough free space in /var/cache/apt/archives/.");
+        let update = page.update().expect("an update");
+        fake.run(&mut page, update);
+        assert_eq!(
+            page.failure.as_ref().map(|failure| failure.words.as_str()),
+            Some("The disk is full: there's no room for the updates. Free some space and try again.")
+        );
+        assert!(page.restart_words().is_empty(), "nothing was replaced");
+        assert_eq!(page.busy, None);
+        assert!(page.can_update(), "still waiting, to try again");
+        assert_eq!(fake.calls().iter().filter(|call| *call == "check --json").count(), 2, "no check after a failure");
+
+        fake.sudo_refuses();
+        let check = page.check().expect("a check");
+        fake.run(&mut page, check);
+        assert_eq!(
+            page.failure,
+            Some(Failure {
+                words: "This account isn't allowed to update Zyme OS: sudo refused.".to_owned(),
+                detail: "sudo: a password is required".to_owned()
+            })
+        );
+
+        let mut page = Page::default();
+        let check = page.check().expect("a check");
+        run(&Updater::at("/nonexistent/zyme-update"), check, &mut |outcome| page.apply(outcome));
+        assert_eq!(
+            page.failure.map(|failure| failure.words),
+            Some("sudo isn't installed, so Settings can't update Zyme OS.".to_owned())
+        );
+    }
+
+    #[test]
+    fn closing_mid_update_says_so_and_can_wait_for_the_end() {
+        let mut page = Page::default();
+        assert!(page.close_requested(), "nothing running: it closes");
+        page.busy = Some(Busy::Checking);
+        assert!(page.close_requested(), "a check can be closed on");
+        page.busy = None;
+        page.plan = parse_check(TWO).and_then(Result::ok);
+        page.update().expect("an update");
+        assert!(!page.close_requested(), "an update can't be closed on unasked");
+        assert!(page.closing);
+        page.keep_open();
+        assert!(!page.closing);
+        assert!(!page.close_requested());
+        page.close_when_done();
+        assert!(!page.closing);
+        assert!(!page.should_close(), "not while it runs");
+        page.apply(Outcome::Finished);
+        assert!(page.should_close());
+    }
+
+    #[test]
+    fn the_window_checks_only_when_asked_and_lists_what_waits() {
+        use i_slint_backend_testing::ElementHandle;
+
+        let fake = Fake::new("window");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::default()));
+        let jobs: Rc<RefCell<Vec<Job>>> = Rc::default();
+        let sink: Sink = {
+            let jobs = Rc::clone(&jobs);
+            Rc::new(move |job| jobs.borrow_mut().push(job))
+        };
+        attach(&app, Rc::clone(&page), sink, &Opened::install(&app));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.show().expect("show");
+        app.invoke_choose(area("updates"));
+        assert_eq!(jobs.borrow().as_slice(), [Job::Version], "opening reads the version and checks nothing");
+        assert_eq!(app.get_updates_headline(), "Nothing checked yet. Zyme OS looks for updates only when you ask.");
+        let take = || std::mem::take(&mut *jobs.borrow_mut());
+        let feed = |job: Job| {
+            fake.run(&mut page.borrow_mut(), job);
+            show(&app, &mut page.borrow_mut());
+        };
+        for job in take() {
+            feed(job);
+        }
+        assert_eq!(app.get_updates_version(), "0.39.0");
+
+        let check = ElementHandle::find_by_accessible_label(&app, "Check for updates").next().expect("the button");
+        check.invoke_accessible_default_action();
+        assert_eq!(jobs.borrow().as_slice(), [Job::Check]);
+        assert!(app.get_updates_busy());
+        assert_eq!(app.get_updates_headline(), "Checking for updates…");
+        for job in take() {
+            feed(job);
+        }
+        assert_eq!(app.get_updates_headline(), "2 updates waiting, 1.5 MB to download.");
+        assert_eq!(app.get_updates_changes().row_count(), 2);
+        assert!(app.get_updates_can_update());
+        let list = ElementHandle::find_by_element_id(&app, "App::update-list").next().expect("the list");
+        let (at, size) = (list.absolute_position(), list.size());
+        assert!((at.y + size.height - 436.0).abs() < 1.0, "down to the padding: {at:?} {size:?}");
+        assert!(ElementHandle::find_by_accessible_label(&app, "zyme-shell").next().is_some());
+        fits_page(&app, "updates");
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+
+        let update = ElementHandle::find_by_accessible_label(&app, "Update now").next().expect("the button");
+        update.invoke_accessible_default_action();
+        assert_eq!(jobs.borrow().as_slice(), [Job::Update]);
+        assert!(app.get_updates_updating());
+
+        // Closing mid-update keeps the window and shows the sheet.
+        app.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        assert!(app.window().is_visible(), "not closed into a half-finished upgrade");
+        assert!(app.get_updates_closing());
+        assert!(ElementHandle::find_by_accessible_label(&app, "Close when done").next().is_some());
+        app.invoke_updates_keep_open();
+        assert!(!app.get_updates_closing());
+
+        for job in take() {
+            feed(job);
+        }
+        assert_eq!(app.get_updates_headline(), "Zyme OS is up to date.");
+        assert_eq!(app.get_updates_changes().row_count(), 0);
+        assert!(!app.get_updates_can_update());
+        assert_eq!(app.get_updates_version(), "0.40.0");
+        assert_eq!(app.get_updates_restart(), "Restart to finish: the update replaced the shell.");
+        app.invoke_updates_restart_ask();
+        assert!(app.get_updates_confirming_restart());
+        assert!(jobs.borrow().is_empty(), "asked twice");
+        app.invoke_updates_restart_now();
+        assert_eq!(jobs.borrow().as_slice(), [Job::Restart]);
+        app.hide().expect("hide");
+        fits_page(&app, "updates");
     }
 }

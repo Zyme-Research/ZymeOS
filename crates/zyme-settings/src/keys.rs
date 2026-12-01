@@ -907,9 +907,11 @@ mod tests {
     #[test]
     fn no_activator_is_bound_twice_in_the_generated_config() {
         use crate::mode::{AREA as MODE, Mode, Preset};
-        for preset in Preset::ALL {
+        // Both modes with Tiled offered, and the session as 1.0 ships it
+        // ([466]): no `[simple-tile]` at all.
+        for (preset, offer_tiled) in [(Preset::Floating, true), (Preset::Tiled, true), (Preset::Tiled, false)] {
             let mut settings = Settings::default();
-            settings.set_area(MODE, &Mode { preset: Some(preset) }).expect("an object");
+            settings.set_area(MODE, &Mode { preset: Some(preset), offer_tiled }).expect("an object");
             let ini = crate::wayfire::generate(BASE, &settings);
             let found = activators(&ini);
             assert!(found.len() >= BINDS.len(), "every bind found: {found:?}");

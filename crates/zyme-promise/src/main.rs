@@ -1810,6 +1810,7 @@ fn show(app: &App, studio: &Studio) {
             key: tool.key().into(),
             active: tool == studio.canvas.tool().slot(),
             docs: tool.docs().into(),
+            hint: tool.hint().into(),
         })
         .collect();
     app.set_tools(ModelRc::new(VecModel::from(tools)));
@@ -3046,7 +3047,7 @@ mod tests {
     /// tool in hand, mid-press or not, leaves the pixels as they were.
     #[test]
     fn no_key_marks() {
-        let texts = ["v", "b", "n", "e", "s", "w", "i", "0", "?", "[", "]", "{", "}", " ", "\u{1b}", "\u{11}"];
+        let texts = ["v", "b", "d", "e", "s", "g", "i", "0", "?", "[", "]", "{", "}", " ", "\u{1b}", "\u{11}"];
         for tool in Tool::ALL {
             for pressing in [false, true] {
                 let mut studio = studio_with_a_layer();
@@ -3280,7 +3281,7 @@ mod tests {
     fn move_and_warp_need_a_picture_in_hand() {
         let mut studio = studio_with_a_layer();
         assert!(studio.commit());
-        for (tool, said) in [(Tool::Move, "Nothing in hand to move."), (Tool::Warp, "Nothing in hand to warp.")] {
+        for (tool, said) in [(Tool::Move, "Nothing in hand to move."), (Tool::Warp, "Nothing in hand to gwarp.")] {
             assert!(studio.choose_tool(tool));
             studio.press(800.0, 1000.0);
             assert!(!studio.canvas.stroking(), "{}", tool.name());
@@ -3606,7 +3607,7 @@ mod tests {
         assert!(studio.borrow_mut().choose_tool(Tool::Smudge));
         show(&app, &studio.borrow());
         assert!(!app.get_takes_tip());
-        assert!(!studio.borrow_mut().choose_tip(1), "Smudge stays round");
+        assert!(!studio.borrow_mut().choose_tip(1), "Smieer stays round");
 
         // Each strokes with it: half the dab only.
         let flat = |studio: &mut Studio| {
@@ -4782,7 +4783,7 @@ mod tests {
     }
 
     /// [265]: every tool on the bar has its own page in `docs/promise/`,
-    /// named by its stored name, Select's one page for every kind.
+    /// named as it is on screen ([470]), Select's one page for every kind.
     #[test]
     fn every_tool_has_its_documentation_entry() {
         for tool in Tool::ALL {
@@ -4837,17 +4838,22 @@ mod tests {
         };
 
         assert!(offered().is_none(), "closed at first");
-        for (name, entry) in [("Blur", "promise/blur"), ("Select", "promise/select"), ("Shape", "promise/shape")] {
+        for (name, entry) in [
+            ("Blur", "promise/blur"),
+            ("Gwarp", "promise/gwarp"),
+            ("Select", "promise/select"),
+            ("Shape", "promise/shape"),
+        ] {
             press(tile(name), PointerEventButton::Right);
             press(offered().unwrap_or_else(|| panic!("offered on {name}")), PointerEventButton::Left);
             assert_eq!(asked.borrow().last().map(String::as_str), Some(entry), "{name}");
             assert!(offered().is_none(), "choosing closes it");
         }
-        press(tile("Warp"), PointerEventButton::Right);
+        press(tile("Dust"), PointerEventButton::Right);
         assert!(offered().is_some());
         app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
         assert!(offered().is_none());
-        assert_eq!(asked.borrow().len(), 3);
+        assert_eq!(asked.borrow().len(), 4);
         assert_eq!(studio.canvas.tool(), Tool::Move, "a right-click picks no tool");
     }
 

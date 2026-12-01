@@ -4,7 +4,9 @@
 //! ([361]), and going to or
 //! taking a window to each of the five workspaces), each changed by clicking
 //! it and pressing the new combo, with Restore defaults; the mode, Floating
-//! or Tiled ([355]); and where new windows open. The page scrolls.
+//! or Tiled ([355]), shown only while Tiled is offered (off for 1.0,
+//! [466]: `zyme_settings::mode`); and where new windows open. The page
+//! scrolls.
 //!
 //! A combo another session bind has is refused and named; one that would
 //! take a key from typing (no Super, Ctrl or Alt) is refused; a bare Ctrl
@@ -32,8 +34,11 @@ use crate::{App, BindRow};
 pub struct Page {
     store: Option<Store>,
     pub keys: Keys,
-    /// Floating or Tiled, as stored.
+    /// Floating or Tiled, as in effect (Floating while Tiled isn't
+    /// offered, whatever is stored).
     pub mode: Preset,
+    /// Whether Tiled is offered ([466]): the MODE row shows only then.
+    pub tiled_offered: bool,
     /// The bind waiting for a combo, by id.
     pub capturing: Option<&'static str>,
     /// Why a combo was refused, a warning about one taken, or a change that
@@ -46,7 +51,14 @@ impl Page {
     /// read).
     pub fn new(store: Option<Store>) -> Page {
         let settings = store.as_ref().and_then(|store| store.read().ok()).unwrap_or_default();
-        Page { keys: settings.area(AREA), mode: Mode::read(&settings).preset(), store, ..Page::default() }
+        let mode = Mode::read(&settings);
+        Page {
+            keys: settings.area(AREA),
+            mode: mode.preset(),
+            tiled_offered: mode.offer_tiled,
+            store,
+            ..Page::default()
+        }
     }
 
     /// Changes the stored area: read afresh, `change` applied, written back.
@@ -131,24 +143,34 @@ impl Page {
         self.edit(|keys| keys.placement = Some(placement))
     }
 
-    /// Floating or Tiled, by its word; another word changes nothing. Read
-    /// afresh and written back at once, as the binds are.
+    /// Floating or Tiled, by its word; another word, or Tiled while it
+    /// isn't offered, changes nothing. Read afresh and written back at
+    /// once, as the binds are.
     pub fn mode(&mut self, name: &str) -> io::Result<()> {
         let Some(preset) = Preset::named(name) else { return Ok(()) };
         let Some(store) = &self.store else {
-            self.mode = preset;
+            if self.tiled_offered || preset == Preset::Floating {
+                self.mode = preset;
+            }
             return Ok(());
         };
+        let mut now = None;
         let result = store.change(|settings| {
             let mut stored = Mode::read(settings);
-            stored.preset = Some(preset);
-            if let Err(err) = settings.set_area(mode::AREA, &stored) {
-                eprintln!("zyme-settings: mode: {err}");
+            if stored.offered().contains(&preset) {
+                stored.preset = Some(preset);
+                if let Err(err) = settings.set_area(mode::AREA, &stored) {
+                    eprintln!("zyme-settings: mode: {err}");
+                }
             }
+            now = Some(stored);
         });
         match result {
             Ok(_) => {
-                self.mode = preset;
+                if let Some(stored) = now {
+                    self.mode = stored.preset();
+                    self.tiled_offered = stored.offer_tiled;
+                }
                 Ok(())
             }
             Err(err) => {
@@ -180,6 +202,7 @@ pub fn show(app: &App, page: &Page) {
     app.set_keys_changed(!page.keys.binds.is_empty());
     app.set_placement(page.keys.placement.unwrap_or_default().name().into());
     app.set_mode(page.mode.name().into());
+    app.set_tiled_offered(page.tiled_offered);
 }
 
 /// Wires the page's callbacks to `page`.

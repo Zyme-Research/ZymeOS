@@ -9,7 +9,7 @@
 //! pixel saw everything it would have seen untiled. A tiled picture is the
 //! untiled one, to the engine's rounding, not a blend that hides a join.
 //! The window is slid inward at the picture's edges, so every window of a
-//! picture is one size and the engine builds its plan once.
+//! picture is one size.
 //!
 //! *2×* is the 4× halved with Lanczos3, tile by tile: each tile's 4× is
 //! taken [`MARGIN`] input pixels wider (8 at 4×, past Lanczos3's 6 at a
@@ -87,22 +87,9 @@ pub fn upscale(net: &dyn Network, image: &RgbaImage, scale: Scale, tile: u32) ->
     let span = tile.saturating_add(2 * CONTEXT);
     // An axis one window covers is one tile: its window is the picture's
     // whole side, so tiling it finer would only run that window again.
-    let (tile_width, mut tile_height) =
+    let (tile_width, tile_height) =
         (if width <= span { width } else { tile }, if height <= span { height } else { tile });
-    let (window_width, mut window_height) = (width.min(span), height.min(span));
-    // A window both of whose sides are powers of two (a 512² or 1024²
-    // picture whole) runs about four times slower on tract than one a
-    // pixel off (`apps/upscaler.md` §6): such a picture is worked in two
-    // halves across, each window 2 × CONTEXT taller than its half.
-    if net.avoids_square_powers()
-        && window_width.is_power_of_two()
-        && window_height.is_power_of_two()
-        && tile_height == height
-        && height / 2 + 2 * CONTEXT < height
-    {
-        tile_height = height.div_ceil(2);
-        window_height = tile_height + 2 * CONTEXT;
-    }
+    let (window_width, window_height) = (width.min(span), height.min(span));
     for y0 in (0..height).step_by(tile_height as usize) {
         let y1 = (y0 + tile_height).min(height);
         let wy = start(y0, height, window_height);

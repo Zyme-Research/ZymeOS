@@ -343,9 +343,8 @@ fn window() -> Result<(), slint::PlatformError> {
         let (batch, denoise) = (Arc::clone(&queue.batch), queue.denoise);
         std::thread::spawn(move || {
             let open = |denoise| {
-                // [415]'s choice: ONNX Runtime, or tract when its library
-                // can't be loaded; the threads by its default.
-                Upscaler::open(zyme_upscaler::Options { denoise, ..Default::default() }).map_err(|e| e.to_string())
+                // On ONNX Runtime ([459]), the threads by its default.
+                Upscaler::open(zyme_upscaler::Options { denoise, ..Default::default() })
             };
             crate::queue::work(&queued, &batch, denoise, open, |event| {
                 let _ = events.unbounded_send(event);
@@ -461,7 +460,7 @@ fn window() -> Result<(), slint::PlatformError> {
 mod tests {
     use super::*;
     use crate::queue::Finished;
-    use zyme_upscaler::Engine;
+    use crate::queue::Unloaded;
 
     fn window_for(app: &App, queue: Queue) -> Window {
         let (jobs, _queued) = mpsc::channel();
@@ -512,7 +511,7 @@ mod tests {
             id: looks[0].id,
             picture: Some((crate::queue::small(&picture), (40, 30))),
         });
-        w.queue.heard(Event::Engine(Ok((Engine::Ort, None))));
+        w.queue.heard(Event::Engine(Ok(())));
         show(&app, &mut w);
         assert!(tile(&w, 0).has_picture && tile(&w, 0).waiting);
         assert_eq!(tile(&w, 0).note, "WAITING · 40 × 30 → 80 × 60");
@@ -576,7 +575,7 @@ mod tests {
 
     /// The window stops at its minimum size and nothing is cut off there
     /// (`core/app-feel.md` §3.15): empty, with more tiles than the grid
-    /// holds, on the fallback engine, and with the warning up.
+    /// holds, without ONNX Runtime, and with the warning up.
     #[test]
     fn nothing_is_cut_off_at_the_minimum_size() {
         i_slint_backend_testing::init_no_event_loop();
@@ -594,9 +593,10 @@ mod tests {
             picture.save(path).expect("a picture");
         }
         w.queue.add(&paths);
-        w.queue.heard(Event::Engine(Ok((
-            Engine::Tract,
-            Some("ONNX Runtime's library libonnxruntime.so.1 wasn't found; install zyme-onnxruntime".to_owned()),
+        w.queue.heard(Event::Engine(Err(Unloaded::NoRuntime(
+            "the Upscaler can't run here: ONNX Runtime can't be loaded (libonnxruntime.so.1: cannot open shared \
+             object file). On Zyme OS it comes with the zyme-onnxruntime package"
+                .to_owned(),
         ))));
         w.queue.status = "Upscaling 3 of 14… with a status line long enough to run past the top bar".into();
         show(&app, &mut w);

@@ -1,9 +1,11 @@
-//! The weights: stack B's, fetched from Hugging Face at pinned revisions
-//! into a folder of their own and checked against pinned SHA-256s.
+//! The engine's files: SD 1.5's text encoder and tokenizer, and the three
+//! models exported for ONNX Runtime, fetched from one GitHub release of this
+//! repository into a folder of their own and checked against pinned
+//! SHA-256s.
 //!
 //! *Where:* `<data>/zyme/lite/models` (`~/.local/share` on Linux,
 //! `~/Library/Application Support` on macOS, `%APPDATA%` on Windows), not
-//! the cache folder Matte's 4.6 MB model lives in: 4.4 GB that a cache
+//! the cache folder Matte's 4.6 MB model lives in: 4.1 GB that a cache
 //! cleaner may empty would have to come down again.
 //!
 //! *Resumable:* each file comes down into `.<name>.part` beside it, asked
@@ -12,18 +14,19 @@
 //! picks up where it stopped; a fetch run again over a full folder only
 //! checks it.
 //!
-//! *Checked once:* hashing 4.4 GB takes seconds, so a verified file's size
+//! *Checked once:* hashing 4 GB takes seconds, so a verified file's size
 //! and modification time are kept in `verified.json`, and a file that still
 //! has both isn't hashed again on load. A file changed since is hashed.
 //!
-//! *Two engines, two sources:* candle reads all seven files, fetched from
-//! their own Hugging Face repositories ([`FILES`], [`fetch`]). ONNX Runtime
-//! ([`Backend::Ort`]) reads the text encoder and the tokenizer's two from
-//! here ([`needed`]) and its three models from the ONNX files ([`ONNX_FILES`],
-//! in [`onnx_dir`]), exported once from these weights; all seven of its
-//! files come from one GitHub release of this repository ([`RELEASE`],
-//! [`ORT_FILES`], [`fetch_ort`]), the UNet's weights in two parts joined
-//! back into one file as they arrive.
+//! *One source:* the engine reads the text encoder and the tokenizer's two
+//! files from here ([`needed`]) and its three models from the ONNX files
+//! ([`ONNX_FILES`], in [`onnx_dir`]), exported once from stack B's weights
+//! ([`FILES`], pinned at their Hugging Face revisions as the export's
+//! sources). All seven come from one GitHub release of this repository
+//! ([`RELEASE`], [`ort_files`], [`fetch_ort`]), the UNet's weights in two
+//! parts joined back into one file as they arrive. candle, the first
+//! engine, fetched all seven of [`FILES`] from Hugging Face itself; it left
+//! in [459], and with it that fetch.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -35,9 +38,9 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::Error;
 pub use crate::release::TOKEN_VAR;
 use crate::release::{Failed, Opened, Source, Why};
-use crate::{Backend, Error};
 
 const SD15: &str = "stable-diffusion-v1-5/stable-diffusion-v1-5";
 const SD15_AT: &str = "451f4fe16113bff5a5d2269ed5ad43b0592e9a14";
@@ -46,8 +49,8 @@ const LCM_LORA_AT: &str = "cf2fced511dbe7e26c8d1d397e728fbab875db4b";
 const TAESD: &str = "madebyollin/taesd";
 const TAESD_AT: &str = "614f76814bbe30edbe2e627ace1c2234c81a2c0e";
 
-/// One file of weights: what it's called here, where it comes from, and
-/// what it must be.
+/// One file of stack B's weights: what it's called here, where it came
+/// from, and what it must be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelFile {
     /// Its name in the models folder.
@@ -63,16 +66,14 @@ pub struct ModelFile {
     pub sha256: &'static str,
 }
 
-impl ModelFile {
-    /// Where it's downloaded from.
-    pub fn url(&self) -> String {
-        format!("https://huggingface.co/{}/resolve/{}/{}", self.repo, self.revision, self.path)
-    }
-}
-
-/// Every file the engine reads: SD 1.5's UNet, text encoder, VAE and
-/// tokenizer, the LCM LoRA, and TAESD. Not SD 1.5's safety checker, or its
-/// `.bin`, `.ckpt` and fp16 copies, as stack B skips them.
+/// Stack B's weights, at the revisions pinned: SD 1.5's UNet, text encoder,
+/// VAE and tokenizer, the LCM LoRA, and TAESD (not SD 1.5's safety checker,
+/// or its `.bin`, `.ckpt` and fp16 copies, as stack B skips them). The ONNX
+/// files were exported from them, and the release's bundle checks the
+/// export's sources against these pins (`blendbench/tools/bundle_onnx.py`
+/// reads them from here, so they have one home). The engine reads three
+/// ([`needed`]); the others are named so Remove takes away a copy candle
+/// fetched before [459].
 pub const FILES: [ModelFile; 7] = [
     ModelFile {
         name: "unet.safetensors",
@@ -132,18 +133,13 @@ pub const FILES: [ModelFile; 7] = [
     },
 ];
 
-/// What all of [`FILES`] come to, in bytes: about 4.4 GB.
-pub fn total_bytes() -> u64 {
-    FILES.iter().map(|file| file.bytes).sum()
-}
-
-/// The files `backend` reads from the models folder: all of them for
-/// candle; for ONNX Runtime only the text encoder and the tokenizer's (the
-/// prompt is still encoded on candle), not the 3.4 GB UNet, the VAE or
-/// TAESD, which come as ONNX files instead.
-pub fn needed(backend: Backend) -> Vec<&'static ModelFile> {
-    let ort_reads = ["text_encoder.safetensors", "vocab.json", "merges.txt"];
-    FILES.iter().filter(|file| backend == Backend::Candle || ort_reads.contains(&file.name)).collect()
+/// The files the engine reads from the models folder: SD 1.5's text
+/// encoder and the tokenizer's two (the prompt is encoded by Zyme Lite's
+/// own code, `clip.rs`), not the 3.4 GB UNet, the VAE or TAESD, which come
+/// as ONNX files instead.
+pub fn needed() -> Vec<&'static ModelFile> {
+    let reads = ["text_encoder.safetensors", "vocab.json", "merges.txt"];
+    FILES.iter().filter(|file| reads.contains(&file.name)).collect()
 }
 
 /// Where the weights are kept: `<data>/zyme/lite/models`. `None` without a
@@ -166,79 +162,12 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// The files in `dir` that aren't there whole yet (by size alone; a fetch
-/// checks them).
-pub fn missing(dir: &Path) -> Vec<&'static ModelFile> {
-    missing_of(dir, &FILES.iter().collect::<Vec<_>>())
-}
-
-/// Those of `files` that aren't in `dir` whole yet.
-pub fn missing_of(dir: &Path, files: &[&'static ModelFile]) -> Vec<&'static ModelFile> {
-    files
-        .iter()
-        .copied()
-        .filter(|file| !fs::metadata(dir.join(file.name)).is_ok_and(|meta| meta.len() == file.bytes))
-        .collect()
-}
-
-/// Makes `dir` hold every file of [`FILES`], whole and matching its hash:
-/// a file already there is checked (hashed unless `verified.json` vouches
-/// for it), anything missing or wrong is downloaded, a cut-off download
-/// resumed. `progress` is called as bytes arrive (each megabyte or so).
-pub fn fetch(dir: &Path, progress: impl FnMut(&Progress)) -> Result<(), Error> {
-    fetch_files(dir, &FILES.iter().collect::<Vec<_>>(), progress)
-}
-
 /// A stop flag never raised: the command line's fetches run to the end.
 static NEVER: AtomicBool = AtomicBool::new(false);
 
-/// [`fetch`] for `files` alone (as [`needed`] lists them for an engine).
-pub fn fetch_files(dir: &Path, files: &[&'static ModelFile], progress: impl FnMut(&Progress)) -> Result<(), Error> {
-    fetch_files_until(dir, files, &NEVER, progress)
-}
-
-/// [`fetch_files`], stopped with [`Error::Stopped`] soon after `stop` is
-/// raised (within a megabyte), what came down kept for the next fetch.
-fn fetch_files_until(
-    dir: &Path,
-    files: &[&'static ModelFile],
-    stop: &AtomicBool,
-    mut progress: impl FnMut(&Progress),
-) -> Result<(), Error> {
-    fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    let mut ledger = Ledger::read(dir);
-    let total = files.iter().map(|file| file.bytes).sum();
-    let mut done = 0;
-    for &file in files {
-        let path = dir.join(file.name);
-        let (name, bytes) = (file.name, file.bytes);
-        if ledger.vouches(&path, name, file.sha256) || hash_matches(&path, bytes, file.sha256)? {
-            ledger.record(&path, name, file.sha256);
-            done += bytes;
-            progress(&Progress { name, bytes, file_done: bytes, done, total });
-            continue;
-        }
-        let url = file.url();
-        let whole = [Piece { asset: name, offset: 0, bytes, sha256: file.sha256 }];
-        let mut open = |_: &Piece<'_>, from: u64| hugging_face(&url, from);
-        download(dir, &Pinned { name, bytes, sha256: file.sha256 }, &whole, &mut open, stop, &mut |file_done| {
-            progress(&Progress { name, bytes, file_done, done: done + file_done, total });
-        })?;
-        ledger.record(&path, file.name, file.sha256);
-        ledger.write(dir);
-        done += file.bytes;
-    }
-    ledger.write(dir);
-    Ok(())
-}
-
-/// Checks that every file is in `dir` and is the one pinned, hashing only
-/// those `verified.json` doesn't vouch for. Downloads nothing.
-pub fn verify(dir: &Path) -> Result<(), Error> {
-    verify_files(dir, &FILES.iter().collect::<Vec<_>>())
-}
-
-/// [`verify`] for `files` alone: what one engine reads ([`needed`]).
+/// Checks that each of `files` (what the engine reads, [`needed`]) is in
+/// `dir` and is the one pinned, hashing only those `verified.json` doesn't
+/// vouch for. Downloads nothing.
 pub fn verify_files(dir: &Path, files: &[&'static ModelFile]) -> Result<(), Error> {
     let pinned: Vec<(&str, &str)> = files.iter().map(|file| (file.name, file.sha256)).collect();
     for &(name, _) in &pinned {
@@ -334,9 +263,8 @@ impl ReleaseFile {
     }
 }
 
-/// The three of [`FILES`] the ONNX Runtime engine reads from the models
-/// folder ([`needed`]), as its release holds them: the pins are
-/// [`FILES`]'s own.
+/// The three of [`FILES`] the engine reads from the models folder
+/// ([`needed`]), as its release holds them: the pins are [`FILES`]'s own.
 pub const ORT_MODELS: [ReleaseFile; 3] =
     [ReleaseFile::as_is(&FILES[1]), ReleaseFile::as_is(&FILES[3]), ReleaseFile::as_is(&FILES[4])];
 
@@ -404,8 +332,7 @@ pub fn missing_ort<'a>(models: &'a Path, onnx: &'a Path) -> Vec<(&'a Path, &'sta
     ort_files(models, onnx).into_iter().filter(|&(dir, file)| !whole(dir, file)).collect()
 }
 
-/// [`fetch`] for the ONNX Runtime engine: makes `models` and `onnx` hold
-/// its seven files ([`ort_files`]) whole and matching their pins, from
+/// Makes `models` and `onnx` hold the engine's seven files ([`ort_files`]) whole and matching their pins, from
 /// [`RELEASE`]. A split file's parts come down in order into one file,
 /// hashed as they arrive, renamed in only if whole and matching; a fetch cut
 /// off, in a part or between two, resumes where it stopped. With a GitHub
@@ -469,8 +396,8 @@ pub fn verify_onnx(dir: &Path) -> Result<(), Error> {
     for file in &ONNX_FILES {
         if !dir.join(file.name).is_file() {
             return Err(Error::Engine(format!(
-                "{} isn't in {}: fetch the ONNX Runtime engine's files first (zyme-lite --fetch --engine ort), \
-                 or give the folder they are in with --onnx",
+                "{} isn't in {}: fetch the engine's files first (zyme-lite --fetch), or give the folder they \
+                 are in with --onnx",
                 file.name,
                 dir.display()
             )));
@@ -502,20 +429,16 @@ impl OnDisk {
     }
 }
 
-/// Checks what `backend` reads with the library's own verification (as
+/// Checks what the engine reads with the library's own verification (as
 /// [`verify_files`] and [`verify_onnx`] check): each file there whole and
 /// matching its pin, hashed once and then vouched for by `verified.json`.
 /// Downloads nothing. The first time, hashing 4 GB takes some seconds, so
 /// it belongs off a window's thread. `onnx` is the ONNX files' folder
 /// (`None`: [`onnx_dir`]).
-pub fn check(backend: Backend, models: &Path, onnx: Option<&Path>) -> Result<OnDisk, Error> {
+pub fn check(models: &Path, onnx: Option<&Path>) -> Result<OnDisk, Error> {
     let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
-    let files: Vec<(&Path, &'static str, u64, &'static str)> = match backend {
-        Backend::Candle => FILES.iter().map(|file| (models, file.name, file.bytes, file.sha256)).collect(),
-        Backend::Ort => {
-            ort_files(models, &onnx).into_iter().map(|(dir, file)| (dir, file.name, file.bytes, file.sha256)).collect()
-        }
-    };
+    let files: Vec<(&Path, &'static str, u64, &'static str)> =
+        ort_files(models, &onnx).into_iter().map(|(dir, file)| (dir, file.name, file.bytes, file.sha256)).collect();
     check_files(&files)
 }
 
@@ -551,28 +474,22 @@ fn check_files(files: &[(&Path, &'static str, u64, &'static str)]) -> Result<OnD
     Ok(found)
 }
 
-/// Fetches what `backend` lacks, as [`fetch`] (candle, from Hugging Face)
-/// or [`fetch_ort`] (ONNX Runtime, from the release) do, stopped with
+/// Fetches what the engine lacks, as [`fetch_ort`] does, stopped with
 /// [`Error::Stopped`] soon after `stop` is raised (within a megabyte). What
 /// came down is kept, and a finished file is never fetched twice. The app's
 /// download ([404]).
 pub fn fetch_engine(
-    backend: Backend,
     models: &Path,
     onnx: Option<&Path>,
     stop: &AtomicBool,
     progress: impl FnMut(&Progress),
 ) -> Result<(), Error> {
-    match backend {
-        Backend::Candle => fetch_files_until(models, &FILES.iter().collect::<Vec<_>>(), stop, progress),
-        Backend::Ort => {
-            let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
-            fetch_release_until(&ort_files(models, &onnx), &mut [Source::github(RELEASE)], stop, progress)
-        }
-    }
+    let onnx = onnx.map_or_else(|| onnx_dir(models), Path::to_owned);
+    fetch_release_until(&ort_files(models, &onnx), &mut [Source::github(RELEASE)], stop, progress)
 }
 
-/// Takes both engines' files out of `models` and its `onnx` folder (`None`:
+/// Takes Zyme Lite's files out of `models` (the engine's, and any of
+/// [`FILES`] candle fetched before [459]) and its `onnx` folder (`None`:
 /// [`onnx_dir`]), each by its own name, with its part-file and the folder's
 /// `verified.json`. Nothing else in either folder is touched, and a folder
 /// is taken away only when that leaves it empty. Returns the bytes freed.
@@ -632,15 +549,6 @@ struct Piece<'a> {
 /// Asks for a piece's bytes from an offset into it: the bytes, or the
 /// address asked and why not.
 type Open<'a> = dyn FnMut(&Piece<'_>, u64) -> Result<Opened, Failed> + 'a;
-
-/// A GET of a Hugging Face file from byte `from` on.
-fn hugging_face(url: &str, from: u64) -> Result<Opened, Failed> {
-    let request = ureq::get(url);
-    let request = if from > 0 { request.header("Range", format!("bytes={from}-")) } else { request };
-    let response = request.call().map_err(|e| Failed::new(url, e.to_string(), crate::release::classify(&e)))?;
-    let partial = response.status().as_u16() == 206;
-    Ok(Opened { url: url.to_owned(), partial, body: Box::new(response.into_body().into_reader()) })
-}
 
 /// Downloads `file` into `dir` as `pieces`, in order, into one part-file
 /// (`.<name>.part`), resuming it where it ends, hashing as it goes; renamed
@@ -877,47 +785,42 @@ mod tests {
             assert_eq!(file.sha256.len(), 64, "{}", file.name);
             assert!(file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
             assert_eq!(file.revision.len(), 40, "{}", file.name);
-            assert!(file.url().starts_with("https://huggingface.co/"));
         }
-        assert_eq!(total_bytes(), 4_411_076_119);
         let names: std::collections::HashSet<&str> = FILES.iter().map(|file| file.name).collect();
         assert_eq!(names.len(), FILES.len(), "each file its own name");
     }
 
     #[test]
-    fn an_empty_folder_misses_everything_and_fails_its_check() {
+    fn an_empty_folder_fails_its_check() {
         let dir = scratch("empty");
-        assert_eq!(missing(&dir).len(), FILES.len());
-        assert!(matches!(verify(&dir), Err(Error::Missing { .. })));
+        assert!(matches!(verify_files(&dir, &needed()), Err(Error::Missing { .. })));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_wrong_file_fails_its_hash_and_isnt_vouched_for() {
         let dir = scratch("wrong");
-        for file in &FILES {
+        for file in needed() {
             fs::write(dir.join(file.name), b"not the weights").expect("file");
         }
-        assert!(matches!(verify(&dir), Err(Error::Checksum { .. })));
+        assert!(matches!(verify_files(&dir, &needed()), Err(Error::Checksum { .. })));
         let ledger = Ledger::read(&dir);
         assert!(ledger.files.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn onnx_runtime_reads_only_the_text_encoder_and_tokenizer_from_here() {
-        assert_eq!(needed(Backend::Candle).len(), FILES.len());
-        let names: Vec<&str> = needed(Backend::Ort).iter().map(|file| file.name).collect();
+    fn the_engine_reads_only_the_text_encoder_and_tokenizer_from_here() {
+        let names: Vec<&str> = needed().iter().map(|file| file.name).collect();
         assert_eq!(names, ["text_encoder.safetensors", "vocab.json", "merges.txt"]);
         let dir = scratch("subset");
         // The tokenizer's two files, the right size but wrong: caught, though
         // the UNet isn't there at all.
-        assert!(matches!(verify_files(&dir, &needed(Backend::Ort)), Err(Error::Missing { .. })));
-        for file in needed(Backend::Ort) {
+        assert!(matches!(verify_files(&dir, &needed()), Err(Error::Missing { .. })));
+        for file in needed() {
             fs::write(dir.join(file.name), b"not it").expect("file");
         }
-        assert!(matches!(verify_files(&dir, &needed(Backend::Ort)), Err(Error::Checksum { .. })));
-        assert_eq!(missing_of(&dir, &needed(Backend::Ort)).len(), 3, "by size, none whole");
+        assert!(matches!(verify_files(&dir, &needed()), Err(Error::Checksum { .. })));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -947,9 +850,9 @@ mod tests {
         assert_eq!(files.len(), 7);
         // The three from the models folder are FILES' own, as needed() lists them.
         let from_models: Vec<&str> = files.iter().filter(|(dir, _)| *dir == models).map(|(_, f)| f.name).collect();
-        let needed_names: Vec<&str> = needed(Backend::Ort).iter().map(|file| file.name).collect();
+        let needed_names: Vec<&str> = needed().iter().map(|file| file.name).collect();
         assert_eq!(from_models, needed_names);
-        for (file, pinned) in ORT_MODELS.iter().zip(needed(Backend::Ort)) {
+        for (file, pinned) in ORT_MODELS.iter().zip(needed()) {
             assert_eq!((file.bytes, file.sha256, file.parts.len()), (pinned.bytes, pinned.sha256, 0));
         }
         let mut assets = std::collections::HashSet::new();

@@ -10,3 +10,4 @@ X-Zyme-Input=true
 X-Zyme-Output=true
 X-Zyme-Wants-RAM=8
 X-Zyme-Needs-RAM=6
+X-Zyme-Needs-Network=true

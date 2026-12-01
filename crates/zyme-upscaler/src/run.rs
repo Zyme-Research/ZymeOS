@@ -7,7 +7,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use image::{ImageFormat, RgbaImage};
-use zyme_upscaler::{Engine, MODEL, Scale, Upscaler, default_tile, tile};
+use zyme_upscaler::{MODEL, Scale, Upscaler, default_tile, tile};
 
 /// What a run was asked to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,28 +21,18 @@ pub struct Options {
     /// `None`: [`default_tile`].
     pub tile: Option<u32>,
     pub threads: Option<usize>,
-    /// `--engine`; `None`: ONNX Runtime, falling back to tract.
-    pub engine: Option<Engine>,
 }
 
 impl Options {
     /// The defaults, run on `from`.
     pub fn new(from: PathBuf) -> Options {
         let load = zyme_upscaler::Options::default();
-        Options {
-            from,
-            out: None,
-            scale: Scale::default(),
-            denoise: load.denoise,
-            tile: None,
-            threads: None,
-            engine: load.engine,
-        }
+        Options { from, out: None, scale: Scale::default(), denoise: load.denoise, tile: None, threads: None }
     }
 
     /// How the model is loaded for this run.
     pub fn load(&self) -> zyme_upscaler::Options {
-        zyme_upscaler::Options { denoise: self.denoise, engine: self.engine, threads: self.threads }
+        zyme_upscaler::Options { denoise: self.denoise, threads: self.threads }
     }
 
     /// What a picture's `derived` record says made it.
@@ -217,13 +207,7 @@ mod tests {
         );
         let plain = parse(&["--run", "in"]).expect("parsed").expect("options");
         assert_eq!(plain, Options::new("in".into()));
-        assert_eq!((plain.scale, plain.denoise, plain.engine), (Scale::X2, 0.5, None), "the defaults");
-        for (name, engine) in [("ort", Engine::Ort), ("tract", Engine::Tract)] {
-            assert_eq!(
-                parse(&["--run", "in", "--engine", name]).expect("parsed").expect("options").engine,
-                Some(engine)
-            );
-        }
+        assert_eq!((plain.scale, plain.denoise), (Scale::X2, 0.5), "the defaults");
         assert_eq!(parse(&["--run", "-"]).expect("parsed").expect("options").from, PathBuf::from(crate::STDIN));
         assert_eq!(parse(&["--help"]), Ok(None));
         for bad in [
@@ -235,7 +219,7 @@ mod tests {
             &["--run", "in", "--denoise", "-0.1"],
             &["--run", "in", "--denoise"],
             &["--run", "in", "--tile", "8"],
-            &["--run", "in", "--engine", "cuda"],
+            &["--run", "in", "--engine", "tract"],
             &["--run", "in", "--threads", "0"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
@@ -318,9 +302,14 @@ mod tests {
     }
 
     /// The real model, end to end through `one`: a 2× and a 4× written
-    /// headless at their sizes, with lineage.
+    /// headless at their sizes, with lineage. On ONNX Runtime, so passed
+    /// over where its library can't be loaded (CI).
     #[test]
     fn a_run_writes_the_2x_and_the_4x() {
+        if let Err(why) = zyme_onnx::available() {
+            eprintln!("not run: {why}");
+            return;
+        }
         let root = scratch("one");
         let source = root.join("small.png");
         image::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference.png"))

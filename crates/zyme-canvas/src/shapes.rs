@@ -416,6 +416,24 @@ pub struct Frame {
     pub angle: f32,
 }
 
+/// How a frame laid by the app may change (`Canvas::lay_frame_with`): its
+/// corners keep its aspect and stop at `largest` and at `smallest` either
+/// way, and with `upright` it has no knob and never turns. `lay_frame`'s is
+/// `Framing::up_to`: no least size, and turning.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Framing {
+    pub largest: (f32, f32),
+    pub smallest: (f32, f32),
+    pub upright: bool,
+}
+
+impl Framing {
+    /// Never larger than `largest`, as small as a pixel, and turning.
+    pub fn up_to(largest: (f32, f32)) -> Framing {
+        Framing { largest, smallest: (0.0, 0.0), upright: false }
+    }
+}
+
 /// What a press on a placement takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grab {
@@ -528,6 +546,38 @@ impl Frame {
         Frame { centre, size: (width, height), angle: self.angle }
     }
 
+    /// A frame's (`Canvas::lay_frame`) `handle` dragged from `from` to
+    /// `to`, this the frame as it last was: a corner scales it from
+    /// `start` keeping its aspect, as Fabric's uniform scaling does, and an
+    /// edge takes nothing. Past `framing.largest` either way it's that size
+    /// where it last fitted, as Zyme Draw's frame cards stop it; under
+    /// `framing.smallest` either way it stays as it last was (Z's Deeper,
+    /// [469]: the corners stop).
+    pub(crate) fn framed(
+        &self,
+        start: &Frame,
+        handle: Handle,
+        from: (f32, f32),
+        to: (f32, f32),
+        framing: &Framing,
+    ) -> Frame {
+        if !handle.is_corner() {
+            return *self;
+        }
+        let next = start.scaled(handle, from, to, true);
+        // A hair over, from the aspect's arithmetic, is still the whole.
+        let fits = |side: f32, most: f32| side <= most + 1e-3;
+        let (largest, smallest) = (framing.largest, framing.smallest);
+        if !fits(smallest.0, next.size.0) || !fits(smallest.1, next.size.1) {
+            return *self;
+        }
+        if fits(next.size.0, largest.0) && fits(next.size.1, largest.1) {
+            next
+        } else {
+            Frame { size: largest, ..*self }
+        }
+    }
+
     /// Turned by the angle the pointer went round its centre from `from`
     /// to `to`; with `snap` (Shift) the turn is a multiple of
     /// `SNAP_DEGREES`.
@@ -613,17 +663,20 @@ impl Placement {
         Handle::ALL.into_iter().map(|handle| self.frame.handle(handle)).chain([self.frame.knob(zoom)]).collect()
     }
 
-    /// Its frame and the knob's stalk, as path commands in canvas pixels.
-    pub(crate) fn guides(&self, zoom: f32) -> String {
+    /// Its frame and, with `knob`, the knob's stalk, as path commands in
+    /// canvas pixels.
+    pub(crate) fn guides(&self, zoom: f32, knob: bool) -> String {
         let [a, b, c, d] = self.frame.corners();
-        let top = self.frame.handle(Handle::Top);
-        let knob = self.frame.knob(zoom);
         let mut path = String::new();
         for (i, (x, y)) in [a, b, c, d, a].into_iter().enumerate() {
             let command = if i == 0 { 'M' } else { 'L' };
             path.push_str(&format!("{command} {x:.1} {y:.1} "));
         }
-        path.push_str(&format!("M {:.1} {:.1} L {:.1} {:.1} ", top.0, top.1, knob.0, knob.1));
+        if knob {
+            let top = self.frame.handle(Handle::Top);
+            let knob = self.frame.knob(zoom);
+            path.push_str(&format!("M {:.1} {:.1} L {:.1} {:.1} ", top.0, top.1, knob.0, knob.1));
+        }
         path
     }
 }
@@ -770,7 +823,7 @@ mod tests {
         let all = format!("{even}{odd}");
         assert!(all.contains("150.0 125.0") || all.contains("150.0 125"), "the top left corner");
         assert_eq!(placement.nodes(1.0).len(), 9);
-        assert!(placement.guides(1.0).starts_with("M 150.0 125.0"));
+        assert!(placement.guides(1.0, true).starts_with("M 150.0 125.0"));
     }
 
     #[test]

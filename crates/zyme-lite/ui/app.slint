@@ -54,12 +54,10 @@ export component App inherits AppWindow {
     // 2 downloading, 3 a download that failed or was stopped, 4 ready,
     // 5 removing the models.
     in property <int> phase;
-    // The prompt's (or the failure's) heading and words, and its buttons:
-    // the first always there, the second only when it has words.
+    // The prompt's (or the failure's) heading and words, and its button.
     in property <string> heading;
     in property <string> words;
     in property <string> primary-text: "Download";
-    in property <string> secondary-text;
     // The download: the file in hand, its bytes done, and how far all of it is.
     in property <string> file-name;
     in property <string> file-bytes;
@@ -94,7 +92,6 @@ export component App inherits AppWindow {
     in property <string> mod-name: "Ctrl";
 
     callback primary();
-    callback secondary();
     callback stop-download();
     callback start-run();
     callback stop-run();
@@ -257,10 +254,6 @@ export component App inherits AppWindow {
                                             text: root.primary-text;
                                             primary: true;
                                             clicked => { root.primary(); keys.focus(); }
-                                        }
-                                        if (root.phase == 1 || root.phase == 3) && root.secondary-text != "": ZButton {
-                                            text: root.secondary-text;
-                                            clicked => { root.secondary(); keys.focus(); }
                                         }
                                         if root.phase == 2: ZButton {
                                             text: root.stopping-download ? "Stopping…" : "Stop";

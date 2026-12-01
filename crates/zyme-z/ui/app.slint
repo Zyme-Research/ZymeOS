@@ -89,7 +89,8 @@ export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 // `group` is the Select slot ([166]), -1 for `index`: a click takes it up
 // at its kind last used (`select-face`); the kind is chosen on the options
 // bar. `docs` is its documentation entry ([265], `z/blur`), which its
-// right-click offers.
+// right-click offers. `hint` is its hover tip: name and key
+// ("Gwarp — G", [473]).
 export struct ToolButton {
     index: int,
     name: string,
@@ -97,6 +98,7 @@ export struct ToolButton {
     active: bool,
     group: bool,
     docs: string,
+    hint: string,
 }
 
 // Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
@@ -798,7 +800,7 @@ export component App inherits AppWindow {
             enabled: true,
             submenu: [
                 { id: "layer.new-adjustment.blur", label: "Blur", enabled: true },
-                { id: "layer.new-adjustment.noise", label: "Noise", enabled: true },
+                { id: "layer.new-adjustment.noise", label: "Dust", enabled: true },
                 { id: "layer.new-adjustment.hsv", label: "Hue/Saturation/Lightness", enabled: true },
             ],
         },
@@ -1147,7 +1149,7 @@ export component App inherits AppWindow {
                             fore: root.fore-grey;
                             back: root.back-grey;
                             clicked => { root.greys-swapped(); keys.focus(); }
-                            changed hovered => { root.hover(self.hovered, "Black hides, white reveals — X swaps, D resets", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed hovered => { root.hover(self.hovered, "Black hides, white reveals — X swaps, Shift + D resets", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         if CanvasState.brush: BarSlider {
                             label: "Size";
@@ -1386,7 +1388,7 @@ export component App inherits AppWindow {
                             root.hover-name = "";
                             docs-menu.open(tool.docs, x, y);
                         }
-                        changed hovered => { root.hover(self.hovered, tool.name + " — " + tool.key, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
+                        changed hovered => { root.hover(self.hovered, tool.hint, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
                 VRule { }
@@ -2241,6 +2243,8 @@ export component App inherits AppWindow {
                                 { id: "image.mirror-duplicate", label: "Mirror duplicate", shortcut: "Shift+Y", enabled: root.has-layer },
                             ],
                         },
+                        { separator: true },
+                        { id: "image.deeper", label: "Deeper", enabled: root.has-layer },
                     ],
                 },
                 { title: "Layer", items: root.layer-items },

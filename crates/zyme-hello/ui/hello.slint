@@ -15,11 +15,13 @@ export struct Fact {
     value: string,
 }
 
-// One installed app: its verdict in words, and why where it warns.
+// One installed app: its verdict in words, why where it warns, and a note
+// where it needs the network once to set up ([474]).
 export struct AppRow {
     name: string,
     verdict: string,
     reason: string,
+    note: string,
     warns: bool,
 }
 
@@ -60,11 +62,16 @@ export component Hello inherits AppWindow {
     in property <[WelcomeChoice]> welcome-choices;
     // The button's words where the step opens another app, else empty.
     in property <string> welcome-action;
+    // The line over the Docs button, on the last step only, else empty.
+    in property <string> welcome-docs;
+    // The line pointing to Settings ▸ Updates, on the last step on Linux.
+    in property <string> welcome-updates;
     // What went wrong with the last press, if anything.
     in property <string> welcome-status;
     callback welcome-open();
     callback welcome-choose(int);
     callback welcome-act();
+    callback welcome-open-docs();
     callback welcome-back();
     callback welcome-next();
     callback welcome-skip();
@@ -149,6 +156,26 @@ export component Hello inherits AppWindow {
                             color: Theme.muted;
                             wrap: word-wrap;
                         }
+                        if root.welcome-docs != "": Text {
+                            text: root.welcome-docs;
+                            font-size: Theme.text-md;
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                        if root.welcome-docs != "": HorizontalLayout {
+                            alignment: start;
+                            ZButton {
+                                text: "open Docs";
+                                clicked => { root.welcome-open-docs(); }
+                            }
+                        }
+                        if root.welcome-updates != "": Text {
+                            text: root.welcome-updates;
+                            font-size: Theme.text-sm;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                        }
+
                         if root.welcome-status != "": Text {
                             text: root.welcome-status;
                             font-size: Theme.text-sm;
@@ -231,12 +258,19 @@ export component Hello inherits AppWindow {
                                 font-size: Theme.text-md;
                                 color: app.warns ? Theme.alarm : Theme.muted;
                             }
-                            Text {
+                            if app.reason != "": Text {
                                 text: app.reason;
                                 font-size: Theme.text-md;
                                 color: Theme.alarm;
                                 wrap: word-wrap;
                             }
+                            if app.note != "": Text {
+                                text: app.note;
+                                font-size: Theme.text-md;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                            if app.reason == "" && app.note == "": Rectangle { }
                         }
 
 

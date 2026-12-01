@@ -12,7 +12,9 @@
 //!
 //! The model is loaded once per run of the app and shared by every request
 //! (`matte`); the first use downloads its weights, the line saying so going
-//! to the status line.
+//! to the status line. It runs on ONNX Runtime ([455], [459]); where its
+//! library can't be loaded, the request says the cutout can't run here and
+//! why, as any other failure is said.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -108,6 +110,11 @@ pub fn matte(notice: impl FnOnce(&str)) -> Result<Arc<Matte>, String> {
     Ok(matte)
 }
 
+/// What the status line says where ONNX Runtime can't be loaded: the
+/// cutout stays in the menu and says plainly why it can't run (principle
+/// 10); the whole reason goes to stderr.
+pub const UNAVAILABLE: &str = "the cutout can't run here: ONNX Runtime isn't installed (the zyme-onnxruntime package).";
+
 /// Why the model couldn't run, short enough for the status line. The
 /// whole of it goes to stderr, named after the program running it
 /// (`zyme-z: cut out subject: …`).
@@ -118,6 +125,7 @@ pub fn readable(error: Error) -> String {
             "the cutout model isn't downloaded yet and there's no network: connect, and it downloads once (4.6 MB)."
                 .to_owned()
         }
+        Error::Unavailable(_) => UNAVAILABLE.to_owned(),
         other => other.to_string(),
     }
 }
@@ -155,6 +163,15 @@ mod tests {
         let white = over_white(&pixels);
         assert_eq!(white.get_pixel(0, 0).0, [0, 0, 0, 255]);
         assert_eq!(white.get_pixel(1, 0).0, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_missing_runtime_is_said_plainly() {
+        let unavailable = zyme_onnx::Unavailable::new("libonnxruntime.so.1: cannot open shared object file");
+        assert_eq!(readable(Error::Unavailable(unavailable.clone())), UNAVAILABLE);
+        // The whole of it, as stderr has it.
+        let whole = Error::Unavailable(unavailable).to_string();
+        assert!(whole.starts_with("the cutout can't run here: ONNX Runtime can't be loaded"), "{whole}");
     }
 
     #[test]

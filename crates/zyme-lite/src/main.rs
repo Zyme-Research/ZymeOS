@@ -6,26 +6,27 @@
 //! cuts pictures out, and never starts the window's toolkit:
 //!
 //! ```text
-//! zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--engine ...]
-//! zyme-lite --fetch [--models <folder>] [--engine candle|ort]
+//! zyme-lite --run <a> <b> | <folder> [--out <folder>] [--seed <n>] [--models <folder>] [--onnx <folder>]
+//! zyme-lite --fetch [--models <folder>] [--onnx <folder>]
 //! zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json> [...]
 //! zyme-lite --diff <a.png> <b.png>
 //! ```
 //!
 //! `--run` writes one picture into `--out` or Lite's output folder in
 //! `io.json` (`lite`, `~/Lite`) and prints its path; everything else goes
-//! to stderr. The weights are fetched on first use. `--bench` is blendbench's
-//! chain K: one load, one untimed warm-up, then timed runs, the timings
+//! to stderr. The engine's files are fetched on first use. `--bench` is
+//! blendbench's chain L: one load, one untimed warm-up, then timed runs, the timings
 //! written as JSON (with the engine and the peak resident memory). Given
 //! two pictures it fits and mixes them first, as `--run` does. `--diff`
 //! says how far apart two pictures are, as blendbench's `compare.py`.
 //!
-//! `--engine candle|ort` picks what runs the models (candle by default;
-//! `ort` needs a build with `--features ort` and ONNX Runtime's library,
-//! from `ORT_DYLIB_PATH` or the system's), `--onnx` where its ONNX files
-//! are. `--threads <n>` is how many threads both engines run on, before
+//! The models run on ONNX Runtime alone ([459]), its library from
+//! `ORT_DYLIB_PATH` or the system's (`zyme-onnxruntime` on Zyme OS); where
+//! it can't be loaded a command says so and exits 1. `--onnx` is where the
+//! ONNX files are. `--threads <n>` is how many threads it runs on, before
 //! `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8
-//! ([`zyme_lite::threads`]).
+//! ([`zyme_lite::threads`]). `--engine ort` is still taken, as blendbench's
+//! chain L gives it; candle, the first engine, is gone.
 //!
 //! *One binary for both:* the window's code is linked in but sits idle
 //! under a command, as Matte's does.
@@ -38,7 +39,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use zyme_io::Config;
-use zyme_lite::{Backend, Engine, Error, PROMPT, SIDE, Settings, draw_pair, fit, mix, models, read};
+use zyme_lite::{Engine, Error, PROMPT, SIDE, Settings, draw_pair, fit, mix, models, read};
 
 /// Lite's name in the central input/output config.
 const SLUG: &str = "lite";
@@ -47,31 +48,29 @@ const USAGE: &str = "\
 usage: zyme-lite                     open the window
        zyme-lite --run <a> <b> [--out <folder>] [--seed <n>] [--models <folder>]
        zyme-lite --run <folder> [...]    two pictures drawn at random from it
-       zyme-lite --fetch [--models <folder>] [--engine candle|ort]
+       zyme-lite --fetch [--models <folder>]
        zyme-lite --bench <mixed.png> | <a> <b> --out <file.png> --seed <n> --timings <file.json>
                  [--prompt <text>] [--steps <n>] [--strength <x>] [--repeat <n>]
        zyme-lite --diff <a.png> <b.png>
-       --run, --fetch and --bench also take [--engine candle|ort] [--onnx <folder>]
-                 [--threads <n>]
+       --run, --fetch and --bench also take [--onnx <folder>] [--threads <n>]
 
 Blends two pictures (PNG, JPEG, WebP, .zyme) into one with Stable Diffusion
-1.5 and the LCM LoRA, on the CPU, and writes it as a PNG into --out or Lite's
-output folder (io.json, \"lite\"; ~/Lite), printing its path.
+1.5 and the LCM LoRA, on the CPU on ONNX Runtime (its library from
+ORT_DYLIB_PATH, or the system's: zyme-onnxruntime on Zyme OS), and writes it
+as a PNG into --out or Lite's output folder (io.json, \"lite\"; ~/Lite),
+printing its path.
 
   --seed <n>        PyTorch's seed: blendbench's stack B makes the same picture
-  --models <folder> where the weights are (default ~/.local/share/zyme/lite/models)
-  --fetch           download the weights now, once (resumes if cut off): candle's
-                    4.4 GB from Hugging Face, or ort's 4.1 GB from Zyme's GitHub
-                    release (while it is private, set ZYME_LITE_GITHUB_TOKEN)
-  --bench           blendbench's chain K: load, warm up, time --repeat runs
+  --models <folder> where the engine's files are (default ~/.local/share/zyme/lite/models)
+  --fetch           download the engine's files now, once (resumes if cut off):
+                    4.1 GB from Zyme's GitHub release (while it is private, set
+                    ZYME_LITE_GITHUB_TOKEN)
+  --bench           blendbench's chain L: load, warm up, time --repeat runs
                     (default 1) on a picture already mixed, or on two fitted
                     and mixed 50/50 first; write --timings
-  --engine <name>   what runs the models: candle (default), or ort (ONNX
-                    Runtime: a build with --features ort, its library from
-                    ORT_DYLIB_PATH or the system's)
-  --onnx <folder>   the ort engine's ONNX files (default <models>/onnx), fetched
-                    into or checked there against the same pins
-  --threads <n>     how many threads either engine runs on (before
+  --onnx <folder>   the ONNX files (default <models>/onnx), fetched into or
+                    checked there against the same pins
+  --threads <n>     how many threads it runs on (before
                     RAYON_NUM_THREADS). Default: half the physical cores, 1 to
                     8 (4 on an 8-core laptop): past a few, a picture is no
                     quicker, only every core busy and the machine hotter
@@ -105,7 +104,6 @@ enum Command {
 struct Cli {
     command: Command,
     models: Option<PathBuf>,
-    engine: Backend,
     onnx: Option<PathBuf>,
     /// `--threads`, 1 or more; `None` for the default.
     threads: Option<usize>,
@@ -133,7 +131,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
     let mut args = args.into_iter().peekable();
     let (mut run, mut fetch, mut bench, mut diff) = (None, false, None, None);
     let (mut out, mut seed, mut models, mut timings, mut prompt) = (None, None, None, None, None);
-    let (mut engine, mut onnx, mut threads) = (Backend::Candle, None, None);
+    let (mut onnx, mut threads) = (None, None);
     let (mut steps, mut strength, mut repeat) = (4, 0.5, 1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -145,7 +143,12 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
                 let a = PathBuf::from(value(&mut args, "--diff")?);
                 diff = Some((a, PathBuf::from(value(&mut args, "--diff")?)));
             }
-            "--engine" => engine = value(&mut args, "--engine")?.parse().map_err(|e: Error| e.to_string())?,
+            // ONNX Runtime is the one engine; blendbench's chain L still names it.
+            "--engine" => match value(&mut args, "--engine")?.as_str() {
+                "ort" => {}
+                "candle" => return Err("--engine candle is gone: Zyme Lite runs on ONNX Runtime alone".into()),
+                other => return Err(format!("no engine {other:?}: Zyme Lite runs on ONNX Runtime (ort) alone")),
+            },
             "--onnx" => onnx = Some(PathBuf::from(value(&mut args, "--onnx")?)),
             "--threads" => match number(&value(&mut args, "--threads")?, "--threads")? {
                 0 => return Err("--threads takes 1 or more".into()),
@@ -179,7 +182,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Cli>, String> 
         (None, false, None, None) => return Err("nothing to do: give --run, --fetch, --bench or --diff".into()),
         _ => return Err("give one of --run, --fetch, --bench and --diff".into()),
     };
-    Ok(Some(Cli { command, models, engine, onnx, threads }))
+    Ok(Some(Cli { command, models, onnx, threads }))
 }
 
 fn main() -> ExitCode {
@@ -202,13 +205,13 @@ fn main() -> ExitCode {
         return finish(diff(a, b));
     }
     let Some(dir) = cli.models.or_else(models::models_dir) else {
-        eprintln!("zyme-lite: no data folder for the weights: give --models <folder>");
+        eprintln!("zyme-lite: no data folder for the engine's files: give --models <folder>");
         return ExitCode::from(2);
     };
     let threads = zyme_lite::threads::resolve(cli.threads);
-    let load = Load { dir: &dir, engine: cli.engine, onnx: cli.onnx.as_deref(), threads };
+    let load = Load { dir: &dir, onnx: cli.onnx.as_deref(), threads };
     finish(match cli.command {
-        Command::Fetch => fetch(&dir, cli.engine, cli.onnx.as_deref()),
+        Command::Fetch => fetch(&dir, cli.onnx.as_deref()),
         Command::Run { from, out, seed } => run(&load, &from, out, seed),
         Command::Bench { inputs, out, timings, prompt, settings, repeat } => {
             bench(&load, &inputs, &out, &timings, &prompt, &settings, repeat)
@@ -228,32 +231,22 @@ fn finish(done: Result<(), Error>) -> ExitCode {
     }
 }
 
-/// Fetches whatever `engine` lacks, saying how much first and how far on
+/// Fetches whatever the engine lacks, saying how much first and how far on
 /// stderr every 256 MB; with nothing missing, only checks what's there.
-/// Candle's seven files come from Hugging Face into `dir`; the ort
-/// engine's seven from Zyme's GitHub release, three into `dir` and the ONNX
-/// files into `onnx` (by default `<dir>/onnx`).
-fn fetch(dir: &Path, engine: Backend, onnx: Option<&Path>) -> Result<(), Error> {
-    let announce = |missing: u64, what: &str, into: String| {
-        if missing > 0 {
-            eprintln!("zyme-lite: fetching {what} ({:.1} GB) into {into}. This happens once.", missing as f64 / 1e9);
-        }
-    };
-    match engine {
-        Backend::Candle => {
-            let files = models::needed(engine);
-            let missing = models::missing_of(dir, &files).iter().map(|file| file.bytes).sum();
-            announce(missing, "the weights", dir.display().to_string());
-            models::fetch_files(dir, &files, report(missing))
-        }
-        Backend::Ort => {
-            let onnx = onnx.map_or_else(|| models::onnx_dir(dir), Path::to_owned);
-            let missing = models::missing_ort(dir, &onnx).iter().map(|(_, file)| file.bytes).sum();
-            let into = format!("{} and {}", dir.display(), onnx.display());
-            announce(missing, "the ONNX Runtime engine's files", into);
-            models::fetch_ort(dir, &onnx, report(missing))
-        }
+/// Its seven files come from Zyme's GitHub release, three into `dir` and the
+/// ONNX files into `onnx` (by default `<dir>/onnx`).
+fn fetch(dir: &Path, onnx: Option<&Path>) -> Result<(), Error> {
+    let onnx = onnx.map_or_else(|| models::onnx_dir(dir), Path::to_owned);
+    let missing: u64 = models::missing_ort(dir, &onnx).iter().map(|(_, file)| file.bytes).sum();
+    if missing > 0 {
+        eprintln!(
+            "zyme-lite: fetching the engine's files ({:.1} GB) into {} and {}. This happens once.",
+            missing as f64 / 1e9,
+            dir.display(),
+            onnx.display()
+        );
     }
+    models::fetch_ort(dir, &onnx, report(missing))
 }
 
 /// A fetch's progress on stderr, a line a file every 256 MB, when anything
@@ -290,18 +283,17 @@ fn output(out: Option<PathBuf>) -> Result<PathBuf, Error> {
     Ok(io.export_folder())
 }
 
-/// Where the weights are, which engine runs them, where its ONNX files are
-/// if it reads them, and on how many threads.
+/// Where the engine's files are, where its ONNX files are, and on how many
+/// threads it runs.
 struct Load<'a> {
     dir: &'a Path,
-    engine: Backend,
     onnx: Option<&'a Path>,
     threads: usize,
 }
 
 impl Load<'_> {
     fn engine(&self, prompt: &str) -> Result<Engine, Error> {
-        Engine::load_with(self.dir, prompt, self.engine, self.onnx, self.threads)
+        Engine::load_with(self.dir, prompt, self.onnx, self.threads)
     }
 }
 
@@ -317,19 +309,11 @@ fn run(load: &Load<'_>, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64
         _ => return Err(Error::Picture("--run takes two pictures or one folder".into())),
     };
     let (picture_a, picture_b) = (read(&a)?, read(&b)?);
-    if !load.engine.built_in() {
-        // Said before any weights come down for it.
-        return load.engine(PROMPT).map(drop);
-    }
-    fetch(load.dir, load.engine, load.onnx)?;
+    // Said before 4 GB come down for an engine that can't run here.
+    zyme_onnx::available()?;
+    fetch(load.dir, load.onnx)?;
     let seed = seed.unwrap_or_else(|| fastrand::u64(..1 << 31));
-    eprintln!(
-        "zyme-lite: {} + {}, seed {seed}, on {}, {} threads",
-        a.display(),
-        b.display(),
-        load.engine,
-        load.threads
-    );
+    eprintln!("zyme-lite: {} + {}, seed {seed}, on ONNX Runtime, {} threads", a.display(), b.display(), load.threads);
     let engine = load.engine(PROMPT)?;
     let picture = engine.blend(&picture_a, &picture_b, &Settings::seeded(seed))?;
     let written = write(&out, &a, &b, &picture)?;
@@ -359,7 +343,7 @@ fn write(out: &Path, a: &Path, b: &Path, picture: &image::RgbImage) -> Result<Pa
     Ok(path)
 }
 
-/// `--bench`: blendbench's chain K, timed as `run_chain.py` times a chain,
+/// `--bench`: blendbench's chain L, timed as `run_chain.py` times a chain,
 /// on a picture already mixed or on two mixed here as [`Engine::blend`]
 /// mixes them.
 fn bench(
@@ -402,21 +386,17 @@ fn bench(
     if let Some(picture) = picture {
         picture.save(out).map_err(|e| Error::Picture(format!("can't write {}: {e}", out.display())))?;
     }
-    let notes = match engine.backend() {
-        Backend::Candle => format!("candle, LoRA {} layers fused, prompt {prompt:?}", engine.lora_layers()),
-        Backend::Ort => format!("ort (ONNX Runtime), LoRA fused at export, prompt {prompt:?}"),
-    };
+    let notes = format!("ort (ONNX Runtime), LoRA fused at export, prompt {prompt:?}");
     let peak_rss_bytes = std::fs::read_to_string("/proc/self/status").ok().as_deref().and_then(peak_rss);
     let report = serde_json::json!({
         "load_s": load_s, "warmup_s": warmup_s, "gen_s": gen_s, "gen_runs": runs, "stages": stages,
-        "engine": engine.backend().name(), "threads": engine.threads(), "peak_rss_bytes": peak_rss_bytes,
+        "engine": "ort", "threads": engine.threads(), "peak_rss_bytes": peak_rss_bytes,
         "notes": notes,
     });
     std::fs::write(timings, report.to_string()).map_err(|e| Error::Io { path: timings.to_owned(), source: e })?;
     eprintln!(
-        "zyme-lite: {}, {} threads: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of \
+        "zyme-lite: ort, {} threads: load {load_s:.1} s, warm-up {warmup_s:.1} s, picture {gen_s:.1} s (median of \
          {repeat})",
-        engine.backend(),
         engine.threads()
     );
     Ok(())
@@ -489,16 +469,23 @@ mod tests {
     }
 
     #[test]
-    fn bench_takes_one_picture_or_two_and_an_engine() {
+    fn bench_takes_one_picture_or_two() {
+        // `--engine ort` is taken (blendbench's chain L gives it) and changes nothing.
         let cli = parse(args("--bench a.png b.jpg --out o.png --timings t.json --seed 3 --engine ort --onnx x"))
             .expect("parsed")
             .expect("not help");
         let Command::Bench { inputs, .. } = &cli.command else { panic!("not a bench") };
         assert_eq!(inputs, &[PathBuf::from("a.png"), PathBuf::from("b.jpg")]);
-        assert_eq!((cli.engine, cli.onnx), (Backend::Ort, Some("x".into())));
+        assert_eq!(cli.onnx, Some("x".into()));
         let cli = parse(args("--bench mixed.png --out o.png --timings t.json --seed 3")).expect("parsed");
-        let Some(Cli { command: Command::Bench { inputs, .. }, engine, onnx, .. }) = cli else { panic!("not a bench") };
-        assert_eq!((inputs, engine, onnx), (vec![PathBuf::from("mixed.png")], Backend::Candle, None));
+        let Some(Cli { command: Command::Bench { inputs, .. }, onnx, .. }) = cli else { panic!("not a bench") };
+        assert_eq!((inputs, onnx), (vec![PathBuf::from("mixed.png")], None));
+    }
+
+    #[test]
+    fn candle_is_gone_and_says_so() {
+        let refused = parse(args("--run a b --engine candle")).expect_err("refused");
+        assert!(refused.contains("ONNX Runtime alone"), "{refused}");
         assert!(parse(args("--run a b --engine onnx")).is_err());
         assert!(parse(args("--run a b --engine")).is_err());
     }
@@ -506,8 +493,8 @@ mod tests {
     #[test]
     fn threads_are_chosen_on_run_fetch_and_bench() {
         let threads = |line: &str| parse(args(line)).expect("parsed").expect("not help").threads;
-        assert_eq!(threads("--run a b --engine ort --threads 2"), Some(2));
-        assert_eq!(threads("--threads 3 --fetch --engine ort"), Some(3));
+        assert_eq!(threads("--run a b --threads 2"), Some(2));
+        assert_eq!(threads("--threads 3 --fetch"), Some(3));
         assert_eq!(threads("--bench m.png --out o.png --timings t.json --seed 1 --threads 6"), Some(6));
         assert_eq!(threads("--run a b"), None, "the default is settled later, from the cores");
         let refused = |line: &str| parse(args(line)).expect_err("refused");

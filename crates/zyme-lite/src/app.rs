@@ -16,7 +16,7 @@ use std::sync::mpsc;
 
 use image::RgbImage;
 use zyme_lite::models::{self, OnDisk, Progress};
-use zyme_lite::{Backend, Engine, Error, PROMPT, Picker, Settings};
+use zyme_lite::{Engine, Error, PROMPT, Picker, Settings};
 
 /// The RAM a blend runs slowly below and won't run below, in GB: the
 /// `.desktop` file's `X-Zyme-Wants-RAM` and `X-Zyme-Needs-RAM`, which Hello
@@ -47,7 +47,7 @@ pub enum Phase {
 pub enum Failure {
     /// No network, or no answer.
     Offline,
-    /// The host answered no: for the ONNX files, the fallback is offered.
+    /// The host answered no: a private release without a token, most likely.
     Refused,
     /// Stopped by the person.
     Stopped,
@@ -69,10 +69,10 @@ impl Failure {
 /// What the worker is asked to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Job {
-    /// The first-open check.
-    Check(Backend),
+    /// The first-open check: ONNX Runtime, then the files.
+    Check,
     /// The download.
-    Fetch(Backend),
+    Fetch,
     /// Blends until stopped.
     Run(Run),
     /// Takes the models away.
@@ -82,7 +82,6 @@ pub enum Job {
 /// A run's settings, fixed at Start.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
-    pub backend: Backend,
     pub threads: usize,
     pub input: PathBuf,
     pub output: PathBuf,
@@ -93,6 +92,8 @@ pub struct Run {
 /// What the worker says.
 #[derive(Debug)]
 pub enum Event {
+    /// Whether ONNX Runtime loads here, and if not, why.
+    Runtime(Result<(), String>),
     Checked(Result<OnDisk, Error>),
     Progress(Progress),
     Fetched(Result<(), Error>),
@@ -117,7 +118,9 @@ pub enum Event {
 /// The window's state.
 #[derive(Debug)]
 pub struct Lite {
-    pub engine: Backend,
+    /// Why ONNX Runtime can't be loaded here, once the check has found it
+    /// can't: Zyme Lite stays, says so, and doesn't Start.
+    pub runtime: Option<String>,
     pub phase: Phase,
     pub running: bool,
     /// Stop was asked, and takes effect after the picture in hand.
@@ -131,15 +134,12 @@ pub struct Lite {
     pub status: String,
     /// The Threads control.
     pub threads: usize,
-    /// The count candle was held to at this start: candle keeps it until
-    /// the next (`zyme_lite::threads::hold_candle_to`).
-    pub held: usize,
 }
 
 impl Lite {
-    pub fn new(engine: Backend, threads: usize) -> Lite {
+    pub fn new(threads: usize) -> Lite {
         Lite {
-            engine,
+            runtime: None,
             phase: Phase::Checking,
             running: false,
             stopping: false,
@@ -148,13 +148,12 @@ impl Lite {
             last: None,
             status: String::new(),
             threads,
-            held: threads,
         }
     }
 
     /// The first job: the check at open.
     pub fn open(&self) -> Job {
-        Job::Check(self.engine)
+        Job::Check
     }
 
     /// Download (or Try again) from the prompt or a failure.
@@ -164,24 +163,7 @@ impl Lite {
         }
         self.phase = Phase::Fetching(None);
         self.stopping_download = false;
-        Some(Job::Fetch(self.engine))
-    }
-
-    /// Whether the failure on screen offers the fallback engine: a refusal
-    /// of the ONNX files, and candle not yet chosen.
-    pub fn offers_fallback(&self) -> bool {
-        matches!(self.phase, Phase::Failed { failure: Failure::Refused, .. }) && self.engine == Backend::Ort
-    }
-
-    /// The fallback taken: candle, whose files are checked next (the
-    /// window saves the choice). Never taken unasked.
-    pub fn take_fallback(&mut self) -> Option<Job> {
-        if !self.offers_fallback() {
-            return None;
-        }
-        self.engine = Backend::Candle;
-        self.phase = Phase::Checking;
-        Some(Job::Check(self.engine))
+        Some(Job::Fetch)
     }
 
     /// Start: a run with the folders as they are now.
@@ -192,11 +174,13 @@ impl Lite {
         self.running = true;
         self.stopping = false;
         self.status = "Starting…".into();
-        Some(Job::Run(Run { backend: self.engine, threads: self.threads, input, output, skip }))
+        Some(Job::Run(Run { threads: self.threads, input, output, skip }))
     }
 
+    /// Start is offered once the files are in place, nothing runs, and
+    /// ONNX Runtime wasn't found missing.
     pub fn can_start(&self) -> bool {
-        self.phase == Phase::Ready && !self.running
+        self.phase == Phase::Ready && !self.running && self.runtime.is_none()
     }
 
     /// Stop: the picture in hand is finished first. Returns whether to
@@ -236,6 +220,11 @@ impl Lite {
     /// Takes in what the worker said; what to ask of it next, if anything.
     pub fn heard(&mut self, event: Event) -> Option<Job> {
         match event {
+            Event::Runtime(Ok(())) => self.runtime = None,
+            Event::Runtime(Err(why)) => {
+                self.status = RUNTIME_MISSING.into();
+                self.runtime = Some(why);
+            }
             Event::Checked(Ok(on_disk)) => {
                 self.phase = if on_disk.ready() { Phase::Ready } else { Phase::Prompt(on_disk) };
             }
@@ -249,12 +238,15 @@ impl Lite {
             }
             Event::Fetched(Ok(())) => {
                 self.phase = Phase::Ready;
-                self.status = "The engine's files are in place and checked.".into();
+                self.status = match self.runtime {
+                    None => "The engine's files are in place and checked.".into(),
+                    Some(_) => RUNTIME_MISSING.into(),
+                };
             }
             Event::Fetched(Err(e)) => {
                 self.phase = Phase::Failed { failure: Failure::of(&e), said: e.to_string() };
             }
-            Event::Loading => self.status = format!("Loading the engine ({})…", engine_name(self.engine)),
+            Event::Loading => self.status = "Loading the engine (ONNX Runtime)…".into(),
             Event::Blending { a, b } => {
                 self.status = format!("Blending {} and {}…", file_name(&a), file_name(&b));
             }
@@ -276,13 +268,12 @@ impl Lite {
                 };
             }
             Event::Removed(done) => {
-                self.engine = default_engine();
                 self.phase = Phase::Checking;
                 self.status = match done {
                     Ok(freed) => format!("Removed the models: {} freed.", gb(freed)),
                     Err(e) => format!("Couldn't remove all of the models: {e}"),
                 };
-                return Some(Job::Check(self.engine));
+                return Some(Job::Check);
             }
         }
         None
@@ -291,12 +282,10 @@ impl Lite {
     /// The prompt's or the failure's heading and words.
     pub fn words(&self, models: &str) -> (String, String) {
         match &self.phase {
-            Phase::Checking => ("CHECKING THE ENGINE'S FILES".into(), checking_words(self.engine)),
-            Phase::Prompt(on_disk) => {
-                ("ZYME LITE NEEDS ITS ENGINE'S FILES".into(), prompt_words(self.engine, on_disk, models))
-            }
-            Phase::Fetching(_) => ("DOWNLOADING".into(), fetching_words(self.engine)),
-            Phase::Failed { failure, said } => failure_words(self.engine, *failure, said),
+            Phase::Checking => ("CHECKING THE ENGINE'S FILES".into(), CHECKING.into()),
+            Phase::Prompt(on_disk) => ("ZYME LITE NEEDS ITS ENGINE'S FILES".into(), prompt_words(on_disk, models)),
+            Phase::Fetching(_) => ("DOWNLOADING".into(), FETCHING.into()),
+            Phase::Failed { failure, said } => failure_words(*failure, said),
             Phase::Ready => (String::new(), String::new()),
             Phase::Removing => ("REMOVING THE MODELS".into(), "Deleting Zyme Lite's models from this machine…".into()),
         }
@@ -313,61 +302,35 @@ impl Lite {
 
     /// Under Threads: the default here, and when a change takes effect.
     pub fn threads_note(&self, default: usize) -> String {
-        let default = format!("This machine's default is {default} (half its cores, at most 8).");
-        match self.engine {
-            Backend::Ort => format!("{default} A change takes effect at the next Start."),
-            Backend::Candle if self.threads != self.held => format!(
-                "{default} candle keeps the count it opened with ({}): the change takes effect the next time Zyme \
-                 Lite opens.",
-                self.held
-            ),
-            Backend::Candle => format!("{default} With candle, a change takes effect the next time Zyme Lite opens."),
+        format!(
+            "This machine's default is {default} (half its cores, at most 8). A change takes effect at the next Start."
+        )
+    }
+
+    /// The engine's line in the column: ONNX Runtime, or why it can't run.
+    pub fn engine_line(&self) -> String {
+        match &self.runtime {
+            None => "ONNX Runtime, on the CPU".into(),
+            Some(why) => format!("Zyme Lite can't blend here. {why}"),
         }
     }
 }
 
-/// The engine the window uses unless the fallback was taken: ONNX Runtime
-/// where it's built in (the package is), else candle.
-pub fn default_engine() -> Backend {
-    if Backend::Ort.built_in() { Backend::Ort } else { Backend::Candle }
-}
+/// The status line where ONNX Runtime can't be loaded: Zyme Lite stays in
+/// the suite and says plainly why it can't run (principle 10); the whole
+/// reason is under ENGINE.
+pub const RUNTIME_MISSING: &str =
+    "Zyme Lite can't run here: ONNX Runtime isn't installed (the zyme-onnxruntime package).";
 
-/// The engine as the window names it.
-pub fn engine_name(engine: Backend) -> &'static str {
-    match engine {
-        Backend::Ort => "ONNX Runtime",
-        Backend::Candle => "candle",
-    }
-}
+const CHECKING: &str = "Zyme Lite is checking that ONNX Runtime and its files are in place, and that the files are \
+                        the ones pinned. The first time, this takes a few seconds.";
 
-/// The engine's line in the column.
-pub fn engine_line(engine: Backend) -> String {
-    match engine {
-        Backend::Ort => "ONNX Runtime, on the CPU".into(),
-        Backend::Candle if default_engine() == Backend::Ort => "candle, on the CPU (the fallback)".into(),
-        Backend::Candle => "candle, on the CPU".into(),
-    }
-}
+const FETCHING: &str = "From Zyme's GitHub release, each file checked against its pinned SHA-256 as it arrives. Stop \
+                        keeps what came down; Download takes it up again.";
 
-fn checking_words(engine: Backend) -> String {
-    format!(
-        "Zyme Lite is checking that {}'s files are in place and are the ones pinned. The first time, this takes a few \
-         seconds.",
-        engine_name(engine)
-    )
-}
-
-fn prompt_words(engine: Backend, on_disk: &OnDisk, models: &str) -> String {
-    let what = match engine {
-        Backend::Ort => {
-            "Stable Diffusion 1.5 with the LCM LoRA fused in, exported for ONNX Runtime, TAESD's decoder and SD 1.5's \
-             text encoder, from Zyme's own GitHub release"
-        }
-        Backend::Candle => {
-            "Stable Diffusion 1.5, the LCM LoRA and TAESD, the sources' own weights, from Hugging Face at pinned \
-             revisions (the slower engine, candle)"
-        }
-    };
+fn prompt_words(on_disk: &OnDisk, models: &str) -> String {
+    let what = "Stable Diffusion 1.5 with the LCM LoRA fused in, exported for ONNX Runtime, TAESD's decoder and SD \
+                1.5's text encoder, from Zyme's own GitHub release";
     let size = if on_disk.to_fetch == on_disk.total {
         format!("about {}", gb(on_disk.to_fetch))
     } else {
@@ -386,48 +349,29 @@ fn prompt_words(engine: Backend, on_disk: &OnDisk, models: &str) -> String {
     )
 }
 
-fn fetching_words(engine: Backend) -> String {
-    let from = match engine {
-        Backend::Ort => "Zyme's GitHub release",
-        Backend::Candle => "Hugging Face",
-    };
-    format!(
-        "From {from}, each file checked against its pinned SHA-256 as it arrives. Stop keeps what came down; Download \
-         takes it up again."
-    )
-}
-
-fn failure_words(engine: Backend, failure: Failure, said: &str) -> (String, String) {
-    let host = match engine {
-        Backend::Ort => "GitHub",
-        Backend::Candle => "Hugging Face",
-    };
-    match (failure, engine) {
-        (Failure::Offline, _) => (
+fn failure_words(failure: Failure, said: &str) -> (String, String) {
+    match failure {
+        Failure::Offline => (
             "NO NETWORK".into(),
             format!(
-                "Zyme Lite can't reach {host}: this machine seems to have no network. Connect it and try again; what \
+                "Zyme Lite can't reach GitHub: this machine seems to have no network. Connect it and try again; what \
                  came down is kept. ({said})"
             ),
         ),
-        (Failure::Refused, Backend::Ort) => (
+        Failure::Refused => (
             "THE RELEASE CAN'T BE REACHED".into(),
             format!(
                 "GitHub won't give out the release that holds the engine's files. While Zyme's repository is private, \
-                 it answers only a token in {} in Zyme Lite's environment. You can use the other engine instead: \
-                 candle, about three times slower, its own 4.4 GB from Hugging Face. ({said})",
+                 it answers only a token in {} in Zyme Lite's environment. ({said})",
                 models::TOKEN_VAR
             ),
         ),
-        (Failure::Refused, Backend::Candle) => {
-            ("HUGGING FACE SAID NO".into(), format!("The weights can't be had from Hugging Face just now. ({said})"))
-        }
-        (Failure::Stopped, _) => (
+        Failure::Stopped => (
             "DOWNLOAD STOPPED".into(),
             "What came down is kept: Download takes it up where it stopped, and no finished file comes down twice."
                 .into(),
         ),
-        (Failure::Other, _) => ("THE DOWNLOAD DIDN'T FINISH".into(), format!("{said}. Try again to take it up.")),
+        Failure::Other => ("THE DOWNLOAD DIDN'T FINISH".into(), format!("{said}. Try again to take it up.")),
     }
 }
 
@@ -495,12 +439,15 @@ pub fn work(jobs: &mpsc::Receiver<Job>, stop: &Arc<AtomicBool>, models: &Path, s
     while let Ok(job) = jobs.recv() {
         stop.store(false, Ordering::SeqCst);
         match job {
-            Job::Check(backend) => send(Event::Checked(models::check(backend, models, None))),
-            Job::Fetch(backend) => {
+            Job::Check => {
+                send(Event::Runtime(zyme_onnx::available().map_err(|why| why.to_string())));
+                send(Event::Checked(models::check(models, None)));
+            }
+            Job::Fetch => {
                 // A word for each file's start and every 16 MB: enough for
                 // the bytes to move, not a redraw a megabyte.
                 let mut said: Option<(&str, u64)> = None;
-                let done = models::fetch_engine(backend, models, None, stop, |progress| {
+                let done = models::fetch_engine(models, None, stop, |progress| {
                     let now = (progress.name, progress.file_done >> 24);
                     if said != Some(now) || progress.file_done == progress.bytes {
                         said = Some(now);
@@ -525,7 +472,7 @@ pub fn work(jobs: &mpsc::Receiver<Job>, stop: &Arc<AtomicBool>, models: &Path, s
 /// Start's loop: two pictures drawn, blended, saved, until `stop` is raised
 /// (checked between pictures, so the one in hand is finished) or something
 /// fails. The engine is loaded at the first picture and kept, loaded again
-/// only for another engine or, on ONNX Runtime, another thread count.
+/// only for another thread count.
 fn blend_until_stopped(
     run: &Run,
     stop: &AtomicBool,
@@ -536,14 +483,12 @@ fn blend_until_stopped(
 ) -> Result<(), Error> {
     while !stop.load(Ordering::SeqCst) {
         let pair = picker.pair(&run.input, &run.skip)?;
-        let stale = engine.as_ref().is_none_or(|loaded| {
-            loaded.backend() != run.backend || (run.backend == Backend::Ort && loaded.threads() != run.threads)
-        });
+        let stale = engine.as_ref().is_none_or(|loaded| loaded.threads() != run.threads);
         if stale {
             send(Event::Loading);
             // The old one goes first, so two are never held at once.
             *engine = None;
-            *engine = Some(Engine::load_with(models, PROMPT, run.backend, None, run.threads)?);
+            *engine = Some(Engine::load_with(models, PROMPT, None, run.threads)?);
         }
         let Some(loaded) = engine.as_ref() else { continue };
         let ((a, picture_a), (b, picture_b)) = (pair.a, pair.b);
@@ -565,8 +510,8 @@ mod tests {
 
     #[test]
     fn files_in_place_go_straight_to_the_window() {
-        let mut lite = Lite::new(Backend::Ort, 4);
-        assert_eq!(lite.open(), Job::Check(Backend::Ort));
+        let mut lite = Lite::new(4);
+        assert_eq!(lite.open(), Job::Check);
         assert!(!lite.can_start(), "not while checking");
         lite.heard(Event::Checked(Ok(OnDisk { total: 4_074_047_154, ..OnDisk::default() })));
         assert_eq!(lite.phase, Phase::Ready);
@@ -575,7 +520,7 @@ mod tests {
 
     #[test]
     fn missing_files_ask_first_with_size_place_and_licences() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(on_disk(&["unet.onnx.data"], 4_074_047_154))));
         assert!(matches!(lite.phase, Phase::Prompt(_)));
         let (heading, words) = lite.words("~/.local/share/zyme/lite/models");
@@ -583,14 +528,14 @@ mod tests {
         for said in ["4.1 GB", "~/.local/share/zyme/lite/models", "network", "Open RAIL-M", "MIT", "SHA-256"] {
             assert!(words.contains(said), "{said} in {words}");
         }
-        assert_eq!(lite.download(), Some(Job::Fetch(Backend::Ort)));
+        assert_eq!(lite.download(), Some(Job::Fetch));
         assert_eq!(lite.download(), None, "one download at a time");
         assert!(!lite.can_start() && !lite.can_remove());
     }
 
     #[test]
     fn a_mismatched_file_is_said_and_fetched_again() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+        let mut lite = Lite::new(4);
         let found =
             OnDisk { mismatched: vec!["unet.onnx"], to_fetch: 468_702, total: 4_074_047_154, ..OnDisk::default() };
         lite.heard(Event::Checked(Ok(found)));
@@ -600,46 +545,51 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_fetch_offers_the_fallback_and_only_when_asked() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+    fn a_refused_fetch_names_the_token_and_offers_try_again() {
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(on_disk(&["unet.onnx"], 1))));
         lite.download();
         let refused =
             Error::Refused { file: "unet.onnx".into(), url: "u".into(), reason: "GitHub answered 404".into() };
-        assert_eq!(lite.heard(Event::Fetched(Err(refused))), None, "never switched by itself");
-        assert_eq!(lite.engine, Backend::Ort);
-        assert!(lite.offers_fallback());
+        assert_eq!(lite.heard(Event::Fetched(Err(refused))), None);
         let (heading, words) = lite.words("m");
         assert_eq!(heading, "THE RELEASE CAN'T BE REACHED");
-        assert!(words.contains("candle") && words.contains("Hugging Face") && words.contains(models::TOKEN_VAR));
+        assert!(words.contains(models::TOKEN_VAR) && !words.contains("candle"), "{words}");
         assert_eq!(lite.primary_text(), "Try again");
-        assert_eq!(lite.take_fallback(), Some(Job::Check(Backend::Candle)));
-        assert_eq!((lite.engine, &lite.phase), (Backend::Candle, &Phase::Checking));
-        // candle's own files are checked, and asked for with its own words.
-        lite.heard(Event::Checked(Ok(on_disk(&["unet.safetensors"], 4_411_076_119))));
-        assert!(lite.words("m").1.contains("Hugging Face"));
-        assert_eq!(lite.download(), Some(Job::Fetch(Backend::Candle)));
-        // A refusal there offers nothing further.
-        let refused = Error::Refused { file: "f".into(), url: "u".into(), reason: "401".into() };
-        lite.heard(Event::Fetched(Err(refused)));
-        assert!(!lite.offers_fallback() && lite.take_fallback().is_none());
+        assert_eq!(lite.download(), Some(Job::Fetch));
     }
 
     #[test]
-    fn no_network_says_so_and_offers_no_fallback() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+    fn without_onnx_runtime_it_stays_and_says_why_it_cant_run() {
+        let mut lite = Lite::new(4);
+        let why = "ONNX Runtime can't be loaded (libonnxruntime.so.1: cannot open shared object file)";
+        lite.heard(Event::Runtime(Err(why.into())));
+        lite.heard(Event::Checked(Ok(OnDisk::default())));
+        assert_eq!(lite.phase, Phase::Ready, "the files are still checked and kept");
+        assert!(!lite.can_start(), "but nothing blends");
+        assert!(lite.start("/in".into(), "/out".into(), Vec::new()).is_none());
+        assert_eq!(lite.status, RUNTIME_MISSING);
+        assert!(lite.engine_line().contains("can't be loaded") && lite.engine_line().contains(why));
+        // The library put in place and the window opened again: it runs.
+        lite.heard(Event::Runtime(Ok(())));
+        assert!(lite.can_start());
+        assert_eq!(lite.engine_line(), "ONNX Runtime, on the CPU");
+    }
+
+    #[test]
+    fn no_network_says_so() {
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(on_disk(&["unet.onnx"], 1))));
         lite.download();
         let offline = Error::Unreachable { file: "f".into(), url: "u".into(), reason: "Connection refused".into() };
         lite.heard(Event::Fetched(Err(offline)));
         assert_eq!(lite.words("m").0, "NO NETWORK");
-        assert!(!lite.offers_fallback());
-        assert_eq!(lite.download(), Some(Job::Fetch(Backend::Ort)), "Try again");
+        assert_eq!(lite.download(), Some(Job::Fetch), "Try again");
     }
 
     #[test]
     fn a_stopped_download_is_taken_up_again() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(on_disk(&["unet.onnx"], 1))));
         lite.download();
         let progress = Progress { name: "unet.onnx.data", bytes: 100, file_done: 40, done: 40, total: 200 };
@@ -662,10 +612,10 @@ mod tests {
 
     #[test]
     fn start_runs_until_stop_and_counts() {
-        let mut lite = Lite::new(Backend::Ort, 6);
+        let mut lite = Lite::new(6);
         lite.heard(Event::Checked(Ok(OnDisk::default())));
         let Some(Job::Run(run)) = lite.start("/in".into(), "/out".into(), Vec::new()) else { panic!("no run") };
-        assert_eq!((run.threads, run.backend), (6, Backend::Ort));
+        assert_eq!(run.threads, 6);
         assert!(lite.start("/in".into(), "/out".into(), Vec::new()).is_none(), "one run at a time");
         assert!(!lite.can_remove(), "not while it runs");
         lite.heard(Event::Made { path: "/out/a+b-1.png".into(), picture: RgbImage::new(1, 1), skipped: 1 });
@@ -680,7 +630,7 @@ mod tests {
 
     #[test]
     fn fewer_than_two_pictures_ends_the_run_in_words() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(OnDisk::default())));
         lite.start("/in".into(), "/out".into(), Vec::new());
         let too_few = Error::Picture("/in has fewer than two pictures: Zyme Lite needs two to blend".into());
@@ -690,24 +640,19 @@ mod tests {
     }
 
     #[test]
-    fn removing_the_models_checks_again_on_the_default_engine() {
-        let mut lite = Lite::new(Backend::Candle, 4);
+    fn removing_the_models_checks_again() {
+        let mut lite = Lite::new(4);
         lite.heard(Event::Checked(Ok(OnDisk::default())));
         assert_eq!(lite.remove(), Some(Job::Remove));
-        assert_eq!(lite.heard(Event::Removed(Ok(4_100_000_000))), Some(Job::Check(default_engine())));
-        assert_eq!(lite.engine, default_engine());
+        assert_eq!(lite.heard(Event::Removed(Ok(4_100_000_000))), Some(Job::Check));
         assert!(lite.status.contains("4.1 GB"), "{}", lite.status);
     }
 
     #[test]
     fn threads_say_when_a_change_takes_effect() {
-        let mut lite = Lite::new(Backend::Ort, 4);
+        let mut lite = Lite::new(4);
         lite.threads = 2;
-        assert!(lite.threads_note(4).contains("next Start"));
-        let mut lite = Lite::new(Backend::Candle, 4);
-        assert!(lite.threads_note(4).contains("next time Zyme Lite opens"));
-        lite.threads = 6;
-        assert!(lite.threads_note(4).contains("keeps the count it opened with (4)"));
+        assert!(lite.threads_note(4).contains("default is 4") && lite.threads_note(4).contains("next Start"));
     }
 
     #[test]

@@ -4,7 +4,7 @@ status: building
 priority: P1
 platforms: linux, mac, windows
 connects: [brush-format, file-browser, canvas, composter]
-updated: 2026-11-04
+updated: 2026-11-28
 ---
 
 # File format
@@ -33,7 +33,7 @@ updated: 2026-11-04
 
 ## 2a. Spec (as shipped)
 
-*What `zyme-format` 0.8.0 reads and writes. Every addition since the MVP keeps the `zyme` version at 1: a reader skips fields it doesn't know and shows the layer without them, and such a reader saving the file drops them. A piece without an addition writes back byte for byte.*
+*What `zyme-format` 0.13.0 reads and writes. Every addition since the MVP keeps the `zyme` version at 1: a reader skips fields it doesn't know and shows the layer without them, and such a reader saving the file drops them. A piece without an addition writes back byte for byte.*
 
 ### Bundle and manifest
 
@@ -128,6 +128,18 @@ A layer may carry five **live properties**, as `opacity` is: editable any time, 
 - In sRGB values as stored; alpha stays; a fully clear pixel is left as it is. Rounded to bytes as the flatten rounds.
 - In the crate, one `Adjust` holds all five (`LayerProps::adjust`, `#[serde(flatten)]` so the keys sit flat in the entry), one pass over the pixels: `Layer::adjusted`, `Layer::shown` (through the adjust and the mask), `Layer::apply_adjust` (baked in), and `Layer::keep_adjusted`, which keeps the adjusted pixels beside the layer until they change, so an app's redraws don't adjust each time.
 
+### Filter: CSS's hue-rotate, saturate, brightness and contrast
+
+A layer may also carry a **`filter`** ([433]): the CSS filter functions Zyme Draw draws its cards' colour with, live as the Adjust is, applied **after** it. Beside the Adjust, not instead of it: these multiply where GIMP's curves mix towards black or white, so Deck's Ghost, Stain and Hue mirror Zyme Draw's to the number.
+
+```json
+"filter": { "hue_rotate": 30.0, "saturate": 150.0, "brightness": 200.0, "contrast": 80.0 }
+```
+
+- `hue_rotate` in degrees (left out at 0); `saturate`, `brightness` and `contrast` in percent (each left out at 100, 0–1000, a value that isn't a number reads as 100). The entry is left out when nothing changes, so **a piece without one writes byte for byte as before**, and a reader that doesn't know it shows the layer unfiltered (and drops it if it saves). The `zyme` version stays 1.
+- **The W3C Filter Effects functions, in this order:** `hue-rotate()` and `saturate()` as their fixed colour matrices (the `feColorMatrix` `hueRotate` and `saturate` types, luminance weights 0.213, 0.715, 0.072, not HSL), then `brightness()` multiplying each channel by `b`, then `contrast()`, `(c − ½)·k + ½`. The order is Zyme Draw's (Hue's `hue-rotate saturate brightness`, Ghost's and Stain's `brightness contrast`). Each function's result is held to 0–1 before the next; sRGB values as stored, the colour without its alpha, rounded to bytes once at the end; alpha stays, a clear pixel is left alone.
+- In the crate: `Filter` (`LayerProps::filter`, `Filter::brightness_contrast`, `Filter::filter` for one pixel), and the layer's look as one: `LayerProps::is_plain`, `looks`, `adjust_pixel`. `Layer::adjusted`, `shown`, `keep_adjusted` and `apply_adjust` (and so Rasterise and a brush's press) take the Adjust and the filter together. Nothing Z or Promise sets uses it; Deck's Ghost and Stain set brightness and contrast, Hue the first three.
+
 ### Transforms
 
 A layer may carry a `transform`, its pixels **scaled, turned and flipped about their centre** as they show, never baked in, so a picture on a Viz board keeps its full resolution however often it's scaled.
@@ -180,7 +192,7 @@ A Viz board ([141]) may carry `board` beside `derived_from`: how the board shows
 
 ### Flattening
 
-Start from a transparent canvas of the document's size. For each visible layer from the bottom: adjust its pixels (HSL, then brightness and contrast), multiply its alpha by its enabled mask, map them through its transform, apply its blend mode, scale by its opacity, and composite source-over. An adjustment layer applies its effect to the composite so far instead. All in sRGB space with straight alpha in and out; the separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
+Start from a transparent canvas of the document's size. For each visible layer from the bottom: adjust its pixels (HSL, then brightness and contrast, then its filter), multiply its alpha by its enabled mask, map them through its transform, apply its blend mode, scale by its opacity, and composite source-over. An adjustment layer applies its effect to the composite so far instead. All in sRGB space with straight alpha in and out; the separable blend formulas are the W3C Compositing and Blending ones. *Working in sRGB rather than linear light matches what Photoshop, Krita and GIMP do by default, so a flattened `.zyme` looks like the same stack in those tools.*
 
 - **`flatten_area` and `composite_area`** give the same bytes as `flatten` for the same rectangle; `composite_area` composites a run of layers onto what a canvas already holds, so an app can keep the layers under the one it's working on flat. A blur's area reads a **margin of its radius** round it (several blurs, the sum).
 - **Speed, on the CPU:** flattening walks row slices, takes shortcuts where the answer is the source or the backdrop, matches the blend mode once per layer, and splits large areas into bands of rows on up to eight threads; the noise and HSV passes and the effect mix go in bands too. Four 1040×832 layers went from 74 ms to about 1 ms (opaque, `normal`) and 4–7 ms (partial alpha, other modes) in release, so a live canvas flattens on the CPU.

@@ -155,7 +155,7 @@ pub enum Toolset {
     /// Promise's rules: no undo, no masks, no layer stack; a picture in
     /// hand over a ground, every gesture baked into the pixels.
     Promise,
-    /// Move, Erase, Blur, Smudge, a simple Select and Adjust, with the
+    /// Move, Erase, Blur, Smieer, a simple Select and Adjust, with the
     /// layer order, delete, undo and redo.
     Minimal,
 }
@@ -180,7 +180,7 @@ impl Toolset {
             Toolset::Promise => {
                 "Promise's rules: no undo, no layers. A picture in hand over a ground, every mark for good."
             }
-            Toolset::Minimal => "Move, Erase, Blur, Smudge, a simple Select and Adjust, with layers and undo.",
+            Toolset::Minimal => "Move, Erase, Blur, Smieer, a simple Select and Adjust, with layers and undo.",
         }
     }
 

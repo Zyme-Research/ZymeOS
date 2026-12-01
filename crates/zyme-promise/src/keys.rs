@@ -312,7 +312,7 @@ pub fn sheet() -> Vec<(String, String)> {
         row(&format!("{MOD}+drag"), "With Move, on the picture in hand: drag it out as a PNG; it stays in hand"),
         row(
             "Image ▸",
-            "Blur, Noise or Hue/Saturation over the whole canvas: commits the picture in hand, then a sheet",
+            "Blur, Dust or Hue/Saturation over the whole canvas: commits the picture in hand, then a sheet",
         ),
         row("Enter", "In an Image sheet: apply it, baked into the ground for good"),
         row("F10", "The menu bar"),
@@ -341,9 +341,17 @@ mod tests {
 
     #[test]
     fn the_tool_letters_are_promises_own() {
-        for (letter, tool) in ["v", "b", "n", "e", "s", "w"].into_iter().zip(Tool::ALL) {
+        for (letter, tool) in ["v", "b", "d", "e", "s", "g"].into_iter().zip(Tool::ALL) {
             assert_eq!(dispatch(&press(letter), Context::default()), Some(Action::Tool(tool)));
         }
+        // Gwarp on G and Dust on D, Deck's names ([470]); W and N are free.
+        for free in ["w", "n"] {
+            assert_eq!(dispatch(&press(free), Context::default()), None, "{free} is free");
+        }
+        let rows = sheet();
+        assert!(rows.iter().any(|(keys, what)| keys == "G" && what == "Gwarp"));
+        assert!(rows.iter().any(|(keys, what)| keys == "D" && what == "Dust"));
+        assert!(rows.iter().any(|(keys, what)| keys == "S" && what == "Smieer"));
         assert_eq!(dispatch(&press("i"), Context::default()), Some(Action::Import));
         assert_eq!(dispatch(&press("0"), Context::default()), Some(Action::Canvas(CanvasKey::Fit)));
         assert_eq!(dispatch(&press("?"), Context::default()), Some(Action::OpenSheet));

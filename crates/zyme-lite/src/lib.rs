@@ -1,58 +1,56 @@
 //! Zyme Lite: two pictures blended into one by Stable Diffusion 1.5 with the
-//! LCM LoRA fused in, on the CPU (`apps/lite.md`), on one of two engines
-//! ([`Backend`]): candle, in pure Rust, or ONNX Runtime with the `ort`
-//! feature, kept side by side so both can be measured on the same machine.
+//! LCM LoRA fused in, on the CPU (`apps/lite.md`), on ONNX Runtime alone
+//! ([459]; candle, its first engine, left). Where ONNX Runtime's library
+//! can't be loaded, Zyme Lite can't run, and says why ([`Error::Unavailable`]).
 //!
 //! It is blendbench's stack B, ported step for step ([403]): both pictures
 //! fitted to 512 × 512 and mixed 50/50 ([`fit`], [`mix`]), the mix encoded by
 //! the full VAE, noised to the LCM schedule's middle and denoised in two real
 //! steps (4 steps at strength 0.5, guidance 1), then decoded by TAESD alone.
 //! The random numbers are PyTorch's own ([`rng`]), so a seed gives the
-//! picture stack B gives for it, to rounding. The engines differ only in what
-//! runs the three models (the VAE's encoder, the UNet, TAESD's decoder); the
-//! schedule, the random numbers, the prompt's encoding and the pictures are
-//! the same code for both.
+//! picture stack B gives for it, to rounding. ONNX Runtime runs the three
+//! models (the VAE's encoder, the UNet, TAESD's decoder) from ONNX files
+//! exported once; the schedule, the random numbers, the prompt's encoding
+//! ([`clip`]) and the pictures are Zyme Lite's own code.
 //!
 //! The library is what the app ([404]) calls, off its UI thread:
 //!
-//! - [`models`]: the weights, listed with their sizes and SHA-256s, fetched
-//!   resumably into [`models::models_dir`] with a progress callback:
-//!   candle's from Hugging Face at pinned revisions ([`models::fetch`]),
-//!   the ONNX Runtime engine's from one GitHub release of this repository
-//!   at a pinned tag ([`models::fetch_ort`]).
-//! - [`Engine::load`] (candle) or [`Engine::load_with`] (either engine) then
-//!   [`Engine::blend`] (or [`Engine::render`] for a picture already mixed).
+//! - [`models`]: the engine's files, listed with their sizes and SHA-256s,
+//!   fetched resumably from one GitHub release of this repository at a
+//!   pinned tag into [`models::models_dir`] with a progress callback
+//!   ([`models::fetch_ort`]).
+//! - [`Engine::load`] or [`Engine::load_with`], then [`Engine::blend`] (or
+//!   [`Engine::render`] for a picture already mixed).
 //! - [`draw_pair`]: two pictures drawn at random from a folder.
-//! - [`threads`]: the thread count a load is given, one rule for both
-//!   engines ([`threads::resolve`]: the caller's, `RAYON_NUM_THREADS`, or
-//!   half the physical cores, 1 to 8).
+//! - [`threads`]: the thread count a load is given, the suite's rule
+//!   (`zyme_onnx::threads`: the caller's, `RAYON_NUM_THREADS`, or half the
+//!   physical cores, 1 to 8).
 //!
 //! The binary is the window over them (`zyme-lite` with no arguments,
 //! [404]) and a thin command line (`zyme-lite --run`, `--fetch`, `--bench`).
 
-mod conv;
+mod clip;
 mod engine;
 pub mod models;
-#[cfg(feature = "ort")]
 mod onnx;
 mod picture;
 mod release;
 pub mod rng;
 mod scheduler;
-mod taesd;
 #[cfg(test)]
 mod test_server;
-pub mod threads;
 mod tokenizer;
-mod vae;
 mod weights;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-pub use engine::{Backend, Engine, PROMPT, Settings, Stages};
+pub use engine::{Engine, PROMPT, Settings, Stages};
 pub use picture::{Pair, Picker, SIDE, draw_pair, fit, mix, read};
 pub use scheduler::Lcm;
+/// How many threads a picture runs on: the suite's rule ([414]), shared
+/// with the Upscaler and Matte through `zyme-onnx`.
+pub use zyme_onnx::threads;
 
 /// What can go wrong, said plainly enough to show as it is.
 #[derive(Debug)]
@@ -80,9 +78,11 @@ pub enum Error {
     Weights(String),
     /// The model failed while running.
     Model(String),
-    /// The engine asked for can't run here: not built in, its runtime
-    /// library not found, or its model files missing.
+    /// The engine's ONNX files aren't where they're looked for.
     Engine(String),
+    /// ONNX Runtime can't be loaded here (not installed, or older than
+    /// 1.17), so Zyme Lite can't run: said with what to do about it.
+    Unavailable(zyme_onnx::Unavailable),
     /// A picture couldn't be read, or there weren't two to draw.
     Picture(String),
 }
@@ -110,6 +110,7 @@ impl fmt::Display for Error {
             Error::Weights(reason) => write!(f, "weights: {reason}"),
             Error::Model(reason) => write!(f, "model: {reason}"),
             Error::Engine(reason) => f.write_str(reason),
+            Error::Unavailable(why) => write!(f, "Zyme Lite can't run here: {why}"),
             Error::Picture(reason) => f.write_str(reason),
         }
     }
@@ -124,8 +125,17 @@ impl std::error::Error for Error {
     }
 }
 
-impl From<candle_core::Error> for Error {
-    fn from(e: candle_core::Error) -> Error {
-        Error::Model(e.to_string())
+impl From<zyme_onnx::Unavailable> for Error {
+    fn from(why: zyme_onnx::Unavailable) -> Error {
+        Error::Unavailable(why)
+    }
+}
+
+impl From<zyme_onnx::Error> for Error {
+    fn from(error: zyme_onnx::Error) -> Error {
+        match error {
+            zyme_onnx::Error::Unavailable(why) => Error::Unavailable(why),
+            zyme_onnx::Error::Model(reason) => Error::Model(reason),
+        }
     }
 }

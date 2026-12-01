@@ -58,7 +58,7 @@ pub struct Greys {
 }
 
 impl Greys {
-    /// Black to paint, white behind: what D resets to.
+    /// Black to paint, white behind: what Z's Shift + D resets to.
     pub const DEFAULT: Greys = Greys { fore: 0, back: 255 };
 
     /// `fore` to paint with its opposite behind it: white over black,

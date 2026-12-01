@@ -8,19 +8,24 @@
 //!
 //! *The denoise strength is mixed at run time,* weight by weight
 //! (`s × x4v3 + (1 − s) × wdn`, Real-ESRGAN's `dni`), into one ONNX model
-//! in memory before the engine builds it. Any strength from 0 to 1 is exact, not a
-//! few steps: the two files are all that's carried, and a mix costs about
-//! 10 ms beside the engine's own loading.
+//! in memory before ONNX Runtime builds it. Any strength from 0 to 1 is
+//! exact, not a few steps: the two files are all that's carried, and a mix
+//! costs a few milliseconds beside the session's own loading.
+//!
+//! *Mixed in the file's own bytes* ([459]): the two files are the same graph
+//! but for the weights' values, so the mix is a copy of the first with each
+//! weight's f32s rewritten in place ([`onnx::initializers`] finds them).
+//! Nothing else in the file is decoded or written again, and no protobuf
+//! library is needed (`tract`'s, which did this before, left with it).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use tract_onnx::pb::{ModelProto, TensorProto, tensor_proto::DataType};
-use tract_onnx::prelude::Framework;
 
 use crate::Error;
+use crate::onnx;
 
 /// The model's name, as `derived` records and messages say it.
 pub const MODEL: &str = "realesr-general-x4v3";
@@ -50,9 +55,9 @@ pub fn models_dir() -> PathBuf {
     installed.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("models"))
 }
 
-/// The model in `dir` at denoise strength `strength` (0–1): one file alone
-/// at either end, the two mixed between.
-pub fn mixed(dir: &Path, strength: f32) -> Result<ModelProto, Error> {
+/// The model in `dir` at denoise strength `strength` (0–1), as ONNX bytes
+/// for ONNX Runtime: one file alone at either end, the two mixed between.
+pub fn mixed(dir: &Path, strength: f32) -> Result<Vec<u8>, Error> {
     let strength = strength.clamp(0.0, 1.0);
     let [strong, weak] = FILES.map(|(name, _)| dir.join(name));
     if strength >= 1.0 {
@@ -62,53 +67,48 @@ pub fn mixed(dir: &Path, strength: f32) -> Result<ModelProto, Error> {
     if strength <= 0.0 {
         return Ok(weak);
     }
-    let mut strong = read(&strong, FILES[0].1)?;
-    mix(&mut strong, &weak, strength)?;
-    Ok(strong)
+    mix(&read(&strong, FILES[0].1)?, &weak, strength)
 }
 
-/// `a`'s weights become `strength × a + (1 − strength) × b`, initializer
-/// by initializer. The two must be the same graph: the same initializers
-/// by name, shape and type, f32 every one.
-pub fn mix(a: &mut ModelProto, b: &ModelProto, strength: f32) -> Result<(), Error> {
+/// `a` with its weights made `strength × a + (1 − strength) × b`,
+/// initializer by initializer. The two must be the same graph: the same
+/// initializers in the same order, by name, shape and type, f32 every one,
+/// each held the same way (raw or listed).
+pub fn mix(a: &[u8], b: &[u8], strength: f32) -> Result<Vec<u8>, Error> {
     let mismatch = |what: &str| Error::Model(format!("the two weight sets don't match: {what}"));
-    let graph = a.graph.as_mut().ok_or_else(|| mismatch("no graph"))?;
-    let other = b.graph.as_ref().ok_or_else(|| mismatch("no graph"))?;
-    if graph.initializer.len() != other.initializer.len() {
+    let unreadable = |reason: String| Error::Model(format!("the model file can't be read: {reason}"));
+    let mine = onnx::initializers(a).map_err(unreadable)?;
+    let theirs = onnx::initializers(b).map_err(unreadable)?;
+    if mine.is_empty() {
+        return Err(mismatch("no weights"));
+    }
+    if mine.len() != theirs.len() {
         return Err(mismatch("a different number of weights"));
     }
-    for (mine, theirs) in graph.initializer.iter_mut().zip(&other.initializer) {
-        if mine.name != theirs.name || mine.dims != theirs.dims || mine.data_type != theirs.data_type {
-            return Err(mismatch(&format!("{} against {}", mine.name, theirs.name)));
+    let mut out = a.to_vec();
+    for (x, y) in mine.iter().zip(&theirs) {
+        if x.name != y.name || x.dims != y.dims || x.data_type != y.data_type || x.raw != y.raw {
+            return Err(mismatch(&format!("{} against {}", x.name, y.name)));
         }
-        let (x, y) = (floats(mine)?, floats(theirs)?);
-        if x.len() != y.len() {
-            return Err(mismatch(&format!("{}'s length", mine.name)));
+        if x.data_type != onnx::FLOAT {
+            return Err(Error::Model(format!("{} isn't f32", x.name)));
         }
-        let values = x.iter().zip(&y).map(|(x, y)| strength * x + (1.0 - strength) * y);
-        mine.float_data.clear();
-        mine.raw_data = values.flat_map(f32::to_le_bytes).collect();
+        if x.data.len() != y.data.len() || !x.data.len().is_multiple_of(4) {
+            return Err(mismatch(&format!("{}'s length", x.name)));
+        }
+        let (from_a, from_b) = (&a[x.data.clone()], &b[y.data.clone()]);
+        let to = &mut out[x.data.clone()];
+        let (to, from_a, from_b) = (to.as_chunks_mut::<4>().0, from_a.as_chunks::<4>().0, from_b.as_chunks::<4>().0);
+        for ((to, &x), &y) in to.iter_mut().zip(from_a).zip(from_b) {
+            let (x, y) = (f32::from_le_bytes(x), f32::from_le_bytes(y));
+            *to = (strength * x + (1.0 - strength) * y).to_le_bytes();
+        }
     }
-    Ok(())
+    Ok(out)
 }
 
-/// An initializer's values, raw or in `float_data`.
-fn floats(tensor: &TensorProto) -> Result<Vec<f32>, Error> {
-    if tensor.data_type != DataType::Float as i32 {
-        return Err(Error::Model(format!("{} isn't f32", tensor.name)));
-    }
-    if tensor.raw_data.is_empty() {
-        return Ok(tensor.float_data.clone());
-    }
-    let (chunks, rest) = tensor.raw_data.as_chunks::<4>();
-    if !rest.is_empty() {
-        return Err(Error::Model(format!("{}'s data isn't whole f32s", tensor.name)));
-    }
-    Ok(chunks.iter().map(|&bytes| f32::from_le_bytes(bytes)).collect())
-}
-
-/// The model at `path`, if its SHA-256 is `sha256`.
-fn read(path: &Path, sha256: &str) -> Result<ModelProto, Error> {
+/// The model's bytes at `path`, if their SHA-256 is `sha256`.
+fn read(path: &Path, sha256: &str) -> Result<Vec<u8>, Error> {
     let bytes = fs::read(path).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => Error::Missing(path.to_owned()),
         _ => Error::io(path, e),
@@ -117,8 +117,7 @@ fn read(path: &Path, sha256: &str) -> Result<ModelProto, Error> {
     if found != sha256 {
         return Err(Error::Checksum { path: path.to_owned(), expected: sha256.to_owned(), found });
     }
-    let mut reader = bytes.as_slice();
-    Ok(tract_onnx::onnx().proto_model_for_read(&mut reader)?)
+    Ok(bytes)
 }
 
 /// Bytes in lowercase hex.

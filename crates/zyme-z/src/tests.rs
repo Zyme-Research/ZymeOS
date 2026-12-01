@@ -880,7 +880,7 @@ fn masks_through_z() {
     assert_eq!(key(&mut studio, "x", false, false), None, "X is nothing off a mask");
     assert!(!studio.choose_tool(Kind::Brush), "no Brush off a mask");
     assert_eq!(key(&mut studio, "p", false, false), None, "nor its key");
-    assert_eq!(key(&mut studio, "d", false, false), None, "nor D");
+    assert_eq!(key(&mut studio, "D", false, true), None, "nor Shift + D, the reset ([470])");
 
     // Add, from a selection of the layer's left half.
     let (width, height) = studio.canvas.piece.size();
@@ -916,8 +916,8 @@ fn masks_through_z() {
     assert_eq!(studio.canvas.greys, Greys { fore: 255, back: 0 }, "X swaps");
     stroke(&mut studio, cx + 50.0, cy);
     assert_eq!(shows(&mut studio, cx + 55.0), 255, "white reveals");
-    assert_eq!(key(&mut studio, "d", false, false), Some(Then::Show));
-    assert_eq!(studio.canvas.greys, Greys::DEFAULT, "D resets");
+    assert_eq!(key(&mut studio, "D", false, true), Some(Then::Show));
+    assert_eq!(studio.canvas.greys, Greys::DEFAULT, "Shift + D resets ([470])");
     // Each stroke one undo step: the white's undone, the black's still there.
     assert_eq!(key(&mut studio, "z", true, false), Some(Then::Show));
     assert_eq!(shows(&mut studio, cx + 55.0), 0, "the white stroke undone");
@@ -3147,11 +3147,11 @@ fn adjustment_layers_through_z() {
         assert_eq!(painted(&studio), in_);
         values.push(studio.effect_values());
     }
-    // Rows are top first: Hue/Saturation, Noise, Blur, stripes.
+    // Rows are top first: Hue/Saturation, Dust, Blur, stripes.
     let names = |studio: &Studio| -> Vec<String> {
         studio.canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
     };
-    assert_eq!(names(&studio), ["stripes", "Blur", "Noise", "Hue/Saturation"]);
+    assert_eq!(names(&studio), ["stripes", "Blur", "Dust", "Hue/Saturation"]);
     let all = flat(&mut studio);
 
     // Hidden and shown.
@@ -3164,7 +3164,7 @@ fn adjustment_layers_through_z() {
     assert!(!studio.rename_row(1, "   "));
     assert_eq!(names(&studio)[2], "Grain");
     assert!(studio.canvas.undo());
-    assert_eq!(names(&studio)[2], "Noise");
+    assert_eq!(names(&studio)[2], "Dust");
     assert!(studio.canvas.redo());
     studio.canvas.piece.choose(1);
     assert_eq!(studio.menu("layer.rename"), Then::Rename(2), "the current row");
@@ -3242,14 +3242,14 @@ fn adjustment_layers_in_the_window() {
     app.invoke_menu_chosen("layer.new-adjustment.noise".into());
     studio.borrow_mut().canvas.alt.set(false);
     let row = app.get_layers().row_data(0).expect("a row");
-    assert_eq!(row.adjustment, 1, "the top row is Noise");
+    assert_eq!(row.adjustment, 1, "the top row is Dust");
     assert!(row.has_mask);
-    assert_eq!(row.name, "Noise");
+    assert_eq!(row.name, "Dust");
     assert_eq!(app.get_layers().row_data(1).map(|row| row.adjustment), Some(-1));
     assert_eq!(app.get_effect_kind(), 1);
-    assert_eq!(app.get_effect_title(), "Noise");
+    assert_eq!(app.get_effect_title(), "Dust");
     assert_eq!((app.get_effect_a(), app.get_effect_b()), (15.0, 1.0));
-    assert_eq!(app.get_painting_hint(), "Painting Noise in · X swaps to take it out");
+    assert_eq!(app.get_painting_hint(), "Painting Dust in · X swaps to take it out");
     // The Brush in hand with white, on the bar while the mask is targeted ([153]).
     let tool_names = |app: &App| app.get_tools().iter().map(|tool| tool.name.to_string()).collect::<Vec<_>>();
     let before = studio.borrow().brush_from;
@@ -3263,7 +3263,7 @@ fn adjustment_layers_in_the_window() {
     assert!(tool_names(&app).contains(&"Brush".to_owned()), "on the bar");
     assert_eq!(studio.borrow_mut().key(keys::Action::SwapGreys), Then::Show);
     show(&app, &mut studio.borrow_mut());
-    assert_eq!(app.get_painting_hint(), "Taking Noise out · X swaps to paint it in", "X swaps");
+    assert_eq!(app.get_painting_hint(), "Taking Dust out · X swaps to paint it in", "X swaps");
     assert_eq!(app.get_fore_grey(), Color::from_rgb_u8(0, 0, 0));
 
     app.set_effect_a(50.0);
@@ -3865,7 +3865,8 @@ fn the_menus_grey_paste_by_the_file_clipboard() {
 }
 
 /// [265]: every slot the bar can show, the mask Brush among them, has its
-/// own page in `docs/z/`, and the page is named by the slot's stored name.
+/// own page in `docs/z/`, named as the tool is on screen ([470]): Gwarp's
+/// is `z/gwarp`, though `z.json` still stores it as `warp`.
 #[test]
 fn every_tool_has_its_documentation_entry() {
     let slots = toolbar::default_order();
@@ -3876,6 +3877,12 @@ fn every_tool_has_its_documentation_entry() {
         assert!(zyme_app::docs::exists(&entry), "{} has no page at {entry}", slot.name());
     }
     assert_eq!(Slot::Select.docs(), "z/select", "one page for every kind");
+    for (tool, page, stored) in
+        [(Kind::Warp, "z/gwarp", "warp"), (Kind::Smudge, "z/smieer", "smudge"), (Kind::Noise, "z/dust", "noise")]
+    {
+        assert_eq!(Slot::Tool(tool).docs(), page);
+        assert_eq!(tools::from_id(stored), Some(tool), "{stored} still reads");
+    }
 }
 
 /// [265] in the window: a right-click on a tile offers Show documentation
@@ -3919,7 +3926,7 @@ fn a_tools_right_click_shows_its_documentation() {
     };
 
     assert!(shown("Show documentation").is_none(), "closed at first");
-    for (tile, entry) in [("Blur", "z/blur"), ("Select tool", "z/select"), ("Shape", "z/shape")] {
+    for (tile, entry) in [("Blur", "z/blur"), ("Gwarp", "z/gwarp"), ("Select tool", "z/select"), ("Shape", "z/shape")] {
         press(centre(tile), PointerEventButton::Right);
         press(shown("Show documentation").unwrap_or_else(|| panic!("offered on {tile}")), PointerEventButton::Left);
         assert_eq!(asked.borrow().last().map(String::as_str), Some(entry), "{tile}");
@@ -3928,11 +3935,11 @@ fn a_tools_right_click_shows_its_documentation() {
     assert_eq!(studio.borrow().canvas.tool(), Kind::Move, "a right-click picks no tool");
 
     // Esc closes it, asking nothing.
-    press(centre("Warp"), PointerEventButton::Right);
+    press(centre("Dust"), PointerEventButton::Right);
     assert!(shown("Show documentation").is_some());
     app.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(slint::platform::Key::Escape).into() });
     assert!(shown("Show documentation").is_none());
-    assert_eq!(asked.borrow().len(), 3);
+    assert_eq!(asked.borrow().len(), 4);
 
     // Select's left click is as it was.
     press(centre("Select tool"), PointerEventButton::Left);
@@ -4065,4 +4072,109 @@ fn the_window_rendered_in_each_look() {
     zyme_app::testing::render_each_look(&app, "z");
     app.set_keys_open(true);
     zyme_app::testing::render_each_look(&app, "z-keys");
+}
+
+/// Deeper ([469]) on a three-layer document: its frame laid upright in the
+/// canvas's proportions, Enter committing it; the answer is one layer the
+/// canvas's size whose content is the framed region enlarged (the model's
+/// stand-in enlarges by nearest neighbour), and one undo brings back the
+/// three layers bit for bit.
+#[test]
+fn deeper_upscales_the_frame_in_place_and_undoes_in_one_step() {
+    use zyme_canvas::shapes::Frame;
+    let mut studio = Studio::new(None, Remembered::open(None));
+    studio.upscaler = deeper::tests::nearest;
+    assert!(studio.canvas.resize_canvas((80, 100), Anchor::CENTRE));
+    studio.canvas.camera.set_view(900.0, 800.0);
+    let mut rng = fastrand_rng();
+    let mut noise =
+        |width, height, alpha: u8| RgbaImage::from_fn(width, height, |_, _| image::Rgba([rng(), rng(), rng(), alpha]));
+    let (bottom, middle, top) = (noise(80, 100, 255), noise(60, 70, 140), noise(20, 30, 255));
+    studio.canvas.piece.place("bottom".to_owned(), bottom, "bottom.png".to_owned());
+    studio.canvas.piece.place("middle".to_owned(), middle, "middle.png".to_owned());
+    studio.canvas.piece.place("top".to_owned(), top, "top.png".to_owned());
+    studio.canvas.piece.doc.layers[1].props.blend = Blend::Multiply;
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 3);
+    let before = studio.canvas.piece.doc.clone();
+    let flat = zyme_format::flatten(&before);
+
+    // Image ▸ Deeper lays the frame: 70% each way, centred, upright.
+    assert_eq!(studio.menu("image.deeper"), Then::Show);
+    assert!(studio.canvas.framed());
+    assert_eq!(studio.canvas.tool(), Kind::Shape);
+    assert_eq!(studio.canvas.nodes().len(), 4, "corners only: no knob");
+    let laid = studio.canvas.placement().expect("laid").frame;
+    assert_eq!((laid.centre, laid.angle), ((40.0, 50.0), 0.0));
+    // Esc drops it, and nothing changed.
+    let escape = zyme_canvas::keys::KeyPress {
+        text: char::from(slint::platform::Key::Escape).to_string(),
+        ..Default::default()
+    };
+    let action = keys::dispatch(&escape, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(action), Then::Show);
+    assert!(!studio.canvas.framed());
+    assert_eq!(studio.canvas.piece.doc, before);
+
+    // Laid again, at its least, a quarter of the canvas, from (12, 15):
+    // Enter commits it.
+    assert_eq!(studio.menu("image.deeper"), Then::Show);
+    studio.canvas.lift_frame();
+    let frame = Frame { centre: (22.0, 27.5), size: (20.0, 25.0), angle: 0.0 };
+    let size = studio.canvas.piece.size();
+    studio.canvas.lay_frame_with(deeper::stencil(), frame, deeper::framing(size));
+    let enter = zyme_canvas::keys::KeyPress {
+        text: char::from(slint::platform::Key::Return).to_string(),
+        ..Default::default()
+    };
+    let action = keys::dispatch(&enter, studio.context(false, false, false)).expect("taken");
+    assert_eq!(studio.key(action), Then::Deepen);
+    let job = studio.deeper_commit().expect("a job");
+    assert!(!studio.canvas.framed(), "the frame is lifted");
+    assert!(studio.status.starts_with("Deeper: upscaling 20 × 25 to 80 × 100"), "{}", studio.status);
+    assert!(keys::dispatch(&escape, studio.context(false, false, false)) == Some(Action::DeeperCancel));
+    assert!(studio.deeper_done(job.run()));
+
+    let doc = &studio.canvas.piece.doc;
+    assert_eq!((doc.width, doc.height, doc.layers.len()), (80, 100, 1));
+    let layer = &doc.layers[0];
+    assert_eq!(layer.props.name, "Deeper");
+    assert_eq!(layer.props.derived_from.as_deref(), Some("Deeper"));
+    assert_eq!(layer.pixels().dimensions(), (80, 100));
+    let enlarged = RgbaImage::from_fn(80, 100, |x, y| *flat.get_pixel(12 + x / 4, 15 + y / 4));
+    assert!(*layer.pixels() == enlarged, "the framed region, enlarged");
+    assert!(studio.status.starts_with("Deeper: the frame upscaled"), "{}", studio.status);
+
+    // One undo step brings the three layers back, bit for bit.
+    assert!(studio.canvas.key(CanvasKey::Undo));
+    assert_eq!(studio.canvas.piece.doc, before);
+}
+
+/// Deeper cancelled while it works leaves the document as it was, its
+/// answer dropped; without the model the crop is enlarged plainly and the
+/// status line says so.
+#[test]
+fn deeper_cancels_and_stands_without_the_model() {
+    let mut studio = studio_with_a_layer();
+    studio.upscaler = deeper::tests::nearest;
+    let before = studio.canvas.piece.doc.clone();
+    assert!(studio.deeper());
+    let job = studio.deeper_commit().expect("a job");
+    assert!(!studio.deeper(), "one at a time");
+    assert!(studio.deeper_cancel());
+    assert!(studio.status.starts_with("Deeper cancelled"));
+    assert!(!studio.deeper_done(job.run()));
+    assert_eq!(studio.canvas.piece.doc, before, "untouched");
+
+    studio.upscaler = deeper::tests::missing;
+    assert!(studio.deeper());
+    let job = studio.deeper_commit().expect("a job");
+    assert!(studio.deeper_done(job.run()));
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 1);
+    assert!(studio.status.starts_with("Deeper enlarged the frame plainly"), "{}", studio.status);
+    assert!(studio.status.contains("isn't installed"), "{}", studio.status);
+
+    // With nothing to work on, it says so.
+    let mut empty = Studio::new(None, Remembered::open(None));
+    assert!(!empty.deeper());
+    assert_eq!(empty.status, "Import or open a picture first.");
 }

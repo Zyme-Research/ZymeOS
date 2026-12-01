@@ -4,23 +4,24 @@ status: building
 priority: unranked
 constraint: other
 platforms: linux
-connects: [distro, app-template, drag-and-drop, files, file-format]
-updated: 2026-11-23
+connects: [distro, app-template, drag-and-drop, files, file-format, io]
+updated: 2026-12-01
 ---
 
 # Print
 
-*A first pass since [392] (#679). Untried on a printer: see §5.*
+*A first pass since [392] (#679); scanning since [424] (#745). Untried on a printer or a scanner: see §5.*
 
 ## 1. Purpose
 
-**Puts one picture on a sheet of paper and prints it.** A small, independent print centre: find the printers on the network or plugged in, set up the page for the paper in use, put a picture on it, size and place it, choose colour, print. *The machine is a pass-through device: scan in, work, print out (`CONTEXT.md` §2.1).* The author printed pictures from Zyme OS to a Canon Color imageCLASS over the network with `lpr`, no driver installed (23 November 2026), the first real test of the CUPS support shipped in [199] (`core/distro.md`); Print is the window over that.
+**Puts one picture on a sheet of paper and prints it, and scans a page into a picture.** A small, independent print centre: find the printers on the network or plugged in, set up the page for the paper in use, put a picture on it, size and place it, choose colour, print. Its second mode finds the scanners the same way and scans one page at a time into a PNG. *The machine is a pass-through device: scan in, work, print out (`CONTEXT.md` §2.1); Print is the window over both ends.* The author printed pictures from Zyme OS to a Canon Color imageCLASS over the network with `lpr`, no driver installed (23 November 2026), the first real test of the CUPS support shipped in [199] (`core/distro.md`); Print is the window over that. Scanning was asked for on 28 November 2026, after Print found a wifi printer in an office with no set-up: whatever works out of the box, as printing does; older hardware that needs its own driver is for the terminal, not this window.
 
 ## 2. Leaning
 
-The whole of this is the author's recommended first pass ([392], #679), which they expect to adjust after trying it: a **[leaning]**, not a ruling.
+The whole of this is the author's recommended first pass ([392], #679; Scan [424], #745), which they expect to adjust after trying it: a **[leaning]**, not a ruling.
 
-- **[leaning] An app like the others.** `zyme-print`, on `zyme-app` and Slint's Qt backend through `zyme_app::init` (`CONTEXT.md` §4.5), in both looks, with its Docs page (`docs/print/index.md`) and the glyph `Pr`. It's in `zyme-desktop`, and its package depends on `cups-client` for the tools it runs.
+- **[leaning] An app like the others.** `zyme-print`, on `zyme-app` and Slint's Qt backend through `zyme_app::init` (`CONTEXT.md` §4.5), in both looks, with its Docs page (`docs/print/index.md`) and the glyph `Pr`. It's in `zyme-desktop`, and its package depends on `cups-client` and `sane-utils` for the tools it runs.
+- **[leaning] Two modes, Print and Scan,** a segmented switch beside the name along the top; it opens on Print, and Print mode is as it was before Scan came. *An executor's choice ([424]):* the two modes share the window's shape, the middle on the void and the 300 px column on the right, each mode its own column, status line and rail words; Open image… shows in Print mode only, and Print's keys work in Print mode only. The window's minimum size is unchanged.
 - **[leaning] CUPS through its command-line tools only** (`src/cups.rs`): `lpstat -e` for the destinations (the queues set up and the driverless printers CUPS has found by itself), `lpstat -p` for each one's state, `lpstat -d` for CUPS's default, `lpoptions -p NAME -l` for what a printer offers, `lp` to print, `lpstat -o NAME` to follow a job and `cancel` to take it back, all with `LC_ALL=C`. *A subprocess, as Settings asks NetworkManager through `nmcli` and Files asks udisks through `udisksctl`: no libcups binding, no IPP client, no web interface.* Every call goes through a small `Run` trait, so the tests use a stand-in and never a real CUPS. Each runs on a thread of its own, its answer coming back to the UI thread, so a slow network printer never holds the window.
 - **[leaning] The window** (an executor's choice, following Matte and Shotgun): Open image… and the status line along the top; the sheet in the middle on the dark void (`Theme.pasteboard`), drawn to proportion; a 300 px column on the right with PRINTER, PAPER, PICTURE, PRINT and KEYS, scrolling where the window is shorter. Tight bevel's status rail carries the status line and the printer, paper and orientation.
 - **[leaning] Printers.** The list shows each destination's name and whether it's ready (ready, printing, stopped and why, or found and ready, a driverless printer CUPS sets up the first time it's used). A stopped printer takes no page. **Refresh** reads it again. The printer last printed to is kept in `print.json` beside `io.json` (`zyme_io::settings`) and chosen on open; else CUPS's default; else the first. With none, the window says so and what to check: the printer on, on the same network, or plugged in by USB. With no scheduler, it says the printing service isn't running. No adding by address, no driver choice, no queue administration.
@@ -35,19 +36,33 @@ The whole of this is the author's recommended first pass ([392], #679), which th
 - **[leaning] Following the job.** The status line says Sending…, then "waiting in its queue", "Printing on …", the printer's own message where it has stopped (the job still queued), and "Done" once the job leaves the queue (`lpstat -o` every two seconds). **Cancel** shows while the job is queued. One page at a time: Print waits until the last one has left the queue.
 - **[leaning] Keys:** Mod + O opens a picture, Mod + P prints. The session opens Print on **Super+R** (an executor's choice, `zyme-settings`' launch binds and `zyme-session`'s `wayfire.ini`): every app in the start menu but Hello has a launch key ([361]), P is Promise's, and R (p*r*int) was free.
 
+### Scan
+
+- **[leaning] SANE through its command-line tool only** (`src/sane.rs`), as CUPS is: `scanimage -L` for the scanners, `scanimage -d DEVICE -A` for what one offers, and `scanimage` to scan, all with `LC_ALL=C`. *No libsane binding: SANE already finds eSCL and WSD scanners on the network (`sane-airscan`), USB ones through `ipp-usb`, and any a classic backend knows.* Every call goes through a small `Run` trait, so the tests use a stand-in and never a real `scanimage`, and each runs on a thread of its own. SANE is asked nothing until Scan is first chosen, so opening Print never looks for scanners.
+- **[leaning] Scanners.** The list is what `scanimage -L` reports by itself, each by its name (an `airscan` device's network name, else what it says it is) and how it's reached (eSCL, WSD, or the classic backend's name). **Refresh** reads it again. The scanner last used (previewed or scanned with) is kept in `print.json` as `scanner`, beside `printer`, and chosen on open; else the first. With none, the window says so and what to check: on, on the same network, or plugged in by USB. No adding by address, no driver choice.
+- **[leaning] The choices,** each offered only where `-A` reports it: **Colour** or **Black and white** where `--mode` has both a colour and a grey choice (the scanner's own words are sent back: `Color`, `Gray`); **Resolution** from `--resolution`'s list, or, where it gives a range (`50..2400dpi`), the usual stops within it (75, 100, 150, 200, 300, 600, 1200), from a menu under its button, 300 chosen where it has it, else its own default; **Flatbed** or **Feeder** where `--source` has both (a duplex feeder choice is passed over: one side, one sheet).
+- **[leaning] Preview and Scan.** **Preview** makes a quick pass at the lowest resolution offered from 75 dpi up and shows it, written to a temporary file, read and removed. It reads the glass only: with the feeder chosen it isn't offered, since it would take the sheet. **Scan** makes the real one at the chosen settings. One pass at a time; the status line says Previewing… or Scanning…, then Done and where it went, or the scanner's own message (`scanimage`'s, its `sane_start:` prefix taken off). **Cancel** stops a pass under way: the thread running `scanimage` kills it. *An executor's choice.*
+- **[leaning] One page a scan:** no `--batch`, so the feeder takes one sheet.
+- **[leaning] `scanimage`'s arguments**, held by a test: `-d DEVICE --format=png [--resolution DPI] [--mode MODE] [--source SOURCE] -o FILE`. *An executor's choice:* `-o` (sane-utils 1.1 and later; trixie has 1.3.1) writes the file itself, so no picture passes through a pipe.
+- **[leaning] Where it goes.** The result is a PNG, `scan-YYYYMMDD-HHMMSS.png` (UTC, `zyme_io::stamp`), `-2`, `-3`… where that name is taken, so scans never overwrite one another. It's written hidden beside its place (`.scan-<pid>-<n>.png.part`) and renamed in, so a folder watcher never sees half a picture. The folder is Print's **output in `io.json`**, `~/Print` by default (`Config::join`, the convention every app follows); Print joins the file on its first scan, not on open, and its `.desktop` file declares `X-Zyme-Output=true`, so Nodes shows the folder and can rewire it. The window shows the folder (Home as `~`) before and after, and the scan once written. A scan records no lineage: it has no source file. *Executor's choices ([424]).*
+- **[leaning] Print this scan** puts the last scan on the sheet in Print mode, as Open image… would, so scan in and print out are one window. *An executor's choice.*
+
 ## 3. Left out of this pass
 
-Several pictures on a sheet, contact sheets, borders and captions; double-sided; colour profiles; scanning; printer set-up beyond choosing one; printing from inside other apps' menus. Also not built: a typed copy count, arrow-key nudging, a black-and-white preview on the sheet.
+Several pictures on a sheet, contact sheets, borders and captions; double-sided; colour profiles; printer set-up beyond choosing one; printing from inside other apps' menus. Also not built: a typed copy count, arrow-key nudging, a black-and-white preview on the sheet. In Scan: several pages a scan (`--batch`), a scan area chosen on the preview, scanner set-up, adding a scanner by address, choosing a driver (older hardware that needs one is set up from the terminal), lineart, PDF or JPEG output, and a key to scan.
 
 ## 4. Open questions
 
 - **[open] The real margin.** The quarter inch is assumed. Reading it would need the PPD (`/etc/cups/ppd/NAME.ppd`, not always readable by `user`, and absent for a driverless printer not yet set up) or IPP (`ipptool`, not among the four tools). Worth it only if a quarter inch proves wrong on a real printer.
 - **[open] Done or dropped.** A job that leaves the queue reads as Done, whether it printed or CUPS aborted it. `lpstat -W completed` would tell them apart if it matters.
 - **[open] A remembered paper.** Letter is chosen on every open; the last paper used could be kept beside the printer.
+- **[open] A slow list.** `scanimage -L` waits for `sane-airscan`'s discovery on the network (a few seconds); the list says Looking for scanners… meanwhile. If it proves slow on real hardware, the list could fill as devices are found.
 
 ## 5. Tried
 
-**No printer was available to the executor.** Everything was checked headless: the layout sums (Fit, Fill, Actual size, Centre, corner scaling, inches and millimetres, the under-150 warning), the parsing of `lpstat` and `lpoptions` output, `lp`'s exact arguments, the job's states, the PDF's page size, placement, rotation and pixels, and the window through `zyme_app::testing::assert_fits_at_minimum` in both looks. **The CUPS fixtures were written by hand from the man pages and CUPS's English messages, not captured from a real printer.**
+**No printer or scanner was available to the executor.** Everything was checked headless: the layout sums (Fit, Fill, Actual size, Centre, corner scaling, inches and millimetres, the under-150 warning), the parsing of `lpstat` and `lpoptions` output, `lp`'s exact arguments, the job's states, the PDF's page size, placement, rotation and pixels, and the window through `zyme_app::testing::assert_fits_at_minimum` in both looks. **The CUPS fixtures were written by hand from the man pages and CUPS's English messages, not captured from a real printer.**
+
+Scan ([424]) was checked the same way: the parsing of `scanimage -L` (eSCL, WSD and a classic backend, a device listed twice, SANE's words for none) and `-A` (a list and a range of resolutions, colour, grey and lineart, flatbed, feeder and duplex feeder, an inactive option), the choices offered and chosen, `scanimage`'s exact arguments for Preview and Scan, the pass's states and Cancel, the scanner remembered, scans landing in a folder under names that never overwrite, and the window in Scan mode at its minimum size. **The SANE fixtures were written by hand from `scanimage(1)` and the shape of its output, not captured from a real scanner; they stand until a real scanner's output replaces them.** No test runs `scanimage`.
 
 Owed to the author, on a real printer in a booted session:
 
@@ -56,3 +71,4 @@ Owed to the author, on a real printer in a booted session:
 - Colour and Black and white both honoured; copies; quality where offered.
 - The printer list: the Canon found by itself, its state; the status line following a job to Done; Cancel while queued; a stopped printer's message.
 - What `lpstat -e`, `lpstat -p` and `lpoptions -l` actually print for the Canon, to check the fixtures.
+- Scan, on a real scanner (`core/distro.md` §6, "Hardware tried"): the Canon's scanner, or another, found by itself; what `scanimage -L` and `scanimage -d DEVICE -A` print for it, to replace the fixtures; Preview and Scan at the chosen resolution, colour and grey; the feeder taking one sheet; Cancel stopping a scan; the PNG in `~/Print`; the scanner's own message when the feeder is empty or the lid open; and how long the list takes.
