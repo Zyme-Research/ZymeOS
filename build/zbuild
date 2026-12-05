@@ -279,11 +279,11 @@ case "${1:-}" in
   new)
     # One name everywhere: crate, package, binary, .desktop file and app_id.
     SLUG="${2:?usage: zbuild new SLUG [NAME] [GLYPH]}"
-    [[ "$SLUG" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || { echo "SLUG is lowercase words joined by '-', e.g. brush-designer" >&2; exit 1; }
+    [[ "$SLUG" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || { echo "SLUG is lowercase words joined by '-', e.g. brushes" >&2; exit 1; }
     PACKAGE="zyme-$SLUG"
     DEST="$REPO/crates/$PACKAGE"
     [[ ! -e "$DEST" ]] || { echo "$DEST already exists" >&2; exit 1; }
-    # Defaults: brush-designer → "Brush Designer", glyph "Br".
+    # Defaults: brushes → "Brushes", glyph "Br".
     NAME="${3:-$(sed -E 's/(^|-)([a-z])/ \u\2/g; s/^ //' <<<"$SLUG")}"
     GLYPH="${4:-${SLUG:0:1}}"
     [[ -n "${4:-}" ]] || GLYPH="${GLYPH^}${SLUG:1:1}"

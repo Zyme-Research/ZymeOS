@@ -7,7 +7,7 @@
 //! ```json
 //! {
 //!   "promise": { "input": "/home/user/Zyme", "output": "/home/user/Promise" },
-//!   "brush-designer": { "output": "/home/user/Brush designer" }
+//!   "brushes": { "output": "/home/user/Brushes" }
 //! }
 //! ```
 //!
@@ -537,11 +537,11 @@ mod tests {
         assert_eq!(app.output(), dir.join("Promise"));
 
         // No image input: no input key.
-        joined(&config, "brush-designer", false);
+        joined(&config, "brushes", false);
         let text = fs::read_to_string(config.file()).expect("file");
         let json: serde_json::Value = serde_json::from_str(&text).expect("json");
-        assert!(json["brush-designer"].get("input").is_none());
-        assert_eq!(json["brush-designer"]["output"], dir.join("Brush designer").to_string_lossy().as_ref());
+        assert!(json["brushes"].get("input").is_none());
+        assert_eq!(json["brushes"]["output"], dir.join("Brushes").to_string_lossy().as_ref());
     }
 
     #[test]

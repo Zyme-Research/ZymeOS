@@ -7,7 +7,7 @@
 // `core/app-feel.md` §3.7). The top bar is tier 1 alone: the Z mark, the
 // menu bar's titles, the piece's name and Save. Under it the options bar
 // (tier 2) holds the tool in hand's settings in one row: a brush's size,
-// tip (the Brushes menu: Round or a brush designer's mask, [185]; a mask
+// tip (the Brushes menu: Round or a Brushes mask, [185]; a mask
 // tip greys Softness), its spacing and Dynamics (flow, jitter, scatter and
 // angle: `@zyme`'s brush settings panel, [286]), softness and strength (Blur's
 // radius; on a mask, Erase's Restore), a
@@ -358,10 +358,9 @@ component Greys inherits Rectangle {
     }
 }
 
-// A tool (`ZToolKey`): under Original its key large and its name small, as
-// it always was; under Tight bevel its Pebble icon in a tool key ([338]),
-// the active one solid ink, its name and key in the hover tip. Nothing
-// runs out.
+// A tool (`ZToolKey`): its Plain icon in both looks, under Original over
+// its name small, under Tight bevel in a tool key ([338]), the active one
+// solid ink, its name and key in the hover tip. Nothing runs out.
 component ToolTile inherits ZToolKey {
     in property <ToolButton> tool;
 
@@ -671,7 +670,7 @@ export component App inherits AppWindow {
     // The picker's shape, by its index in `shape-tiles`.
     callback shape-chosen(int);
     // The Brushes menu opened (its list is read again), an entry chosen
-    // (by its index in `tips`, 0 Round), Open Brush Designer, and the
+    // (by its index in `tips`, 0 Round), Open Brushes, and the
     // Spacing slider let go (kept in z.json).
     callback tips-opened();
     callback tip-chosen(int);
@@ -1173,7 +1172,7 @@ export component App inherits AppWindow {
                                 root.hover-name = "";
                                 keys.focus();
                             }
-                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from the Brush Designer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from Brushes", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Spacing, whatever the tip, and the rest of
                         // what the brush does with it ([286]).
@@ -1952,7 +1951,7 @@ export component App inherits AppWindow {
 
         // The Brushes menu ([185]), under its button in the options bar:
         // Round, then every installed brush as its mask's thumbnail and
-        // its name, scrolled past what fits, and Open Brush Designer last.
+        // its name, scrolled past what fits, and Open Brushes last.
         // A press outside closes it. `@zyme/controls.slint`'s, shared with
         // Promise ([205]).
         if root.tips-open && root.takes-tip: ZBrushesMenu {

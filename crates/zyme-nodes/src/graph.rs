@@ -359,7 +359,7 @@ fn skipped_by(
 }
 
 /// An app's name from its slug, as Files' menus show it: `promise`
-/// is Promise, `brush-designer` Brush designer. `zyme-io`'s, which names
+/// is Promise, `brushes` Brushes. `zyme-io`'s, which names
 /// its default output after it.
 pub use zyme_io::app_name;
 
@@ -412,7 +412,7 @@ pub(crate) mod tests {
     #[test]
     fn app_names_come_from_slugs() {
         assert_eq!(app_name("promise"), "Promise");
-        assert_eq!(app_name("brush-designer"), "Brush designer");
+        assert_eq!(app_name("brushes"), "Brushes");
         assert_eq!(app_name("a_b"), "A b");
         assert_eq!(app_name(""), "");
     }
@@ -445,9 +445,9 @@ pub(crate) mod tests {
 
     #[test]
     fn an_app_with_no_input_has_no_left_port() {
-        let graph = real(&entries(&[("brush-designer", None, "/o")]), None);
+        let graph = real(&entries(&[("brushes", None, "/o")]), None);
         let app = &graph.nodes[0];
-        assert_eq!(app.title, "Brush designer");
+        assert_eq!(app.title, "Brushes");
         assert!(!app.inlet && app.outlet);
         assert_eq!(graph.wires.len(), 1);
         assert_eq!(graph.nodes[1].detail, "/o");
@@ -514,13 +514,13 @@ pub(crate) mod tests {
     #[test]
     fn declarations_beside_a_partial_io_json() {
         // Promise has joined and been pointed at /in; Z and Viz are only
-        // installed. Brush designer is in io.json without being declared.
+        // installed. Brushes is in io.json without being declared.
         let installed = [declared("promise", true, true), declared("viz", false, true), declared("z", true, true)];
-        let joined = entries(&[("promise", Some("/in"), "/h/Promise"), ("brush-designer", None, "/h/Brushes")]);
+        let joined = entries(&[("promise", Some("/in"), "/h/Promise"), ("brushes", None, "/h/Brushes")]);
         let graph = Graph::new(&joined, &installed, &config("/h"), [], Some(Path::new("/h")));
         let apps: Vec<_> =
             graph.nodes.iter().filter(|node| node.is_app()).map(|node| (node.title.as_str(), node.possible)).collect();
-        assert_eq!(apps, [("Brush designer", false), ("Promise", false), ("Viz", true), ("Z", true)]);
+        assert_eq!(apps, [("Brushes", false), ("Promise", false), ("Viz", true), ("Z", true)]);
 
         let node = |path: &str| &graph.nodes[find(&graph, &NodeKey::Folder(path.into())).expect(path)];
         // Real apps' folders that aren't there are missing, as before.

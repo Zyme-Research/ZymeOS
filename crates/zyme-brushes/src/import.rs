@@ -12,7 +12,7 @@ use crate::cards;
 use crate::recipe::Recipe;
 
 /// The designer's slug in `io.json`.
-pub const SLUG: &str = "brush-designer";
+pub const SLUG: &str = "brushes";
 
 pub struct Importer {
     io: Option<AppIo>,
@@ -22,7 +22,7 @@ pub struct Importer {
 impl Importer {
     /// Joins `io.json` with an input at the default (`~/Zyme`) and no output:
     /// a brush is saved into the brushes folder, so the default output
-    /// folder `Config::join` would make (`~/Brush Designer`) would never be
+    /// folder `Config::join` would make (`~/Brushes`) would never be
     /// written to. An entry already there is kept as it is. The error, if
     /// any, is for the status line.
     pub fn join(config: &Config) -> (Importer, Option<String>) {
@@ -96,7 +96,7 @@ mod tests {
     use crate::recipe::{Op, Source};
 
     fn scratch(name: &str) -> (Config, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("zyme-brush-designer-import-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-brushes-import-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         (Config::at(dir.join("io.json"), dir.join("Zyme")), dir)
@@ -120,7 +120,7 @@ mod tests {
         let entry = &config.read().expect("read")[SLUG];
         assert_eq!(entry.input, Some(dir.join("Zyme")));
         assert_eq!(entry.output, None);
-        assert!(!dir.join("Brush Designer").exists(), "no output folder made");
+        assert!(!dir.join("Brushes").exists(), "no output folder made");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 

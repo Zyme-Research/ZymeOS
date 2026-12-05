@@ -127,7 +127,7 @@ impl Roles {
 }
 
 /// An app's name from its slug, as menus and hovers show it: `promise` is
-/// Promise, `brush-designer` Brush designer. `zyme-io`'s, which names its
+/// Promise, `brushes` Brushes. `zyme-io`'s, which names its
 /// default output after it.
 pub use zyme_io::app_name;
 
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn app_names() {
         assert_eq!(app_name("promise"), "Promise");
-        assert_eq!(app_name("brush-designer"), "Brush designer");
+        assert_eq!(app_name("brushes"), "Brushes");
         assert_eq!(app_name(""), "");
     }
 
@@ -154,18 +154,18 @@ mod tests {
         let zyme = dir.join("Zyme");
         let config = zyme_io::Config::at(dir.join("config/zyme/io.json"), zyme.clone());
         assert!(config.join("promise", true).1.is_none());
-        assert!(config.join("brush-designer", true).1.is_none());
+        assert!(config.join("brushes", true).1.is_none());
         let desktop = dir.join("Desktop/refs");
         let mut roles = Roles::new(Some(zyme));
         assert!(roles.elsewhere().is_empty(), "no watch, nothing listed");
         roles.watch = Some(Watch::new(config));
         // The default outputs are in Home, beside ~/Zyme ([241]).
-        assert_eq!(roles.elsewhere(), [dir.join("Brush designer"), dir.join("Promise")]);
+        assert_eq!(roles.elsewhere(), [dir.join("Brushes"), dir.join("Promise")]);
         roles.set("promise", Role::Input, desktop.clone()).expect("set");
-        roles.set("brush-designer", Role::Output, desktop.clone()).expect("set");
+        roles.set("brushes", Role::Output, desktop.clone()).expect("set");
         assert_eq!(roles.elsewhere(), [desktop.clone(), dir.join("Promise")]);
         assert_eq!(roles.said(&desktop, Role::Input), "Input for Promise");
-        assert_eq!(roles.said(&desktop, Role::Output), "Output for Brush designer");
+        assert_eq!(roles.said(&desktop, Role::Output), "Output for Brushes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

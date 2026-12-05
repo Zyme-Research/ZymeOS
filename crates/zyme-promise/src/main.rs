@@ -38,7 +38,7 @@
 //! unsaved piece opens the close sheet, as Z's ([151]).
 //!
 //! Blur, Noise and Erase take a tip from the Brushes menu beside Size, as
-//! Z's do ([205], Z's [185]): Round or a Brush Designer mask, the list read
+//! Z's do ([205], Z's [185]): Round or a Brushes mask, the list read
 //! off the UI thread each time it opens, each tool's tip and spacing kept
 //! in `promise.json` (`zyme_canvas::tips`, shared with Z). Smudge stays
 //! round.
@@ -2200,10 +2200,8 @@ fn wire_brushes(app: &App, studio: &Rc<RefCell<Studio>>) {
             let Some(app) = weak.upgrade() else { return };
             let mut s = studio.borrow_mut();
             s.status = match brushes::open_designer() {
-                Ok(()) => {
-                    "Opening the Brush Designer: what it saves is in this menu the next time it opens.".to_owned()
-                }
-                Err(e) => format!("Couldn't open the Brush Designer: {e}"),
+                Ok(()) => "Opening Brushes: what it saves is in this menu the next time it opens.".to_owned(),
+                Err(e) => format!("Couldn't open Brushes: {e}"),
             };
             show(&app, &s);
         });

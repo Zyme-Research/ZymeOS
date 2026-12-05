@@ -1,4 +1,4 @@
-// Brush Designer: your brushes on the left, the mask in the middle, the
+// Brushes: your brushes on the left, the mask in the middle, the
 // recipe's stack of steps on the right. Its Dynamics tab ([399]) puts the
 // test sheet in the middle and the brush's preset on the right.
 import { Theme, AppWindow, SaveState, ZPicture } from "@zyme/theme.slint";
@@ -236,7 +236,7 @@ export component App inherits AppWindow {
     // The row a right-click menu opened on.
     property <int> menu-index: -1;
 
-    title: "Brush Designer";
+    title: "Brushes";
     preferred-width: 1180px;
     preferred-height: 760px;
 
@@ -626,9 +626,9 @@ export component App inherits AppWindow {
     // The close sheet (`@zyme`'s, Z's and Write's): modal, Enter saves, Esc
     // keeps the window.
     if root.closing-open: ZCloseSheet {
-        app: "Brush Designer";
+        app: "Brushes";
         heading: "UNSAVED BRUSH";
-        line: (root.brush-name != "" ? root.brush-name : "This brush") + " isn't saved. Save it before Brush Designer closes?";
+        line: (root.brush-name != "" ? root.brush-name : "This brush") + " isn't saved. Save it before Brushes closes?";
         cancel => { root.closing-open = false; }
         save => { root.closing-save(); }
         discard => { root.closing-discard(); }

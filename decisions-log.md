@@ -6,6 +6,24 @@
 
 ---
 
+## 2026-12-04 — One icon set, Plain, in both looks
+
+*The author's ruling of 4 December 2026, from the Plain icon set's design session (Paper, "Icons — Plain (locked)").*
+
+- **Revised [decided]: "Icons are part of the Tight bevel look; type glyphs remain the Original look's"** (20 November 2026, [354]). **[decided]** **Both looks draw the same icons, the Plain set:** the taskbar, the start menu and Z's and Promise's tool tiles show an app's or a tool's icon under Original too, and the glyph only where there is no icon. *The Pebble set read as the logo's contour more than as what each app does; a plain, legible set has no reason to belong to one look.* → `core/tight-bevel.md` §3.4
+- **[decided]** **The Plain set replaces Pebble:** 20 app icons (Lite and the Upscaler included) and 9 tool icons, on a 24-unit grid with a 2-unit round stroke, one ink, no cut-outs. The logo stays on the start key and the corner mark. The desktop's folder, launcher and Trash stay as they are for now.
+- **Left open:** soft or pixel-snapped edges at 20px.
+
+---
+
+## 2026-12-04 — Brush designer is Brushes
+
+*The author's ruling of 4 December 2026, made during the Plain icon set's design session.*
+
+- **[decided]** **Brush designer is Brushes:** `zyme-brushes`, slug `brushes`, `Super+B`. It is a full rename under the rule of 16 November 2026 (crate, binary, package and slug together). The package Replaces and Conflicts `zyme-brush-designer`, as Nodes did `zyme-connections`. The default output is now `~/Brushes`. An `io.json` entry or a `wayfire.ini` bind under the old slug is left as it was; pre-1.0, nothing migrates it. Dated entries below keep the old name.
+
+---
+
 ## 2026-12-01 — Z and Promise: Warp, Smudge and Noise become Gwarp, Smieer and Dust, on G, S and D
 
 *The author's ruling of 30 November 2026, from #812 ([460])'s side-by-side list, and of 1 December 2026 on the D key, on #822. Carried out by [470] (#822). Amends the [decided] tool names and keys in `apps/z.md`, `apps/promise.md` and `core/app-feel.md` §3.4, and [153]'s D.*

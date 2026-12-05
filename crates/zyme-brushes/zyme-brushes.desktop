@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Brush Designer
-Exec=zyme-brush-designer
+Name=Brushes
+Exec=zyme-brushes
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Br
-X-Zyme-Icon=brush-designer
+X-Zyme-Icon=brushes
 X-Zyme-Input=true

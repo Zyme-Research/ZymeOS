@@ -6,6 +6,7 @@ Exec=zyme-upscaler
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Up
+X-Zyme-Icon=upscaler
 X-Zyme-Input=true
 X-Zyme-Output=true
 X-Zyme-Wants-RAM=4

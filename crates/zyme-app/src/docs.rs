@@ -4,7 +4,7 @@
 //! An entry is a Markdown file a package installs at
 //! `/usr/share/zyme/docs/<group>/<entry>.md`, its first heading its title.
 //! Its id is `<group>/<entry>`; `<group>` alone means `<group>/index`, the
-//! group's own page. A group is usually an app's slug (`z`, `brush-designer`)
+//! group's own page. A group is usually an app's slug (`z`, `brushes`)
 //! but needn't be (`shell`, `files` for Zyme's kinds of file). Each part is
 //! lowercase letters, digits, `-` and `_`.
 //!
@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(normalize("z").as_deref(), Some("z/index"));
         assert_eq!(normalize("z/brush").as_deref(), Some("z/brush"));
         assert_eq!(normalize("shell/top-bar.md").as_deref(), Some("shell/top-bar"));
-        assert_eq!(normalize("brush-designer").as_deref(), Some("brush-designer/index"));
+        assert_eq!(normalize("brushes").as_deref(), Some("brushes/index"));
         for bad in ["", "/", "z/", "/x", "Z", "z/a/b", "../etc", "z/../x", "z b"] {
             assert_eq!(normalize(bad), None, "{bad}");
         }

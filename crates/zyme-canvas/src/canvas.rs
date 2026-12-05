@@ -286,7 +286,7 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// The app's tools and each one's settings, side by side.
     tools: Vec<T>,
     settings: Vec<Settings>,
-    /// Each tool's brush tip ([185]): a brush designer's mask, or `None`
+    /// Each tool's brush tip ([185]): a Brushes mask, or `None`
     /// for the round falloff. Only the kinds that take one use it.
     tips: Vec<Option<Arc<Stencil>>>,
     /// The tip last scaled for a stroke, kept for the next stroke of the
@@ -625,7 +625,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         &mut self.settings[slot]
     }
 
-    /// The tool in hand's brush tip ([185]): a brush designer's mask, or
+    /// The tool in hand's brush tip ([185]): a Brushes mask, or
     /// `None` for the round falloff (always, for a kind that takes none).
     pub fn tip(&self) -> Option<&Arc<Stencil>> {
         self.tips[self.slot(self.tool)].as_ref().filter(|_| self.tool.kind().takes_tip())

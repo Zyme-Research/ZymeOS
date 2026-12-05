@@ -754,8 +754,8 @@ fn a_workspace_cell_clicked_asks_for_that_workspace_in_tight_bevel() {
 /// states themselves are read from sample sysfs trees in `battery.rs`.
 /// The look ([354]) switches an open shell at once, both ways: the bars'
 /// heights, the taskbar's cells and the frost's strips (`Metrics`), and a
-/// pin's mark, its glyph under Original even where the app has a Pebble
-/// icon, the icon under Tight bevel.
+/// pin's mark: its Plain icon in both looks (4 December 2026), the glyph
+/// only for an app with no icon.
 #[test]
 fn the_shell_follows_a_change_of_look_while_open() {
     use crate::Metrics;
@@ -778,16 +778,16 @@ fn the_shell_follows_a_change_of_look_while_open() {
 
     assert_eq!((metrics.get_bar(), metrics.get_taskbar()), (44.0, 44.0), "Original: nothing stored");
     assert_eq!(cell(), (52.0, 757.0, 44.0, 43.0), "after the 52px start button, the bar's height under its line");
-    assert!(glyph(), "Original draws the glyph, icon or no");
+    assert!(!glyph(), "Original draws the icon too");
 
     tight_bevel(&ui.global::<Theme>());
     assert_eq!((metrics.get_bar(), metrics.get_taskbar()), (BAR, TASKBAR));
     assert_eq!(cell(), (63.0, 765.0, 38.0, 30.0), "a 38 × 30px key after the start key and the rule");
-    assert!(!glyph(), "Tight bevel draws the Pebble icon");
+    assert!(!glyph(), "Tight bevel draws the icon");
 
     ui.global::<Theme>().set_look(ThemeLook::Original);
     assert_eq!(cell(), (52.0, 757.0, 44.0, 43.0), "and back");
-    assert!(glyph());
+    assert!(!glyph());
 }
 
 #[test]
@@ -1185,7 +1185,7 @@ fn a_start_menu_taller_than_the_screen_scrolls_and_keeps_power_in_view_in_tight_
 
 /// [351] Holding Down from the first app to the last, and Up back, leaves
 /// the picked row whole in view at every step, on the session's menu
-/// surface, for rows with Pebble icons and without, at several heights.
+/// surface, for rows with icons and without, at several heights.
 #[test]
 fn the_picked_row_stays_in_view_at_every_step_on_the_menu_surface() {
     use crate::MenuPanel;

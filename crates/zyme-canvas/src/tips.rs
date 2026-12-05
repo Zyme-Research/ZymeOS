@@ -1,11 +1,11 @@
 //! Brush tips ([185], Promise's [205]): what the options bar's Brushes
 //! menu, beside Size, holds for the brushes that reveal (Blur, Noise,
 //! Erase, and Z's mask Brush). Round first, the canvas's own falloff, then
-//! every bundle the brush designer saved (`zyme_brush::list()`: your own in
+//! every bundle Brushes saved (`zyme_brush::list()`: your own in
 //! `~/.local/share/zyme/brushes` over the shipped ones in
 //! `/usr/share/zyme/brushes`, one of the same name in yours hiding the
 //! shipped one), each as a thumbnail of its mask with its name, and last
-//! Open Brush Designer, which launches it. Z's and Promise's, one menu;
+//! Open Brushes, which launches it. Z's and Promise's, one menu;
 //! each app's window draws it with `@zyme/controls.slint`'s
 //! `ZBrushesMenu`.
 //!
@@ -383,10 +383,10 @@ fn round_thumbnail() -> GrayImage {
     })
 }
 
-/// The brush designer beside the app's executable (`/usr/bin` installed,
+/// Brushes beside the app's executable (`/usr/bin` installed,
 /// `target/debug` in development), or else wherever `PATH` finds it.
 fn designer() -> PathBuf {
-    let name = format!("zyme-brush-designer{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("zyme-brushes{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
@@ -394,7 +394,7 @@ fn designer() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-/// Open Brush Designer: starts it, waited for on a thread of its own so
+/// Open Brushes: starts it, waited for on a thread of its own so
 /// it never lingers as a zombie. What it saves is in the menu the next
 /// time it opens.
 pub fn open_designer() -> io::Result<()> {

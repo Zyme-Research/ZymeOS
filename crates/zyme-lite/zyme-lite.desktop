@@ -6,6 +6,7 @@ Exec=zyme-lite
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Li
+X-Zyme-Icon=lite
 X-Zyme-Input=true
 X-Zyme-Output=true
 X-Zyme-Wants-RAM=8

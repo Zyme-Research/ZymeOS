@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen-icons: write crates/zyme-app/ui/icons.slint from the Pebble icon SVGs,
+"""gen-icons: write crates/zyme-app/ui/icons.slint from the Plain icon SVGs,
 and the desktop's cut icons from theirs.
 
     build/gen-icons           rewrite icons.slint and ui/icons/desktop/cut/
@@ -18,7 +18,7 @@ icon's layers are its SVG's paths in order, each an `IconLayer`:
     stroke (Slint's `Path` takes one paint);
   - a `<g transform="translate() rotate()">` is baked into the points (Slint's
     `Path` takes no transform);
-  - a dashed stroke (Matte's and Select's rings) is written out as the dots
+  - a dashed stroke (none in the Plain set) is written out as the dots
     it draws: a circle of the stroke's radius at each dash's middle, every
     dash + gap along the outline.
 
@@ -44,8 +44,8 @@ CUT = DESKTOP / "cut"
 
 # The parts of icons.slint that are not drawn from the SVGs.
 HEAD = """\
-// The Pebble icons ([338], `core/tight-bevel.md` §3.4): Zyme's 18 apps and
-// the canvas apps' 9 tools, drawn from `icons/apps/*.svg` and
+// The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), one set for
+// both looks: Zyme's 20 apps and the canvas apps' 9 tools, drawn from `icons/apps/*.svg` and
 // `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
 // (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
 //
@@ -54,9 +54,9 @@ HEAD = """\
 // its SVG's paths as `Path` elements, in the SVG's order, each filled or
 // stroked in `ink` or in `ground` (the SVG's `class="ground"`). The `d`
 // strings are the SVGs' own, copied verbatim (`zyme_app::icons`' test
-// checks they stay so). The one change: Slint has no dashed stroke, so the
-// two dotted rings (Matte's, Select's: a 0.1 dash with round caps) are
-// written out as the dots they draw, at the dash's spacing.
+// checks they stay so). The one change: Slint has no dashed stroke, so a
+// dashed one would be written out as the dots it draws (no Plain icon has
+// one; Select's corners are drawn as separate strokes).
 //
 // The desktop's folder, Files' launcher and the Trash (`ZDesktopIcon`,
 // [366], at the end) are images instead: their seams are holes.
@@ -81,7 +81,7 @@ export global ZIcons {
 BETWEEN = """\
     ];
 
-    // Where `name` (an SVG's base name: `z`, `brush-designer`, `move`) is
+    // Where `name` (an SVG's base name: `z`, `brushes`, `move`) is
     // in `layers`, or -1 for a name with no icon.
 """
 

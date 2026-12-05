@@ -1,7 +1,7 @@
 //! The window: a Zyme window (`ui/app.slint`, Slint on Qt through
 //! `zyme_app::init`, with the title bar, theme, look and transparency every
 //! app has) whose wall is drawn by wgpu off-screen and handed to Slint as a
-//! picture each frame ([`Wall`], the brush designer's pattern). It feeds the
+//! picture each frame ([`Wall`], Brushes' pattern). It feeds the
 //! orb what Slint reports, draws when something changed (never on a timer;
 //! while the wall orbits, a frame every [`DRIFT_EVERY`]), shows the panel
 //! and the menu from the orb's state, and carries out what it asks for: a

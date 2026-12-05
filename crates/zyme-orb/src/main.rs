@@ -9,7 +9,7 @@
 //! through `zyme_app::init`, its panel and menu the design system's widgets
 //! (`ui/app.slint`), the wall drawn by wgpu off-screen on a device of its own
 //! and handed to Slint as a picture each frame (`window.rs`'s `Wall`, the
-//! brush designer's pattern, `CONTEXT.md` §4.5). What needs no window is kept
+//! Brushes' pattern, `CONTEXT.md` §4.5). What needs no window is kept
 //! apart and tested: the tile, the lens, the picker, the layer cache, the
 //! panel's model and what the pointer, keys and widgets do (`orb.rs`).
 //! `render.rs`, `gpu.rs` and most of `window.rs` need a GPU and aren't.

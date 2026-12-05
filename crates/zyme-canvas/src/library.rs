@@ -1,7 +1,7 @@
 //! The Shape tool's picker ([88], Z's; Promise's since [225]): the
 //! built-in primitives (`Primitive`, drawn in code), then the shape
 //! library, a folder of `.zb` brush bundles (`core/brush-format.md`),
-//! `~/Zyme/shapes` by default: one format, so the brush designer can make
+//! `~/Zyme/shapes` by default: one format, so Brushes can make
 //! shapes and any shape doubles as a brush. Shape from layer alpha, from
 //! layer brightness and from selection save a new bundle there, named
 //! after the layer, and it's chosen in the picker. Moved from Z so the two
@@ -9,7 +9,7 @@
 //! `@zyme/controls.slint`'s `ZShapesMenu`.
 //!
 //! The library is read when the Shape tool is taken in hand and after each
-//! save, so a shape saved elsewhere (the brush designer, another app) shows
+//! save, so a shape saved elsewhere (Brushes, another app) shows
 //! up the next time the tool is chosen. A bundle that can't be read is
 //! left out, with a line on stderr named after the running program.
 

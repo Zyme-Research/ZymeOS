@@ -26,7 +26,7 @@ pub enum Kind {
     Piece,
     /// A `.zyme` that is a Viz board.
     Board,
-    /// A `.zb` brush bundle, made in the Brush designer.
+    /// A `.zb` brush bundle, made in Brushes.
     Brush,
     /// A folder some app takes its input from or writes its output to.
     Io,

@@ -1,4 +1,4 @@
-//! The recipe: how the brush designer made a mask, saved as `recipe.json`
+//! The recipe: how Brushes made a mask, saved as `recipe.json`
 //! beside it so the brush can be reopened and edited. Other apps ignore it
 //! (`core/brush-format.md`), so its shape belongs to this app alone.
 //!

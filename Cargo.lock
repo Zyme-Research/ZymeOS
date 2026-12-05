@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.45.2"
+version = "0.46.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -6986,8 +6986,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "zyme-brush-designer"
-version = "0.10.2"
+name = "zyme-brushes"
+version = "0.11.0"
 dependencies = [
  "i-slint-backend-testing",
  "image",
@@ -7355,7 +7355,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "chrono",
  "dirs",

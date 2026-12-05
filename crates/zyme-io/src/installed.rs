@@ -26,8 +26,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The key an app names its drawn icon with ([338]): a Pebble icon's name
-/// (`z`, `brush-designer`), beside its `X-Zyme-Glyph`. The shell draws the
+/// The key an app names its drawn icon with ([338]): a Plain icon's name
+/// (`z`, `brushes`), beside its `X-Zyme-Glyph`. The shell draws the
 /// icon where `zyme_app::icons` knows the name, and the glyph otherwise.
 pub const ICON_KEY: &str = "X-Zyme-Icon";
 /// The key an app declares an input folder with.
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(needs("hello"), Needs::default());
     }
 
-    /// The 18 apps with a Pebble icon ([338], Deck's [353]) name it by their
+    /// The 20 apps with a Plain icon (4 December 2026) name it by their
     /// slug.
     #[test]
     fn the_apps_with_an_icon_name_it() {
@@ -299,24 +299,8 @@ mod tests {
             desktop_entry(&text).into_iter().find(|&(key, _)| key == ICON_KEY).map(|(_, value)| value.to_owned())
         };
         for slug in [
-            "z",
-            "files",
-            "brush-designer",
-            "terminal",
-            "deck",
-            "docs",
-            "gallery",
-            "hello",
-            "impress",
-            "look",
-            "matte",
-            "nodes",
-            "orb",
-            "promise",
-            "settings",
-            "shotgun",
-            "viz",
-            "write",
+            "z", "files", "brushes", "terminal", "deck", "docs", "gallery", "hello", "impress", "look", "matte",
+            "nodes", "orb", "promise", "settings", "shotgun", "viz", "write", "lite", "upscaler",
         ] {
             assert_eq!(icon(slug).as_deref(), Some(slug));
         }
@@ -339,9 +323,8 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Viz\nExec=zyme-viz\nX-Zyme-Output=true\nX-Zyme-Input=false\n";
         assert_eq!(declaration("zyme-viz", viz), Some(Declared { slug: "viz".into(), input: false, output: true }));
         assert_eq!(
-            declaration("zyme-brush-designer", "[Desktop Entry]\nType=Application\nX-Zyme-Output=true\n")
-                .map(|app| app.slug),
-            Some("brush-designer".into())
+            declaration("zyme-brushes", "[Desktop Entry]\nType=Application\nX-Zyme-Output=true\n").map(|app| app.slug),
+            Some("brushes".into())
         );
     }
 

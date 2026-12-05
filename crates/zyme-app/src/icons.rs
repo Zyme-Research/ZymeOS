@@ -1,4 +1,5 @@
-//! The Pebble icons ([338], `core/tight-bevel.md` §3.4), as Rust knows them:
+//! The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), shared by
+//! both looks, as Rust knows them:
 //! which names have a drawn icon. The drawing is Slint's
 //! (`@zyme/icons.slint`: `ZIcon`, and `ZIcons` with the same lists); the
 //! SVGs they are drawn from are `ui/icons/apps/` and `ui/icons/tools/`, and
@@ -10,25 +11,9 @@
 //! name, and the glyph otherwise.
 
 /// The app icons, by name: an SVG's base name in `ui/icons/apps/`.
-pub const APPS: [&str; 18] = [
-    "z",
-    "files",
-    "brush-designer",
-    "terminal",
-    "deck",
-    "docs",
-    "gallery",
-    "hello",
-    "impress",
-    "look",
-    "matte",
-    "nodes",
-    "orb",
-    "promise",
-    "settings",
-    "shotgun",
-    "viz",
-    "write",
+pub const APPS: [&str; 20] = [
+    "z", "files", "brushes", "terminal", "deck", "docs", "gallery", "hello", "impress", "look", "matte", "nodes",
+    "orb", "promise", "settings", "shotgun", "viz", "write", "lite", "upscaler",
 ];
 
 /// The canvas tools' icons, with the key that picks each on Z's and
@@ -81,7 +66,7 @@ mod tests {
         let mut tools: Vec<String> = TOOLS.iter().map(|&(_, name)| name.to_owned()).collect();
         tools.sort();
         assert_eq!(tools, svgs("tools"));
-        assert!(is_app("brush-designer") && is_app("deck") && !is_app("move"));
+        assert!(is_app("brushes") && is_app("deck") && !is_app("move"));
     }
 
     /// `icons.slint` draws each SVG's own paths: every `d` is there as

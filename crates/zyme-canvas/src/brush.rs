@@ -74,7 +74,7 @@ impl Falloff {
     }
 }
 
-/// A mask tip ([185]) scaled to one stroke's size: a brush designer's
+/// A mask tip ([185]) scaled to one stroke's size: a Brushes
 /// mask (`core/brush-format.md`, white full effect) fitted to the brush's
 /// diameter on its longer side, once at the press, and read per pixel
 /// where a round dab reads its `Falloff`. Kept at 0–1 in `f32`, so the

@@ -11,7 +11,7 @@
 //!   around a blur's reach.
 //! - `brush`, `reveal`, `smudge`: the brush engine (blur, noise and erase
 //!   reveal an effect made once; smudge picks up and lays down). A
-//!   revealing brush's dab is round or a brush designer's mask, its tip
+//!   revealing brush's dab is round or a Brushes mask, its tip
 //!   ([185], `Canvas::set_tip`), scaled once per stroke. Its dabs fall
 //!   along a curve through the pointer's samples, spaced, flowed, turned,
 //!   sized and scattered by its `Settings` ([286], `brush::Trail`).
@@ -52,7 +52,7 @@
 //! - `tips`: brush tips ([185]), the Brushes menu's list and each tool's
 //!   tip, spacing, flow and dynamics in the app's settings file, Z's and
 //!   Promise's.
-//! - `sheet`: a test sheet ([399], the brush designer's Dynamics tab): a
+//! - `sheet`: a test sheet ([399], Brushes' Dynamics tab): a
 //!   brush stroked on a plain buffer with no document, through the same
 //!   trail, tip and preset a revealing brush takes, cleared at the release.
 //! - `export`: Export as PNG and Export layer as PNG, Z's and Promise's

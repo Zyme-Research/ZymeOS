@@ -1,7 +1,7 @@
 //! The look ([354], `core/tight-bevel.md`): how every Zyme window is drawn,
 //! **Original** (the flat desktop language, type glyphs, the title bar
 //! Wayfire draws) or **Tight bevel** (the metal frame, raised keys, sunken
-//! channels, the status rail and the Pebble icons, [335]–[338]), as Settings
+//! channels and the status rail, [335]–[337]), as Settings
 //! ▸ Background & Themes' LOOK chooses it and `settings.json`'s `"theme"`
 //! area keeps it beside the theme's colours (`zyme_settings::theme`, which
 //! this mirrors: that crate links this one, so it can't be linked back).
@@ -50,7 +50,7 @@ pub enum Look {
     /// The flat desktop language every Zyme window had first: the default.
     #[default]
     Original,
-    /// The metal frame, keys and channels, the rail and the Pebble icons.
+    /// The metal frame, keys and channels, and the rail.
     TightBevel,
 }
 

@@ -12,8 +12,8 @@
 //! ├── manifest.json   this crate
 //! ├── mask.png        this crate: 16-bit greyscale
 //! ├── dynamics.json   this crate, optional: the preset (`Preset`)
-//! ├── recipe.json     the brush designer's own; ignored here
-//! └── inputs/         the brush designer's own; ignored here
+//! ├── recipe.json     Brushes' own; ignored here
+//! └── inputs/         Brushes' own; ignored here
 //! ```
 
 use std::fmt;

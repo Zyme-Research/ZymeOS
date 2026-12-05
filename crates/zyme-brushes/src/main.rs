@@ -1,4 +1,4 @@
-//! Brush Designer: builds brush masks from noise, image and shape sources
+//! Brushes: builds brush masks from noise, image and shape sources
 //! through a stack of operations, and saves them as `.zb` bundles
 //! (`core/brush-format.md`). What a brush does when used is up to each app.
 
@@ -106,7 +106,7 @@ impl Designer {
         // read (a newer version) too, said on stderr, as Z reads it.
         self.preset = zyme_brush::load_preset(dir)
             .unwrap_or_else(|e| {
-                eprintln!("zyme-brush-designer: {} without its preset: {e}", dir.display());
+                eprintln!("zyme-brushes: {} without its preset: {e}", dir.display());
                 None
             })
             .unwrap_or_default();
@@ -420,7 +420,7 @@ fn render_headless(recipe: &Path, out: &Path) -> Result<PathBuf, String> {
 /// The window goes, and with it the app.
 fn close(app: &App) {
     if let Err(why) = app.hide() {
-        eprintln!("zyme-brush-designer: couldn't close: {why}");
+        eprintln!("zyme-brushes: couldn't close: {why}");
     }
 }
 
@@ -438,7 +438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--render") {
         let [_, recipe, out] = args.as_slice() else {
-            return Err("usage: zyme-brush-designer --render <recipe.json> <out.zb>".into());
+            return Err("usage: zyme-brushes --render <recipe.json> <out.zb>".into());
         };
         let saved = render_headless(Path::new(recipe), Path::new(out))?;
         println!("{}", saved.display());
@@ -474,7 +474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
     show(&app, &mut designer.borrow_mut(), true);
     if let Some(why) = joined {
-        eprintln!("zyme-brush-designer: {why}");
+        eprintln!("zyme-brushes: {why}");
         app.set_status(why.into());
     }
     let handles = Handles { app: app.as_weak(), designer: Rc::downgrade(&designer) };
@@ -649,24 +649,24 @@ mod tests {
 
     /// Renders the window on Qt in each look ([354]), to compare Original with
     /// master's and look at Tight bevel (`zyme_app::testing::render_each_look`):
-    /// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-brush-designer -- --ignored the_window_rendered_in_each_look`.
+    /// `ZYME_LOOK_SHOT=/tmp/shots QT_QPA_PLATFORM=offscreen cargo test -p zyme-brushes -- --ignored the_window_rendered_in_each_look`.
     #[test]
     #[ignore = "renders on Qt, by hand"]
     fn the_window_rendered_in_each_look() {
         if std::env::var("ZYME_LOOK_SHOT").is_err() {
             return;
         }
-        zyme_app::init("zyme-brush-designer").expect("Qt");
+        zyme_app::init("zyme-brushes").expect("Qt");
         let app = App::new().expect("window");
         app.window().set_size(slint::LogicalSize::new(1180.0, 760.0));
         app.set_size_label("512 × 512".into());
         app.set_status("Opened Torn edge".into());
         app.set_brush_name("Torn edge".into());
-        zyme_app::testing::render_each_look(&app, "brush-designer");
+        zyme_app::testing::render_each_look(&app, "brushes");
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("zyme-brush-designer-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zyme-brushes-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
     }
@@ -1037,7 +1037,7 @@ mod tests {
     fn scratch_data() -> &'static Path {
         static DATA: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         DATA.get_or_init(|| {
-            let data = std::env::temp_dir().join(format!("zyme-brush-designer-data-{}", std::process::id()));
+            let data = std::env::temp_dir().join(format!("zyme-brushes-data-{}", std::process::id()));
             let _ = fs::remove_dir_all(&data);
             fs::create_dir_all(&data).expect("scratch data");
             // SAFETY: set once, before any test reads them, and only ever to

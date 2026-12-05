@@ -35,7 +35,8 @@ component OriginalStartButton inherits Rectangle {
     }
 }
 
-// One cell: two letters of mono, full bar height; a pin ([307]) or one
+// One cell: the app's icon (two letters of mono where it has none), full
+// bar height; a pin ([307]) or one
 // window ([391]). The open mark is the 3px rule at the foot of the cell: a
 // short one, muted, while it has a window here, the cell's whole width in
 // ink while that window has focus, none for a pin with no window. Hover
@@ -56,7 +57,15 @@ component OriginalTaskCell inherits Rectangle {
     border-color: touch.has-hover ? Theme.ink : transparent;
     animate border-color { duration: Theme.border-motion; }
 
-    Text {
+    // The app's Plain icon at 20px (4 December 2026), or its glyph where it
+    // has none.
+    if ZIcons.known(root.item.app.icon): ZIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: root.item.app.icon;
+        ink: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
+    }
+    if !ZIcons.known(root.item.app.icon): Text {
         text: root.item.app.glyph;
         font-family: Theme.mono;
         font-size: Theme.text-md;
@@ -361,7 +370,7 @@ component TaskCell inherits Rectangle {
         border-color: Theme.line;
     }
 
-    // The app's Pebble icon at 20px ([338]), or its glyph where it has none.
+    // The app's Plain icon at 20px, or its glyph where it has none.
     if ZIcons.known(root.item.app.icon): ZIcon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;

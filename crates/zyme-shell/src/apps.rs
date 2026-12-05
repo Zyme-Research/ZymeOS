@@ -103,8 +103,8 @@ fn offered(entry: Option<String>) -> Option<String> {
 }
 
 /// The documentation entry a `.desktop` file names, whether or not it's
-/// there: its name without `zyme-` (`zyme-brush-designer` →
-/// `brush-designer`), as Docs' groups are. `None` for a name that isn't a
+/// there: its name without `zyme-` (`zyme-brushes` →
+/// `brushes`), as Docs' groups are. `None` for a name that isn't a
 /// Zyme package's or isn't an entry's.
 fn docs_entry(desktop_id: &str) -> Option<String> {
     let slug = desktop_id.strip_prefix("zyme-")?;
@@ -147,7 +147,7 @@ mod tests {
             parse("zyme-z", &text).expect("a Zyme app").icon
         };
         assert_eq!(entry("z"), "z");
-        assert_eq!(entry("brush-designer"), "brush-designer");
+        assert_eq!(entry("brushes"), "brushes");
         assert_eq!(entry("composter"), "");
         assert_eq!(entry("move"), "", "a tool's icon isn't an app's");
         // The source tree's apps: Z and Deck have their icons.
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn the_desktop_file_names_the_documentation_entry() {
         assert_eq!(docs_entry("zyme-z").as_deref(), Some("z"));
-        assert_eq!(docs_entry("zyme-brush-designer").as_deref(), Some("brush-designer"));
+        assert_eq!(docs_entry("zyme-brushes").as_deref(), Some("brushes"));
         assert_eq!(docs_entry("firefox"), None, "not a Zyme package");
         assert_eq!(docs_entry("zyme-Odd.App"), None, "not an entry's name");
     }

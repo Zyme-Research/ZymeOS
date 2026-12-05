@@ -14,7 +14,7 @@ You see the tools down the left, the canvas in the middle, an options bar along 
 
 - **New…** (File) asks for the canvas size, with presets and your recent sizes. **Canvas size…** changes it later.
 - **Import** (`I`) draws a picture at random from your input folder; **Open image…** picks one. Pictures dropped on the canvas from Files or the desktop land as new layers, and a picture copied in Files pastes with `Ctrl + V`.
-- The tools, each with its own page: [Move](z/move), [Blur](z/blur), [Dust](z/dust), [Erase](z/erase), [Smieer](z/smieer), [Gwarp](z/gwarp), [Select](z/select) (quick selection, magic wand, marquees and lassos) and [Shape](z/shape), and the mask's [Brush](z/brush). Blur, Dust and Erase take brush tips from the **Brushes** menu, made in [Brush Designer](brush-designer). Right-click a tool and choose **Show documentation** to read its page.
+- The tools, each with its own page: [Move](z/move), [Blur](z/blur), [Dust](z/dust), [Erase](z/erase), [Smieer](z/smieer), [Gwarp](z/gwarp), [Select](z/select) (quick selection, magic wand, marquees and lassos) and [Shape](z/shape), and the mask's [Brush](z/brush). Blur, Dust and Erase take brush tips from the **Brushes** menu, made in [Brushes](brushes). Right-click a tool and choose **Show documentation** to read its page.
 - **Masks** hide pixels without erasing them. Add one with `M`, click its thumbnail to paint it; on a mask the Brush (`P`) paints black to hide and white to reveal.
 - **ADJUST** changes the current layer's hue, saturation, lightness, brightness and contrast. **Layer ▸ New adjustment layer** adds Blur, Dust or Hue/Saturation over everything below.
 - **Cut out subject** selects the main subject of the current layer.

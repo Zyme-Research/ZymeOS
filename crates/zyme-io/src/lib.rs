@@ -83,7 +83,7 @@ pub fn default_input() -> Option<PathBuf> {
 pub const SHAPES: &str = "shapes";
 
 /// An app's name from its slug, as menus show it and its default output is
-/// called: `z` is Z, `promise` Promise, `brush-designer` Brush designer.
+/// called: `z` is Z, `promise` Promise, `brushes` Brushes.
 pub fn app_name(slug: &str) -> String {
     let words = slug.replace(['-', '_'], " ");
     let mut chars = words.chars();
@@ -362,7 +362,7 @@ mod tests {
     fn app_names_come_from_slugs() {
         assert_eq!(app_name("z"), "Z");
         assert_eq!(app_name("promise"), "Promise");
-        assert_eq!(app_name("brush-designer"), "Brush designer");
+        assert_eq!(app_name("brushes"), "Brushes");
         assert_eq!(app_name("a_b"), "A b");
         assert_eq!(app_name(""), "");
     }

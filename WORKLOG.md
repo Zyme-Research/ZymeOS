@@ -12,6 +12,33 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [476] #866 — The Plain icons, drawn in both looks (4 December 2026)
+
+**What:** The Pebble icons are replaced by the Plain set from Paper's "Icons — Plain (locked)": 20 apps (Lite and the Upscaler get icons) and the 9 canvas tools. Original now draws them too, in the taskbar, the start menu and Z's and Promise's tool tiles, by the author's ruling that overturns 20 November's "icons are Tight bevel's".
+
+**Where:** `feature/plain-icons`, on top of [475].
+
+**Choices:**
+- The SVGs are written as `<path>` elements only (circles and rounded rects converted), since `build/gen-icons` reads paths; `icons.slint` is regenerated from them and `--check` passes.
+- Original's tool tile shows the icon at 20px over the tool's name, replacing the large key letter; the key stays in the hover tip and the keys sheet.
+- Original's taskbar cell and start-menu row draw the icon where the app has one and the glyph otherwise, the same rule Tight bevel uses (Print keeps `Pr`).
+- The desktop's folder, launcher and Trash are left as they were (Pebble, Tight bevel only): their Plain drafts were never picked.
+
+**Files:** `crates/zyme-app/ui/icons/{apps,tools}/*.svg`, `crates/zyme-app/ui/icons.slint`, `crates/zyme-app/src/icons.rs`, `build/gen-icons`, `crates/zyme-app/ui/controls.slint` (`ZToolKey`), `crates/zyme-shell/ui/{taskbar,start-menu}.slint`, `crates/zyme-{lite,upscaler}/*.desktop`, `core/tight-bevel.md` §3.4, `core/shell.md`, `apps/{z,promise}.md`, `decisions-log.md`
+
+## [475] #866 — Brush designer is Brushes (4 December 2026)
+
+**What:** A full rename under 16 November's rule: crate, binary, package and slug are `zyme-brushes` / `brushes`, and every place a person reads the name says Brushes. The package Replaces and Conflicts `zyme-brush-designer`.
+
+**Where:** `rename/brushes`, carried by `feature/plain-icons`.
+
+**Choices:**
+- Dated history (`WORKLOG`, older decisions-log entries, `archive/`) keeps the old name.
+- No migration for an `io.json` entry or a `wayfire.ini` bind under the old slug, before 1.0.
+- `zyme-brushes` 0.11.0 and `zyme-desktop` 0.21.0.
+
+**Files:** `crates/zyme-brushes/` (renamed), every crate that named it, `crates/zyme-session/wayfire.ini`, `crates/zyme-settings/src/keys.rs`, `build/meta/zyme-desktop/DEBIAN/control`, `components.md`, piece files, `decisions-log.md`
+
 ## [474] #848 — Hello: say which apps need the network once to set up (1 December 2026)
 
 **What:** In Hello's app list, Zyme Lite and Matte say "needs the network once, to set up" beside their verdict, read from a new `.desktop` key, `X-Zyme-Needs-Network=true`. A note, not a warning: verdicts, order and summary are unchanged.

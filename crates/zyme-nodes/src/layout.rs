@@ -355,7 +355,7 @@ mod tests {
             &entries(&[
                 ("promise", Some("/Zyme"), "/Zyme/Promise"),
                 ("other", Some("/Zyme/Promise"), "/Zyme/Other"),
-                ("brush-designer", None, "/brushes"),
+                ("brushes", None, "/brushes"),
                 ("late", Some("/Zyme"), "/Zyme/Late"),
             ]),
             None,
@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(column_of(&graph, &layers, app("other")), 3);
         assert_eq!(column_of(&graph, &layers, folder("/Zyme/Other")), 4);
         // No input: with the apps, its output with the outputs.
-        assert_eq!(column_of(&graph, &layers, app("brush-designer")), 1);
+        assert_eq!(column_of(&graph, &layers, app("brushes")), 1);
         assert_eq!(column_of(&graph, &layers, folder("/brushes")), 2);
         assert_eq!(column_of(&graph, &layers, app("late")), 1);
 
@@ -380,7 +380,7 @@ mod tests {
         // Fed apps first, in slug order (late before promise), the unfed last.
         assert_eq!(at(app("late")).y, MARGIN);
         assert_eq!(at(app("promise")).y, MARGIN + ROW_PITCH);
-        assert_eq!(at(app("brush-designer")).y, MARGIN + 2.0 * ROW_PITCH);
+        assert_eq!(at(app("brushes")).y, MARGIN + 2.0 * ROW_PITCH);
         assert_eq!(at(folder("/Zyme")).y, MARGIN + ROW_PITCH, "centred on the three apps");
         assert_eq!(at(app("other")).y, MARGIN + ROW_PITCH);
     }

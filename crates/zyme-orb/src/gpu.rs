@@ -1,7 +1,7 @@
 //! The device, and the texture the wall is drawn into off-screen and read
 //! back from, a frame at a time, for Slint to show (`CONTEXT.md` §4.5: Qt
 //! has no wgpu surface, so GPU work runs on a device of its own and hands
-//! Slint an image, the brush designer's pattern). The renderer is only ever
+//! Slint an image, Brushes' pattern). The renderer is only ever
 //! handed a texture view.
 
 use std::fmt;

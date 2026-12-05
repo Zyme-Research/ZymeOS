@@ -3231,7 +3231,7 @@ impl Piece {
     /// then belongs to `to`, so later saves go there. `.zyme` is added to a
     /// name without it. A piece saved somewhere new after being saved
     /// elsewhere records where it came from as its `derived_from`, as the
-    /// brush designer does for a brush saved under a new name.
+    /// Brushes does for a brush saved under a new name.
     pub fn save(&mut self, to: Option<&Path>) -> Result<PathBuf, String> {
         let written = match (to, &self.saved_to) {
             (Some(to), saved_to) => {

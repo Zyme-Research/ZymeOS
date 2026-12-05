@@ -22,7 +22,7 @@ zyme-format.workspace = true
 # `is_piece`: a drawn `.zyme` is read flattened (`piece::read`).
 zyme-io.workspace = true
 # Mask shapes ([88]) are brush masks: one format, so any shape doubles as a
-# brush and the brush designer can make shapes.
+# brush and Brushes can make shapes.
 zyme-brush.workspace = true
 # What scanners, cameras and the web produce.
 image = { workspace = true, features = ["png", "jpeg", "webp"] }

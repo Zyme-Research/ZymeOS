@@ -5,7 +5,7 @@ Places a shape on the canvas and makes it a selection: a cookie cutter. Key `U`.
 ## Options
 
 - **The shape**, a dropdown: seven primitives (circle, rectangle, rounded, triangle, star, ring, hexagon), then every shape in your shape library, `~/Zyme/shapes`.
-- **New shapes**, at the foot of the same dropdown: from the current layer's alpha, from its brightness (by a threshold and a softness), or from the selection. Each is saved into the library and chosen. A shape is a brush tip too, so [Brush Designer](brush-designer)'s brushes can be shapes.
+- **New shapes**, at the foot of the same dropdown: from the current layer's alpha, from its brightness (by a threshold and a softness), or from the selection. Each is saved into the library and chosen. A shape is a brush tip too, so the brushes made in [Brushes](brushes) can be shapes.
 - **New, Add, Subtract, Intersect**: what `Enter` does with the selection there is.
 
 ## Keys

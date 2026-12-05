@@ -7,7 +7,7 @@
 //! embedded fonts, and in `@zyme/controls.slint` the shared controls: `ZButton`,
 //! `ZSlider`, `ZField`, `ZMenu`, the right-click menu, `ZMenuBar`, and
 //! `ZFlyout`, a tool group's flyout, and `ZToolKey`, a canvas tool's key; in
-//! `@zyme/icons.slint` the Pebble icons (`ZIcon`; their names in [`icons`]); and in
+//! `@zyme/icons.slint` the Plain icons (`ZIcon`; their names in [`icons`]); and in
 //! `@zyme/canvas.slint` the canvas on screen for the apps on `zyme-canvas`
 //! (`CanvasView`, filled through its `CanvasState` by
 //! `zyme_canvas::canvas_glue!`). The Rust side is

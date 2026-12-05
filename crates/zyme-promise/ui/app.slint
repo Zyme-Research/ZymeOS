@@ -4,7 +4,7 @@
 // Promise mark, the menu bar's titles, the piece's name and Save. Under it
 // the options bar (tier 2) holds the tool in hand's settings in one row: a
 // brush's size, its tip (Blur's, Noise's and Erase's: the Brushes menu,
-// `@zyme`'s `ZBrushesMenu`, Round or a Brush Designer mask, [205]; a mask
+// `@zyme`'s `ZBrushesMenu`, Round or a Brushes mask, [205]; a mask
 // tip greys Softness), their spacing and Dynamics (flow, jitter, scatter
 // and angle: `@zyme`'s `ZBrushSettings`, [286]), softness and strength, and Blur's
 // radius. The menu bar
@@ -123,9 +123,9 @@ component BarSlider inherits ZSlider {
     if !root.enabled: TouchArea { }
 }
 
-// A tool (`ZToolKey`), as Z's tool bar has it: under Original its key
-// large and its name small; under Tight bevel its Pebble icon in a tool key
-// ([338]), the active one solid ink, its name and key in the hover tip.
+// A tool (`ZToolKey`), as Z's tool bar has it: its Plain icon in both
+// looks, under Original over its name small, under Tight bevel in a tool
+// key ([338]), the active one solid ink, its name and key in the hover tip.
 component ToolTile inherits ZToolKey {
     in property <ToolButton> tool;
 
@@ -363,7 +363,7 @@ export component App inherits AppWindow {
     callback opacity-released();
     callback settings-changed();
     // The Brushes menu opened (its list is read again), an entry picked
-    // (by its index in `tips`, 0 Round), Open Brush Designer, and the
+    // (by its index in `tips`, 0 Round), Open Brushes, and the
     // Spacing slider let go (kept in promise.json).
     callback tips-opened();
     callback tip-chosen(int);
@@ -595,7 +595,7 @@ export component App inherits AppWindow {
                                 root.hover-name = "";
                                 keys.focus();
                             }
-                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from the Brush Designer", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                            changed hovered => { root.hover(self.hovered, "The brush's tip: round, or a mask from Brushes", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                         }
                         // Spacing, whatever the tip, and the rest of
                         // what the brush does with it ([286]).

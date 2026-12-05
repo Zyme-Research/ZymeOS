@@ -80,7 +80,7 @@ impl Renderer {
             return Err(format!("{} can't run compute shaders", adapter.get_info().name));
         }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("brush designer"),
+            label: Some("Brushes"),
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         }))

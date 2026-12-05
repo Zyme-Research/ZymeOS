@@ -1,5 +1,5 @@
 //! A test sheet ([399]): a brush tried on a plain buffer, with no
-//! document, no layer and no undo. The brush designer's Dynamics tab
+//! document, no layer and no undo. Brushes' Dynamics tab
 //! strokes one to show a brush's preset live. Its dabs are the canvas's
 //! own: the same curve, spacing and dynamics (`brush::Trail`), the same
 //! mask tip scaled once per stroke (`brush::Scaled`), the preset clamped as

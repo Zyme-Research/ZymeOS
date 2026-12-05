@@ -2435,7 +2435,7 @@ fn pull_goes_into_any_writable_folder_asking_first_in_hidden_ones_and_never_in_t
 fn io_window(dir: &Path, home: &Path, root: &Path) -> (Window, zyme_io::Config) {
     let config = zyme_io::Config::at(root.join("config/zyme/io.json"), home.join("Zyme"));
     assert!(config.join("promise", true).1.is_none());
-    assert!(config.join("brush-designer", false).1.is_none());
+    assert!(config.join("brushes", false).1.is_none());
     let ui = window_with_home(dir, home);
     ui.ctx.with(|panes| {
         let mut roles = panes.roles.borrow_mut();
@@ -2500,13 +2500,13 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     // The outputs are in Home, named after the app ([241]): `out` there,
     // and listed under ELSEWHERE.
     let outputs = [
-        ("Brush designer".to_owned(), String::new(), "Output for Brush designer".to_owned()),
+        ("Brushes".to_owned(), String::new(), "Output for Brushes".to_owned()),
         ("Promise".to_owned(), String::new(), "Output for Promise".to_owned()),
     ];
     assert_eq!(elsewhere(&ui), outputs);
     ui.ctx.act(|b| _ = b.open_dir(&home, true));
     assert_eq!(badges_of(&ui, "Promise"), (String::new(), "Output for Promise".to_owned()));
-    assert_eq!(badges_of(&ui, "Brush designer"), (String::new(), "Output for Brush designer".to_owned()));
+    assert_eq!(badges_of(&ui, "Brushes"), (String::new(), "Output for Brushes".to_owned()));
     let [_, promise_out] = outputs;
 
     // With nothing selected, the inspector says the open folder's roles.
@@ -2520,12 +2520,12 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
         ui.app.get_app_items().iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
     assert_eq!(
         items,
-        [("Brush designer".to_owned(), String::new()), ("Promise".to_owned(), "✓".to_owned())],
+        [("Brushes".to_owned(), String::new()), ("Promise".to_owned(), "✓".to_owned())],
         "only apps that take an input, the current one checked"
     );
     ui.app.invoke_app_menu("output".into());
     let ids: Vec<_> = ui.app.get_app_items().iter().map(|item| item.id.to_string()).collect();
-    assert_eq!(ids, ["brush-designer", "promise"]);
+    assert_eq!(ids, ["brushes", "promise"]);
     assert!(ui.app.get_has_apps() && ui.app.get_has_input_apps());
 
     // A folder on the Desktop: "Use as input for ▸ Promise" moves the
@@ -2548,13 +2548,10 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
     assert_eq!(elsewhere(&ui)[1], ("refs".to_owned(), "Input for Promise".to_owned(), String::new()));
     // Its output too: one row, both badges.
-    ui.app.invoke_use_as("output".into(), "brush-designer".into());
+    ui.app.invoke_use_as("output".into(), "brushes".into());
     assert_eq!(
         elsewhere(&ui),
-        [
-            ("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brush designer".to_owned()),
-            promise_out.clone()
-        ]
+        [("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brushes".to_owned()), promise_out.clone()]
     );
     // An app that never joined has nothing to give an input to.
     ui.app.invoke_use_as("input".into(), "viz".into());
@@ -2573,7 +2570,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     let mut promise = config.join("promise", true).0;
     promise.set_input(pics.clone()).expect("set");
     config
-        .change(|entries| entries.get_mut("brush-designer").expect("joined").output = Some(zyme.join("Brush designer")))
+        .change(|entries| entries.get_mut("brushes").expect("joined").output = Some(zyme.join("Brushes")))
         .expect("change");
     assert!(ui.ctx.panes.borrow_mut().follow_disk());
     ui.ctx.with(|_| {});
@@ -2757,7 +2754,7 @@ fn roles_are_only_in_your_own_folders_and_never_in_the_pickers() {
         assert!(!ui.app.get_io_menu());
         assert!(!ui.app.get_info_io());
     }
-    // Both, and Brush designer's default output in Home.
+    // Both, and Brushes' default output in Home.
     assert_eq!(elsewhere(&ui).len(), 3);
     drop(ui);
 

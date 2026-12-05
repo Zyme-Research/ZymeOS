@@ -1,7 +1,7 @@
 //! Mask shapes ([88]): a shape dragged out on the canvas, moved, scaled
 //! and turned with handles, and committed as a selection. A shape is a
 //! brush mask (`zyme_brush::Mask`, `core/brush-format.md`): one format, so
-//! the brush designer can make shapes and any shape doubles as a brush.
+//! Brushes can make shapes and any shape doubles as a brush.
 //! The built-in primitives are drawn here (`Primitive`), not shipped as
 //! files; an app's library adds shapes saved from a layer's alpha or
 //! brightness, or from the selection (`from_alpha`, `from_brightness`,
@@ -27,7 +27,7 @@ use zyme_brush::Mask;
 use crate::outline;
 use crate::scale::Handle;
 
-/// A primitive's longer side, in pixels: the brush designer's default.
+/// A primitive's longer side, in pixels: Brushes' default.
 pub(crate) const SIDE: u32 = 512;
 
 /// How far above the frame's top edge its turning knob sits, in screen
