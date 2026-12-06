@@ -36,8 +36,8 @@ use zyme_canvas::keys::{CanvasKey, MOD};
 use zyme_canvas::rect::Rect;
 use zyme_canvas::select::{self, Member};
 use zyme_canvas::{
-    Arrange, Axis, Canvas, Cap, Combine, Flip, Greys, Kind, MaskOp, Merge, Pressed, Primitive, SelectKey, Stencil,
-    Unlimited, selection,
+    Arrange, Axis, Canvas, Cap, Combine, Flip, Greys, Ground, Kind, MaskOp, Merge, Pressed, Primitive, SelectKey,
+    Stencil, Unlimited, selection,
 };
 use zyme_format::{Adjust, Blend, Effect, Layer};
 use zyme_impress::wire::Toolset;
@@ -85,7 +85,8 @@ pub fn members(toolset: Toolset) -> &'static [Member] {
 /// The canvas a round in `toolset` is built on, one [`SIDE`] square for
 /// everyone, with the switches of the app the mode is named for.
 pub fn canvas(toolset: Toolset) -> Canvas<Kind> {
-    let fresh = Canvas::new(kinds(toolset), Unlimited, (SIDE, SIDE));
+    // Rounds keep the white the canvas showed before [485].
+    let fresh = Canvas::new(kinds(toolset), Unlimited, (SIDE, SIDE)).on_ground(Ground::White);
     let mut canvas = match toolset {
         // Promise's: no undo, and no pose or lattice kept, so every
         // transform resamples what's there.

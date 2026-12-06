@@ -47,6 +47,10 @@ pub enum Item {
     /// The canvas's right-click Paste ([250]): Mod + V's, but a picture
     /// copied in Files lands where the canvas was right-clicked.
     PasteHere,
+    /// File ▸ Open recent ▸ a piece, by its place in the list ([484]).
+    Recent(usize),
+    /// File ▸ Open recent ▸ Clear list.
+    ClearRecent,
 }
 
 /// The item with the id `id`, or `None` for one Z doesn't have (a
@@ -64,6 +68,8 @@ pub fn item(id: &str) -> Option<Item> {
         "file.export" => key(Action::Export),
         "file.export-layer" => key(Action::ExportLayer),
         "file.settings" => Some(Item::Settings),
+        "file.recent-clear" => Some(Item::ClearRecent),
+        _ if id.starts_with("file.recent.") => id["file.recent.".len()..].parse().ok().map(Item::Recent),
         "edit.undo" => canvas(CanvasKey::Undo),
         "edit.redo" => canvas(CanvasKey::Redo),
         "edit.clipboard-cut" => key(Action::Cut),
@@ -129,7 +135,7 @@ mod tests {
     #[test]
     fn every_id_in_the_window_is_an_item() {
         let window = include_str!("../ui/app.slint");
-        let submenus = ["layer.mask", "layer.arrange", "image.mirror-menu", "layer.new-adjustment"];
+        let submenus = ["file.recent", "layer.mask", "layer.arrange", "image.mirror-menu", "layer.new-adjustment"];
         let ids: Vec<&str> = window
             .split("id: \"")
             .skip(1)

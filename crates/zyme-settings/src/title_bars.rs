@@ -52,9 +52,10 @@ impl TitleBars {
     }
 
     /// Whether the switch is on under `look`: as set, else the look's
-    /// default, off under Original and on under Tight bevel ([354]).
+    /// default, off under Original and on under Tight bevel ([354]) and a
+    /// custom theme ([490]).
     pub fn own(&self, look: Look) -> bool {
-        self.apps_draw.unwrap_or(look.bevel())
+        self.apps_draw.unwrap_or(look.own_title_bars())
     }
 
     /// Sets the switch. Off is written as `false`, not left out, as the

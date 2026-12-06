@@ -28,6 +28,10 @@
 //! flattened, and Export layer as PNG (Mod + Alt + Shift + W, and File ▸)
 //! what's selected of the current layer, or the whole layer, trimmed;
 //! both with their alpha, straight into the output folder (`export`).
+//! A Custom theme's sheet ([482], a piece with guide layers, made from the
+//! template Settings opens) is the one exception: Export as PNG leaves its
+//! guides out and asks where, offering `~/Themes/<piece name>.png`,
+//! where Settings lists it as a theme.
 //! Layer masks ([85]): each layer row shows its pixels and, if it has one,
 //! its mask (`thumb`); clicking the mask's thumbnail targets it, and then
 //! every brush paints the mask (Erase hides, or with Restore, X, shows),
@@ -176,6 +180,7 @@ use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Greys, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
 use zyme_format::{Adjust, Blend};
+use zyme_io::recent::Recent;
 use zyme_io::{AppIo, Config, Draw, Drawn, settings};
 // Cut out subject ([87]), shared with Promise ([208]).
 use zyme_matte::subject;
@@ -248,6 +253,8 @@ struct Studio {
     confirm_new: bool,
     /// The size New offers: the last one it made.
     sizes: Remembered,
+    /// File ▸ Open recent's pieces, shared with Promise ([484]).
+    recent: Recent,
     /// The tool bar's order and its hidden tools ([105]).
     toolbar: Toolbar,
     /// The tool the mask Brush was taken up from ([153]), given back when
@@ -315,6 +322,10 @@ enum Then {
     MenuBar,
     /// A layer row's or a tool row's drag cancelled: it lands nowhere.
     CancelDrag,
+    /// File ▸ Open recent's piece to open, as Open image… would ([484]).
+    OpenRecent(PathBuf),
+    /// Open recent's list changed (Clear list, or a piece gone): shown again.
+    ShowRecent,
     Nothing,
 }
 
@@ -333,6 +344,10 @@ impl Studio {
     /// A studio on a new piece at the size New last made (`sizes`).
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
         let mut canvas = Canvas::new(&tools::ALL, zyme_canvas::Unlimited, sizes.size()).with_undo(Cap::DEFAULT);
+        // A new piece is Paper over a transparent canvas ([485]); the view
+        // shows the checkerboard wherever every layer is clear.
+        let (width, height) = sizes.size();
+        canvas.start(zyme_format::Document::on_paper(width, height));
         // Move turns and distorts the layer too ([90]).
         canvas.transforms = true;
         // Blur, Noise and HSV adjustment layers ([133]), and a `.zyme`
@@ -344,9 +359,13 @@ impl Studio {
         if let Some(stencil) = shapes.stencil() {
             canvas.choose_stencil(stencil);
         }
+        // File ▸ Open recent's list, shared with Promise in recent.json
+        // beside io.json ([484]).
+        let recent = Recent::open(io.as_ref().and_then(|io| Recent::shared(io.config().file())));
         Studio {
             canvas,
             shapes,
+            recent,
             brushes: brushes::Brushes::open(None, &brushes::TOOLS),
             threshold: 128.0,
             softness: 32.0,
@@ -939,8 +958,31 @@ impl Studio {
             Item::Rename => return self.rename_current(),
             Item::PasteHere => return self.paste_at(Some(self.menu_point)),
             Item::Rasterise => self.rasterise(),
+            Item::Recent(index) => return self.open_recent(index),
+            Item::ClearRecent => {
+                if let Err(e) = self.recent.clear() {
+                    self.status = format!("Couldn't clear Open recent: {e}");
+                }
+                return Then::ShowRecent;
+            }
         };
         if done { Then::Show } else { Then::Nothing }
+    }
+
+    /// File ▸ Open recent's entry `index` ([484]): the piece opened as
+    /// Open image… opens it (whole onto an empty canvas, else a layer).
+    /// One that has gone since the menu opened says so, and drops out.
+    fn open_recent(&mut self, index: usize) -> Then {
+        if self.importing {
+            return Then::Nothing;
+        }
+        match recent_file(self, index) {
+            Some(path) => Then::OpenRecent(path),
+            None => {
+                self.status = "That piece isn't there any more.".to_owned();
+                Then::ShowRecent
+            }
+        }
     }
 
     /// Select ▸ All layers ([102]): every layer selected, the top one
@@ -1586,8 +1628,42 @@ impl Studio {
             .as_ref()
             .and_then(|path| path.file_stem())
             .map_or_else(|| UNTITLED.to_owned(), |stem| export::stem_or(&stem.to_string_lossy(), UNTITLED));
-        let what = export::What::Canvas(piece.doc.clone());
+        // Guides ([482]) are never exported.
+        let what = export::What::Canvas(piece.doc.without_guides());
         self.export_to(what, name, stamp)
+    }
+
+    /// Export as PNG of a Custom theme's sheet ([482], a piece with
+    /// guides, made from the template): the piece without its guides, and
+    /// where the save dialog first offers to write it, `~/Themes/<piece
+    /// name>.png`, where Settings finds a theme. The author may name it or
+    /// put it anywhere else there. `None`, saying why, as `export` does.
+    fn export_sheet(&mut self) -> Option<(zyme_format::Document, PathBuf)> {
+        if self.exporting || self.canvas.pressing() {
+            return None;
+        }
+        self.confirm_new = false;
+        let piece = &self.canvas.piece;
+        if piece.layer().is_none() {
+            self.status = "Import or open a picture first.".to_owned();
+            return None;
+        }
+        let Some(themes) = zyme_app::custom_theme::user_folder() else {
+            self.status = "No home folder to export to.".to_owned();
+            return None;
+        };
+        let name = piece
+            .saved_to
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map_or_else(|| UNTITLED.to_owned(), |stem| export::stem_or(&stem.to_string_lossy(), UNTITLED));
+        self.exporting = true;
+        Some((piece.doc.without_guides(), themes.join(format!("{name}.png"))))
+    }
+
+    /// The sheet's save dialog was cancelled: nothing written.
+    fn sheet_not_exported(&mut self) {
+        self.exporting = false;
     }
 
     /// Export layer as PNG ([91]): what the worker needs to write the
@@ -1886,8 +1962,9 @@ impl Studio {
                 if transformed(&from.path) {
                     self.status = format!("Opened {name} flattened: its pictures' scale, turn and flip are baked in.");
                 }
+                let first = self.blank();
                 self.canvas.piece.place(name, pixels, from.derived_from.clone());
-                if self.canvas.piece.doc.layers.len() == 1 {
+                if first {
                     self.canvas.camera.fit();
                     return true;
                 }
@@ -1918,15 +1995,23 @@ impl Studio {
         }
     }
 
+    /// Nothing on the canvas but what New made ([485]): no layer at all, or
+    /// only the Paper it starts with, untouched and never saved.
+    fn blank(&self) -> bool {
+        let piece = &self.canvas.piece;
+        match piece.doc.layers.as_slice() {
+            [] => true,
+            [paper] => paper.props.name == zyme_format::PAPER && !piece.unsaved && piece.saved_to.is_none(),
+            _ => false,
+        }
+    }
+
     /// A `.zyme` at `path` opens as the piece rather than landing as a
-    /// layer, flattened ([133]): the canvas is empty, so there's nothing
+    /// layer, flattened ([133]): the canvas is blank (`blank`), so there's nothing
     /// to lose, and it isn't a board whose pictures are scaled, turned or
     /// flipped, which Z bakes in as it always has.
     fn opens_whole(&self, path: &Path) -> bool {
-        self.canvas.piece.doc.layers.is_empty()
-            && !self.canvas.piece.unsaved
-            && zyme_format::is_bundle(path)
-            && !transformed(path)
+        self.blank() && !self.canvas.piece.unsaved && zyme_format::is_bundle(path) && !transformed(path)
     }
 
     /// Pictures dropped on the canvas ([116]) or pasted from Files ([250],
@@ -1966,7 +2051,7 @@ impl Studio {
     /// The size sheet made a new piece `size`: the old one ends, the camera
     /// fits the new one, and New offers this size next time.
     fn make_new(&mut self, size: (u32, u32)) {
-        self.canvas.clear(size);
+        self.canvas.start(zyme_format::Document::on_paper(size.0, size.1));
         self.confirm_new = false;
         self.status = match self.sizes.remember(size) {
             Ok(()) => String::new(),
@@ -2370,7 +2455,11 @@ fn open_image(app: &App, studio: &Rc<RefCell<Studio>>) {
         let picked = zyme_app::pick_file("Open an image", "Images", &OPENS).await;
         let Some(app) = app.upgrade() else { return };
         match picked {
-            Some(path) => load(&app, &studio, chosen(path)),
+            Some(path) => {
+                // A piece chosen goes to the top of Open recent ([484]).
+                remember_opened(&app, &mut studio.borrow_mut(), &path);
+                load(&app, &studio, chosen(path));
+            }
             None => {
                 let mut s = studio.borrow_mut();
                 s.importing = false;
@@ -2631,6 +2720,10 @@ fn wire_drags(app: &App, studio: &Rc<RefCell<Studio>>) {
 /// on the UI thread (a few milliseconds), the piece copied there; the
 /// flattening, encoding and writing happen on a thread of their own.
 fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, layer: bool) {
+    if !layer && studio.borrow().canvas.piece.doc.has_guides() {
+        export_sheet(app, studio);
+        return;
+    }
     let job = {
         let mut s = studio.borrow_mut();
         let stamp = zyme_io::stamp_now();
@@ -2649,6 +2742,49 @@ fn export_png(app: &App, studio: &Rc<RefCell<Studio>>, layer: bool) {
         let Some(app) = app.upgrade() else { return };
         let mut s = studio.borrow_mut();
         s.exported(result);
+        show(&app, &mut s);
+    });
+}
+
+/// Export as PNG of a Custom theme's sheet ([482]): the save dialog
+/// offers `~/Themes/<name>.png` (made if it's missing), and the piece,
+/// without its guides, is flattened and written on a thread of its own.
+fn export_sheet(app: &App, studio: &Rc<RefCell<Studio>>) {
+    let target = {
+        let mut s = studio.borrow_mut();
+        let target = s.export_sheet();
+        show(app, &mut s);
+        let Some(target) = target else { return };
+        target
+    };
+    let (doc, suggested) = target;
+    if let Some(folder) = suggested.parent()
+        && let Err(err) = std::fs::create_dir_all(folder)
+    {
+        eprintln!("zyme-z: can't make {}: {err}", folder.display());
+    }
+    let (app, studio) = (app.as_weak(), Rc::clone(studio));
+    let _ = slint::spawn_local(async move {
+        let chosen = zyme_app::save_file("Export theme", &suggested).await;
+        let result = match chosen {
+            None => None,
+            Some(path) => {
+                let (send, receive) = oneshot::channel();
+                std::thread::spawn(move || {
+                    let written = export::encode(&zyme_format::flatten(&doc))
+                        .and_then(|png| zyme_io::write_whole(&path, &png).map_err(|e| e.to_string()))
+                        .map(|()| path);
+                    let _ = send.send(written);
+                });
+                Some(receive.await.unwrap_or_else(|_| Err("the writer stopped".to_owned())))
+            }
+        };
+        let Some(app) = app.upgrade() else { return };
+        let mut s = studio.borrow_mut();
+        match result {
+            Some(result) => s.exported(result),
+            None => s.sheet_not_exported(),
+        }
         show(&app, &mut s);
     });
 }
@@ -2771,8 +2907,29 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
             app.set_drag_row(-1);
             app.set_tool_drag_row(-1);
         }
+        Then::OpenRecent(path) => open_recent(app, studio, path),
+        Then::ShowRecent => {
+            let mut s = studio.borrow_mut();
+            show_recent(app, &mut s);
+            show(app, &mut s);
+        }
         Then::Show | Then::Nothing => {}
     }
+}
+
+/// File ▸ Open recent's piece ([484]): loaded as Open image… loads one,
+/// and to the top of the list.
+fn open_recent(app: &App, studio: &Rc<RefCell<Studio>>, path: PathBuf) {
+    {
+        let mut s = studio.borrow_mut();
+        if s.importing {
+            return;
+        }
+        s.importing = true;
+        remember_opened(app, &mut s, &path);
+        show(app, &mut s);
+    }
+    load(app, studio, chosen(path));
 }
 
 /// The menus ([121]): every item of the menu bar and the right-click
@@ -2851,6 +3008,14 @@ fn close_now() {
 }
 
 fn wire_menus(app: &App, studio: &Rc<RefCell<Studio>>) {
+    {
+        // A menu opening drops the gone pieces from Open recent ([484]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(studio));
+        app.on_recent_check(move || {
+            let Some(app) = weak.upgrade() else { return };
+            show_recent(&app, &mut studio.borrow_mut());
+        });
+    }
     {
         // A menu opening reads the file clipboard again ([250]).
         let (weak, studio) = (app.as_weak(), Rc::clone(studio));
@@ -3004,6 +3169,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut s = studio.borrow_mut();
         // And Clip to canvas, app-wide ([150]).
         recall_clip(&mut s);
+        show_recent(&app, &mut s);
         redraw(&app, &mut s.canvas);
         show(&app, &mut s);
         show_toolbar(&app, &s.toolbar);
@@ -3406,8 +3572,13 @@ fn main() -> Result<(), slint::PlatformError> {
     if bench.is_none()
         && let Some(path) = named_picture(std::env::args_os().skip(1))
     {
-        studio.borrow_mut().importing = true;
-        load(&app, &studio, chosen(std::path::absolute(&path).unwrap_or(path)));
+        let path = std::path::absolute(&path).unwrap_or(path);
+        {
+            let mut s = studio.borrow_mut();
+            s.importing = true;
+            remember_opened(&app, &mut s, &path);
+        }
+        load(&app, &studio, chosen(path));
     }
 
     let Some(screen) = bench else { return app.run() };

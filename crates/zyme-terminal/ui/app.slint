@@ -3,7 +3,7 @@
 // "Drawing the grid"). Rust builds the runs and sets only the lines that
 // changed; everything here is placing and painting them, and handing keys,
 // the pointer and the wheel back.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 
@@ -107,6 +107,9 @@ export component App inherits AppWindow {
     // 100 × 30 cells, as foot opened.
     preferred-width: 100 * root.cell-width + 24px;
     preferred-height: 30 * root.cell-height + 24px;
+    // The custom theme's app ground round the text, which keeps the
+    // window's own solid ground ([486]).
+    custom-ground: true;
 
     measure := Text {
         visible: false;
@@ -125,6 +128,9 @@ export component App inherits AppWindow {
             min-width: 20 * root.cell-width;
             min-height: 4 * root.cell-height;
             clip: true;
+            // The text area is content: solid as the window's ground
+            // always was under it, over the custom theme's picture.
+            background: CustomTheme.shown(CustomTheme.app-ground) ? Theme.window-ground : transparent;
             changed width => { root.resized(); }
             changed height => { root.resized(); }
 

@@ -1,7 +1,7 @@
 // The whole shell in one window: the contained world's shape, and the dev
 // view on any host. The Linux session puts the same pieces on layer-shell
 // surfaces instead (panels.slint).
-import { Theme, ThemeLook, Metrics, AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem } from "theme.slint";
+import { Theme, ThemeLook, CustomTheme, CustomThemeSlice, Metrics, AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
@@ -15,7 +15,7 @@ import { ZDocsMenu } from "@zyme/controls.slint";
 // Theme too, so Rust can set the theme's ground ([219]) and the look
 // ([354], `ThemeLook`), and Metrics, so
 // it knows the bars' heights when it frosts them ([304]).
-export { AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem, ShellState, Theme, ThemeLook, Metrics }
+export { AppEntry, DesktopItem, KeyGroup, OpenWindow, SessionKey, TaskItem, ShellState, Theme, ThemeLook, CustomTheme, CustomThemeSlice, Metrics }
 export { WallpaperPanel, BarPanel, TaskbarPanel, MenuPanel } from "panels.slint";
 
 export component Desktop inherits Window {

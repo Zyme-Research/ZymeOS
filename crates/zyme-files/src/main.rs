@@ -341,7 +341,8 @@ impl Transfer {
 }
 
 /// The sidebar: `Zyme` (`~/Zyme`, where pictures live) when it exists,
-/// home, the usual folders that exist here, then the top of the tree, then
+/// home, the usual folders that exist here (with `~/Themes`, where custom
+/// themes live, [488]), then the top of the tree, then
 /// the trash when it's offered (browsing, where it can be listed).
 fn places(zyme: Option<&Path>, trash: bool) -> Vec<(String, Location)> {
     let home = dirs::home_dir();
@@ -356,6 +357,7 @@ fn places(zyme: Option<&Path>, trash: bool) -> Vec<(String, Location)> {
         ("Documents", dirs::document_dir()),
         ("Downloads", dirs::download_dir()),
         ("Pictures", dirs::picture_dir()),
+        ("Themes", home.as_ref().map(|home| home.join("Themes"))),
     ] {
         if let Some(dir) = dir
             && dir.is_dir()

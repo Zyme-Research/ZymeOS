@@ -719,7 +719,10 @@ impl Studio {
     /// A session dealt from `seed`, the canvas laid with its ground, its
     /// folders `io`'s.
     pub fn new(io: Option<AppIo>, seed: u64, kit: Kit) -> Studio {
-        let mut canvas = Canvas::new(&TOOLS, Gate::default(), SIZE).with_undo(Cap::DEFAULT);
+        // The piece lies on its own ground layer; past it, white, as Deck
+        // always showed ([485] made the checkerboard the default).
+        let mut canvas =
+            Canvas::new(&TOOLS, Gate::default(), SIZE).with_undo(Cap::DEFAULT).on_ground(zyme_canvas::Ground::White);
         // Move turns and distorts (Zyme Draw's rotate handle); Hue is an
         // adjustment layer. A single press picks which placed picture to
         // arrange (`press`, [428]), as Fabric's does.

@@ -43,17 +43,17 @@
 // Shape ([225]) is Z's: one slot (U), its picker under the options bar's
 // shape button (`@zyme`'s `ZShapesMenu`, moved from Z), then Z's modes;
 // Enter commits the placed shape to the selection.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZCloseSheet, ZCombineButton, ZToolKey, ZDocsMenu, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
+import { ZButton, ZCloseSheet, ZCombineButton, ZToolKey, ZDocsMenu, ZFeatherSheet, ZFlyout, ZFlyoutItem, ZKeysSheet, ZMenu, ZMenuBar, ZSubmenuItem, ZSizeSheet, SizePreset, ZSlider, ZJogStrip, ZToolbarList, ToolbarRow, ZBrush, ZBrushesMenu, ZBrushSettings, ZShapesMenu, ShapeTile } from "@zyme/controls.slint";
 import { CanvasState, CanvasView, KeyPress, KeyRow, Node, Bounds, Loose } from "@zyme/canvas.slint";
 
 // The canvas view's state and structs, for Rust (`zyme_canvas::canvas_glue!`).
 export { CanvasState, KeyPress, KeyRow, Node, Bounds, Loose }
 // A tool in the settings panel's TOOLBAR list, a brush in the Brushes
 // menu and New's size presets ([223]), shared with Z.
-export { ToolbarRow, ShapeTile, SizePreset, ZBrush }
+export { ToolbarRow, ShapeTile, SizePreset, ZBrush, ZSubmenuItem }
 
 // A tool on the bar: its place in `Tool::ALL` (how a click names it,
 // wherever it sits on the bar), its name and key, whether it's in hand,
@@ -72,8 +72,18 @@ export struct ToolButton {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
+}
+
+// A label on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
+}
+
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
 }
 
 component HRule inherits Rectangle {
@@ -118,6 +128,9 @@ component BarSlider inherits ZSlider {
     width: 184px;
     label-width: 58px;
     value-width: 30px;
+    // On the custom theme's app ground ([486]).
+    ink: CustomTheme.app-ground-ink;
+    muted: CustomTheme.app-ground-muted;
     opacity: root.enabled ? 1 : 0.35;
 
     if !root.enabled: TouchArea { }
@@ -145,7 +158,7 @@ component FolderSetting inherits VerticalLayout {
     callback choose();
 
     spacing: 6px;
-    Label {
+    SheetLabel {
         text: root.label;
     }
     HorizontalLayout {
@@ -178,6 +191,10 @@ export component App inherits AppWindow {
     title: "Promise";
     preferred-width: 1280px;
     preferred-height: 880px;
+    // The bars and the pasteboard on the custom theme's app ground, the
+    // tools on its left side panel and the right side on its right one; the
+    // sheets stay solid, as Z's do ([486]).
+    custom-ground: true;
 
     in property <[ToolButton]> tools;
     in property <string> tool-name;
@@ -356,6 +373,11 @@ export component App inherits AppWindow {
     // greys or not as it is now. The canvas's right-click also gives its
     // point in the view, where a pasted picture lands.
     callback paste-check();
+    // File ▸ Open recent ([484]): the pieces Z and Promise opened or saved
+    // lately, then Clear list, filled by the app; empty, the item greys.
+    // Read again as the menu bar opens, the gone ones dropped.
+    in property <[ZSubmenuItem]> recent-items;
+    callback recent-check();
     callback canvas-pointed(float, float);
     callback blend-chosen(int);
     // The opacity slider moved, and let go.
@@ -483,7 +505,7 @@ export component App inherits AppWindow {
                     text: root.file-name + (root.unsaved ? " •" : "");
                     font-family: Theme.mono;
                     font-size: Theme.text-sm;
-                    color: root.unsaved ? Theme.ink : Theme.muted;
+                    color: root.unsaved ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -696,7 +718,7 @@ export component App inherits AppWindow {
                             min-width: 0;
                             text: root.selector-hint;
                             font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             vertical-alignment: center;
                             overflow: elide;
                             TouchArea {
@@ -740,22 +762,26 @@ export component App inherits AppWindow {
 
             HorizontalLayout {
                 // The tools, as the TOOLBAR list arranges them.
-                VerticalLayout {
-                    // Tight bevel's tool keys ([338]); Original's tiles,
-                    // their names under their keys.
+                // On the custom theme's left side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.left;
                     width: Theme.bevel ? 40px : 72px;
-                    padding: 8px;
-                    spacing: Theme.bevel ? 3px : 4px;
-                    alignment: start;
-                    for tool in root.tools: ToolTile {
-                        tool: tool;
-                        clicked => { root.tool-chosen(tool.index); keys.focus(); }
-                        // Its own page in Docs ([265]).
-                        menu(x, y) => {
-                            root.hover-name = "";
-                            docs-menu.open(tool.docs, x, y);
+                    VerticalLayout {
+                        // Tight bevel's tool keys ([338]); Original's tiles,
+                        // their names under their keys.
+                        padding: 8px;
+                        spacing: Theme.bevel ? 3px : 4px;
+                        alignment: start;
+                        for tool in root.tools: ToolTile {
+                            tool: tool;
+                            clicked => { root.tool-chosen(tool.index); keys.focus(); }
+                            // Its own page in Docs ([265]).
+                            menu(x, y) => {
+                                root.hover-name = "";
+                                docs-menu.open(tool.docs, x, y);
+                            }
+                            changed hovered => { root.hover(self.hovered, tool.hint, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                         }
-                        changed hovered => { root.hover(self.hovered, tool.hint, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                     }
                 }
                 VRule { }
@@ -777,85 +803,91 @@ export component App inherits AppWindow {
                 // The right side: what's left of Z's, ADJUST, then the
                 // picture in hand's name, blend and opacity, baked in at the
                 // commit. No layer list: under it is the ground.
-                VerticalLayout {
+                // On the custom theme's right side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.right;
                     width: 280px;
-                    padding: 16px;
-                    spacing: 10px;
-                    alignment: start;
-
-                    // ADJUST ([207], jog strips since [236]): Z's five, on
-                    // the picture in hand or, with nothing in hand, the
-                    // ground. A push is live while held; let go, it's baked
-                    // into the pixels and the strip is at rest again, with
-                    // nothing to snap back to. Esc during the push backs out.
-                    Label {
-                        text: root.adjusts-hand ? "ADJUST · IN HAND" : "ADJUST · THE GROUND";
-                    }
-                    HRule { }
                     VerticalLayout {
-                        jog-hue := AdjustStrip {
-                            label: "Hue";
-                            limit: 180;
-                            pushed(amount) => { root.adjust-hue = amount; root.adjust-changed(); }
-                            released => { root.adjust-released(); keys.focus(); }
-                        }
-                        jog-saturation := AdjustStrip {
-                            label: "Saturation";
-                            pushed(amount) => { root.adjust-saturation = amount; root.adjust-changed(); }
-                            released => { root.adjust-released(); keys.focus(); }
-                        }
-                        jog-lightness := AdjustStrip {
-                            label: "Lightness";
-                            pushed(amount) => { root.adjust-lightness = amount; root.adjust-changed(); }
-                            released => { root.adjust-released(); keys.focus(); }
-                        }
-                        jog-brightness := AdjustStrip {
-                            label: "Brightness";
-                            pushed(amount) => { root.adjust-brightness = amount; root.adjust-changed(); }
-                            released => { root.adjust-released(); keys.focus(); }
-                        }
-                        jog-contrast := AdjustStrip {
-                            label: "Contrast";
-                            pushed(amount) => { root.adjust-contrast = amount; root.adjust-changed(); }
-                            released => { root.adjust-released(); keys.focus(); }
-                        }
-                    }
-                    Rectangle { height: 6px; }
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: start;
 
-                    Label {
-                        text: "IN HAND";
-                    }
-                    HRule { }
-                    if !root.in-hand: Text {
-                        text: "Nothing in hand: the brushes work the ground. File ▸ Import (I) draws a picture from " + root.draws-from + ".";
-                        font-size: Theme.text-sm;
-                        color: Theme.muted;
-                        wrap: word-wrap;
-                    }
-                    if root.in-hand: Text {
-                        text: root.hand-name;
-                        color: Theme.ink;
-                        overflow: elide;
-                    }
-                    if root.in-hand && root.blend >= 0: Label {
-                        text: "BLEND · " + root.blends[root.blend].to-uppercase();
-                    }
-                    if root.in-hand && root.blend >= 0: HorizontalLayout {
-                        spacing: 4px;
-                        for _[index] in root.blends: ZButton {
-                            text: root.initials[index];
-                            active: index == root.blend;
-                            clicked => { root.blend-chosen(index); keys.focus(); }
+                        // ADJUST ([207], jog strips since [236]): Z's five, on
+                        // the picture in hand or, with nothing in hand, the
+                        // ground. A push is live while held; let go, it's baked
+                        // into the pixels and the strip is at rest again, with
+                        // nothing to snap back to. Esc during the push backs out.
+                        SideLabel {
+                            text: root.adjusts-hand ? "ADJUST · IN HAND" : "ADJUST · THE GROUND";
                         }
-                    }
-                    if root.in-hand: ZSlider {
-                        label: "Opacity";
-                        value <=> root.hand-opacity;
-                        minimum: 0;
-                        maximum: 100;
-                        integer: true;
-                        changed(value) => { root.opacity-changed(value); }
-                        released => { root.opacity-released(); keys.focus(); }
+                        HRule { }
+                        VerticalLayout {
+                            jog-hue := AdjustStrip {
+                                label: "Hue";
+                                limit: 180;
+                                pushed(amount) => { root.adjust-hue = amount; root.adjust-changed(); }
+                                released => { root.adjust-released(); keys.focus(); }
+                            }
+                            jog-saturation := AdjustStrip {
+                                label: "Saturation";
+                                pushed(amount) => { root.adjust-saturation = amount; root.adjust-changed(); }
+                                released => { root.adjust-released(); keys.focus(); }
+                            }
+                            jog-lightness := AdjustStrip {
+                                label: "Lightness";
+                                pushed(amount) => { root.adjust-lightness = amount; root.adjust-changed(); }
+                                released => { root.adjust-released(); keys.focus(); }
+                            }
+                            jog-brightness := AdjustStrip {
+                                label: "Brightness";
+                                pushed(amount) => { root.adjust-brightness = amount; root.adjust-changed(); }
+                                released => { root.adjust-released(); keys.focus(); }
+                            }
+                            jog-contrast := AdjustStrip {
+                                label: "Contrast";
+                                pushed(amount) => { root.adjust-contrast = amount; root.adjust-changed(); }
+                                released => { root.adjust-released(); keys.focus(); }
+                            }
+                        }
+                        Rectangle { height: 6px; }
+
+                        SideLabel {
+                            text: "IN HAND";
+                        }
+                        HRule { }
+                        if !root.in-hand: Text {
+                            text: "Nothing in hand: the brushes work the ground. File ▸ Import (I) draws a picture from " + root.draws-from + ".";
+                            font-size: Theme.text-sm;
+                            color: CustomTheme.side-right-muted;
+                            wrap: word-wrap;
+                        }
+                        if root.in-hand: Text {
+                            text: root.hand-name;
+                            color: CustomTheme.side-right-ink;
+                            overflow: elide;
+                        }
+                        if root.in-hand && root.blend >= 0: SideLabel {
+                            text: "BLEND · " + root.blends[root.blend].to-uppercase();
+                        }
+                        if root.in-hand && root.blend >= 0: HorizontalLayout {
+                            spacing: 4px;
+                            for _[index] in root.blends: ZButton {
+                                text: root.initials[index];
+                                active: index == root.blend;
+                                clicked => { root.blend-chosen(index); keys.focus(); }
+                            }
+                        }
+                        if root.in-hand: ZSlider {
+                            label: "Opacity";
+                            value <=> root.hand-opacity;
+                            minimum: 0;
+                            maximum: 100;
+                            integer: true;
+                            ink: CustomTheme.side-right-ink;
+                            muted: CustomTheme.side-right-muted;
+                            changed(value) => { root.opacity-changed(value); }
+                            released => { root.opacity-released(); keys.focus(); }
+                        }
                     }
                 }
             }
@@ -872,7 +904,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.status;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -880,7 +912,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.commitment;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     horizontal-alignment: right;
                     overflow: elide;
@@ -959,7 +991,7 @@ export component App inherits AppWindow {
                 spacing: 8px;
 
                 HorizontalLayout {
-                    Label {
+                    SheetLabel {
                         text: "SETTINGS";
                     }
                     ZButton {
@@ -985,7 +1017,7 @@ export component App inherits AppWindow {
                     choose => { root.choose-output(); keys.focus(); }
                 }
                 Rectangle { height: 4px; }
-                Label {
+                SheetLabel {
                     text: "TOOLBAR";
                 }
                 Text {
@@ -1106,6 +1138,7 @@ export component App inherits AppWindow {
             changed open-menu => {
                 if self.open-menu >= 0 {
                     root.paste-check();
+                    root.recent-check();
                 }
             }
             x: 0;
@@ -1120,6 +1153,7 @@ export component App inherits AppWindow {
                     items: [
                         { id: "file.new", label: "New…", enabled: true },
                         { id: "file.import", label: "Import at random", shortcut: "I", enabled: root.can-import },
+                        { id: "file.recent", label: "Open recent", enabled: root.recent-items.length > 0, submenu: root.recent-items },
                         { separator: true },
                         { id: "file.save", label: "Save", shortcut: root.mod-name + "+S", enabled: true },
                         { id: "file.export", label: "Export as PNG", shortcut: root.mod-name + "+Shift+W", enabled: true },
@@ -1201,7 +1235,7 @@ export component App inherits AppWindow {
                     padding: 16px;
                     spacing: 8px;
 
-                    Label {
+                    SheetLabel {
                         // With a selection it bakes inside it ([208]).
                         text: root.effect-title.to-uppercase() + (root.has-selection ? " · THE SELECTION" : " · THE WHOLE CANVAS");
                     }

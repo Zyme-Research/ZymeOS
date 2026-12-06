@@ -10,6 +10,137 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [490] #863 — Custom themes build on Original, not Tight bevel: layout, metrics and fallbacks follow Original (2026-12-04)
+What: Under a custom theme `Theme.bevel` is false, so apps and the shell take Original's layout and measures with the theme's pictures in each element's own place, and anything without a picture is drawn exactly as Original; a custom look with no theme found, and deleting the theme in use, now fall back to Original. Own title bars stay on by default under a custom theme; the template, the gallery thumbnails and the Themes docs page follow Original. Brought up to master on 6 December 2026 (the Plain icons, Brushes): this branch's entries renumbered [478]–[490] after master's [475]–[477], `zyme-app` 0.48.0 and `zyme-shell` 0.36.0.
+Where: feature/475-collage-theme
+Choices:
+- `bevel()` split (zyme-app and Settings' `Look`): `bevel()` is Tight bevel alone (drawing, measures, the grip), and new `own_title_bars()` (Tight bevel and custom) decides the title bars' default in `title_bar::default_for` and `TitleBars::own`.
+- Pictures on Original's elements: `ZButton` fills with its picture (no hairline or wash); the shell's Original top bar, taskbar, start button, task cells and scroll arrows take `top-bar`, `taskbar`, `start-key`, `task-cell` and `button` pictures, their text in the picture's ink, the bars washed whole where busy. Original's start menu text takes the panel's ink. Every ink binding resolves to the old `Theme.ink`/`Theme.muted` outside a custom theme.
+- Tight-bevel-only elements: the frame (Original has only a 1px border) is drawn behind the whole window, showing under a title bar with no picture, with the app area on the window ground; the occupied workspace keys, Files' tag key caps and the start menu's Enter chip draw the button picture in Original's box; the status rail, corner mark, grip and Tight bevel's channels have no picture and are simply absent, as in Original.
+- Template (`ELEMENTS`) set to Original's metrics at 2×: top bar 88 tall, title bar 40, button and button-pressed 60, start key 104 × 88, task cell 88 × 88, taskbar 1696 wide from x 224; frame from y 160. The thumbnail's `MINI` is Original's layout: frame behind the window, panels edge to edge, the taskbar full width under the start key and a cell. Built-in `LookPreview`s are unchanged.
+- Before/after: the ignored offscreen renders (Files, Hello, Orb, Promise, Terminal, Brush Designer, Deck, Z, and the shell's `the_shell_rendered`) compared pixel for pixel for Original and Tight bevel. No version bumps.
+Files: `crates/zyme-app/src/{look,title_bar,custom_theme,testing}.rs`, `crates/zyme-app/ui/{theme,controls}.slint`, `crates/zyme-files/ui/app.slint`, `crates/zyme-shell/ui/{bar-ground,bar,taskbar,start-menu}.slint`, `crates/zyme-shell/src/{main,wallpaper,ui_tests}.rs`, `crates/zyme-settings/src/{theme,title_bars,background_page,tests}.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/docs/settings/themes.md`
+
+## [489] #862 — Themes: remove sketch (gallery starts with Original, Tight bevel, New theme), clearer Tint, a Themes page in Docs (2026-12-04)
+What: No custom theme ships: `sketch.png`, its install and `DEFAULT`/`DEFAULT_CUSTOM` are gone, and a custom look with no theme named (or one not installed, or the one in use deleted) is Tight bevel. The gallery ends in a New theme card, a theme's thumbnail is tinted while its Tint is on with a muted line under TINT saying what it does, each card is one clipped outline round thumbnail and name (the author's VM report: thumbnail past the top edge, outline through the label), and Docs has Settings ▸ Themes.
+Where: feature/475-collage-theme
+Choices:
+- The New button is dropped: the New theme card (a "+" over "New theme", same frame, id empty, `ThemeCard.new`) calls the same `theme-new`; Edit, Duplicate, Delete and Show in Files stay.
+- Fallback: `zyme_app::look::stored` and the shell's look check the name is plain and found; `zyme_settings::theme::Theme::look` (no file access) checks only that one is named, and `forget_custom_theme` writes `tight-bevel` when the deleted theme was in use. The debug-build `crates/zyme-app/themes/` folder is no longer searched; `/usr/share/zyme/themes` still is.
+- Tests use `zyme_app::testing::fixture_sheet` (plain dark paper, a light line 4px in, `FIXTURE_GROUND` #2b241c), and `fixture_themes()` writes it as `fixture.png` to a temp folder searched last (test builds only); the shell's dev-deps take zyme-app's `testing` feature for it. `busy.png` stays a file, moved with its generator (trimmed to `make-busy.py`, same bytes) to `crates/zyme-app/fixtures/`.
+- Card frame: 6px padding, picture 112 × 70, 20px label, the outline drawn last over a clipping card, hairline/hover/2px chosen at one size; a test checks every card's outline is the card and its thumbnail and name sit inside the 2px border. Tint's line sits under the switch, aligned with the controls, wrapping.
+- Docs page is `crates/zyme-settings/docs/settings/themes.md` (Settings' group, packaged by the existing glob), linked from Settings' docs page; no Settings ▸ Docs link added, as no Settings page links to Docs.
+Files: `crates/zyme-app/src/{custom_theme,look,testing}.rs`, `crates/zyme-app/fixtures/`, `crates/zyme-settings/src/{background_page,theme,sheet,tests}.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/docs/settings/{index,themes}.md`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-shell/{Cargo.toml,src/{main,wallpaper,ui_tests}.rs}`, `components.md`
+
+## [486] #859 — Every app paints its grounds and panels through the shared custom-theme areas; auto ink judges by the worst spots (2026-12-03)
+What: All 18 remaining apps set `custom-ground` and draw their side panels as `ZSidePanel`s, their pasteboards giving way to the app ground, and their text on those areas takes the area's ink; Original and Tight bevel draw exactly as before. Auto ink now picks the ink whose worse contrast against the band's lightest and darkest tenth is higher, washing under 3:1 or when busy, so a bright streak under a label counts.
+Where: feature/475-collage-theme
+Choices:
+- Panels: left — Docs' list, Files' places, Brush Designer's brushes, Promise's and Impress's tools, Orb's Tab panel (floating over the wall, the only panel); right — Files' inspector, Brush Designer's recipe, Promise's right side, Impress's dials and layers, Deck's panel, and the option columns of Shotgun, Matte, Upscaler, Lite and Print. Ground — everything else: Look's strip, Viz's bars, Nodes' graph, Hello's page, Write's and Terminal's bars, and every pasteboard or void (made transparent; Deck's pages over the canvas and its full-window opening and editor draw `ZAppGround`, as `CanvasView` does).
+- Content stays solid: the terminal's grid and Write's text get a `Theme.window-ground` backing under a custom theme only; pictures, Viz's board, Orb's wall, Print's sheet, Nodes' boxes, cards, the Brush Designer's test sheet, Deck's opening and editor sheets, and Files' large view are untouched.
+- Floating sheets stay solid in every look, as Z's settings panel does: Viz's board settings, the settings panels of Shotgun, Matte, Promise and Impress, Upscaler's warning, Promise's Image sheets, Lite's licence, Deck's overlay and zoom, and hover tips; their labels take `Theme.muted` explicitly (`SheetLabel`).
+- Worst spots are each tenth's mean luminance (at least one pixel); the new test is a synthetic #707070 band with a 2% #f0f0f0 streak, where the average picked the light ink unwashed and the new reading takes the dark ink, every pixel at 3:1. No fixture PNG added.
+- Before/after: the existing offscreen renders (`render_each_look`) for Files, Hello, Orb, Promise, Terminal, Brush Designer and Deck compared pixel for pixel; the other apps change only bindings that resolve to the old values outside a custom theme. No version bumps.
+Files: `crates/zyme-app/src/custom_theme.rs`, `crates/zyme-{files,look,viz,promise,deck,shotgun,matte,nodes,orb,write,docs,print,terminal,brush-designer,impress,lite,upscaler}/ui/app.slint`, `crates/zyme-hello/ui/hello.slint`, `components.md`
+
+## [488] #861 — Background & Themes: one Theme gallery (built-in + custom), Tint switch, three groups, fixed scale; Collage renamed Custom theme (2026-12-03)
+What: Background & Themes is three groups, THEME (a gallery of Original, Tight bevel and every custom theme as thumbnails, clicking one chooses it live; New, Edit, Duplicate, Delete, Show in Files; COLOUR, or TINT with an off-by-default switch), BACKGROUND and TRANSPARENCY, on shared control sizes with nothing under the scroll bar at 760 × 460. "Collage" is renamed custom theme throughout (`custom_theme.rs`, `global CustomTheme`, `ThemeLook.custom`, `"look": "custom"`, `"custom"`, `custom_made_with`), and themes live in `~/Themes` (PNGs and their `.zyme`s), which Files now lists among its places.
+Where: feature/475-collage-theme
+Choices:
+- `"custom"` already held the Custom colour, so that colour moved to `"own_colour"` (`Theme::own_colour`) to give `"custom"` to the theme's name as the Spec says; the colour swatch's label is now "Custom colour". No migration, as the ISO is rebuilt.
+- Tint is per theme and stored as presence in `custom_made_with`: on records the ground in use, off removes it, so every reader (apps, shell) keeps its "nothing recorded: shown as made" path unchanged.
+- Thumbnails are 112 × 70 (as many per row as fit, 3 at the default size), drawn on the UI thread by `zyme_app::custom_theme::thumbnail` at 4× and scaled down, cached in memory by sheet path, modified time and ground; built-ins are drawn in Slint (`LookPreview`). The poll now also watches each sheet's modified time.
+- Edit and Duplicate take the chosen custom theme (shipped ones too: Edit makes `~/Themes/<name>.zyme`, Duplicate copies into `~/Themes` and chooses the copy); Delete only one's own in `~/Themes`, confirmed inline ("Move <name> to the Trash?"), via the `trash` crate as Files does; a deleted chosen theme falls back to `sketch`.
+- Buttons in order New, Edit, Duplicate, Delete, Show in Files, under the gallery with no row label; group headers are `Label` + hairline as on Gallery, descriptions moved to wrapped text; the PICTURE path's fixed 360px became a stretch. The art-practice word "collage" (Impress, Deck, `collage.zyme` fixtures, docs) is untouched.
+Files: `crates/zyme-app/src/{custom_theme,look,theme,lib,testing}.rs`, `crates/zyme-app/ui/{theme,controls,canvas}.slint`, `crates/zyme-settings/src/{background_page,sheet,theme,tests}.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-settings/Cargo.toml`, `crates/zyme-shell/{src,ui}`, `crates/zyme-z/{src,ui,docs}`, `crates/zyme-files/src/main.rs`, `components.md`, `Cargo.lock`
+
+## [485] #858 — Z: new documents start with an off-white Paper layer over transparency; alpha shown and exported (2026-12-03)
+What: A new Z piece (New and the start) and the custom-theme template are a transparent canvas with one ordinary **Paper** layer (#F2F0EB, `Document::on_paper`); the canvas view shows a checkerboard wherever every layer is clear, and PNG export, layer export and `.zyme` keep alpha, so a button's erased corners draw clear in the collage look. Follow-up: Promise's alpha needs its own design (#336's picture in hand over a ground); it keeps white for now.
+Where: feature/475-collage-theme
+Choices:
+- The ground is the view's, not the piece's: `zyme_canvas::view::Ground` (`Checker` by default, `White`), set by `Canvas::on_ground` and carried through `clear`. The levels now hold premultiplied RGBA and each sample is laid on the ground under its screen pixel, so `White` shows exactly what the view showed before. Deck's studio, Promise and Impress set `White` explicitly; Lite only reads `.zyme`, so it's untouched.
+- Checkerboard: #E6E6E6 and #BFBFBF squares, 10 physical pixels, fixed to the view (they don't pan with the canvas), so neither grey reads as Paper.
+- An untouched Paper counts as an empty canvas (`Studio::blank`: Paper alone, unsaved false, never saved), so a `.zyme` opened onto a fresh Z still opens whole and the first picture still refits. Z's older tests start from `bare()` (Paper cleared) so they keep counting only their own layers.
+- `zyme-format` had no white base of its own; JPEG export still flattens onto white, since JPEG has no alpha. The collage cut and tint already kept alpha, and `ZNineSlice`/`ZKey` draw transparent under a picture; a test now pins it.
+- No version bumps; `components.md` unchanged (no status change).
+Files: `crates/zyme-format/src/lib.rs`, `crates/zyme-canvas/src/{view,piece,canvas,lib,reveal}.rs`, `crates/zyme-canvas/src/canvas/tests.rs`, `crates/zyme-z/src/{main,tests}.rs`, `crates/zyme-settings/src/{sheet,tests}.rs`, `crates/zyme-app/src/collage.rs`, `crates/zyme-deck/src/studio.rs`, `crates/zyme-promise/src/main.rs`, `crates/zyme-impress/src/bench.rs`, `apps/z.md`, `core/canvas.md`, `core/performance.md`
+
+## [484] #857 — Z and Promise: File ▸ Open recent, the last 10 .zyme files, shared (2026-12-03)
+What: File ▸ Open recent in Z and Promise lists the ten `.zyme` pieces opened or saved lately in either app, newest first, from one shared list (`zyme_io::recent`); gone pieces drop out as the menu bar opens, Clear list sits at the foot, and the item greys when empty.
+Where: feature/475-collage-theme
+Choices:
+- Stored in `<config>/zyme/recent.json` (`files`, absolute paths) beside `io.json` via `zyme_io::settings`, as [248]'s recent sizes live in `canvas.json`; only `.zyme` paths are kept. The submenu, its ids (`file.recent.N`, `file.recent-clear`) and the remember-on-save live in `studio_glue!` (`show_recent`, `recent_file`, `remember_opened`) so the two apps can't drift.
+- Z: an entry opens as Open image… does (whole onto an empty canvas, else a flattened layer). Promise has no Open, so an entry lands in hand flattened as `zyme-promise PICTURE` does, never reopened as the piece (`apps/promise.md`'s "no reopening" kept).
+- Opened means chosen: Open image…, Open recent and a launch on a file (`zyme-z`/`zyme-promise PICTURE`) remember the piece when chosen, before it's read; Import at random, drops and paste don't.
+- A clashing name gains its folder as "sunset.zyme — Pictures". No keyboard shortcut.
+- No version bumps (zyme-io stays 0.16.0, as [482] kept it).
+Files: `crates/zyme-io/src/{recent,lib}.rs`, `crates/zyme-canvas/src/glue.rs`, `crates/zyme-z/{src/main.rs,src/menus.rs,src/tests.rs,ui/app.slint}`, `crates/zyme-promise/{src/main.rs,src/menus.rs,ui/app.slint}`, `apps/z.md`, `apps/promise.md`, `components.md`
+
+## [483] #856 — Z: dragging in the Layers panel always reorders; scroll with the wheel or a draggable scrollbar (2026-12-03)
+What: Z's Layers list no longer pans on a press and drag (`interactive: false`; the wheel still scrolls), so a drag on a row is always the layer's. A scroll bar shows at its right while the stack is taller than the panel, and a carried layer held near the top or bottom scrolls the list, the landing line following.
+Where: feature/475-collage-theme
+Choices:
+- Shared: no scroll bar existed in `zyme-app` (only the shell's own in the start menu), so the bar is a new `ZScrollBar` in `@zyme/controls.slint`, the shell's Tight bevel bar generalised (4px square `ZChannel`, muted thumb, ink under the pointer or dragged, 24px least thumb), 8px wide to catch the press, over the rows' 8px right padding so the list keeps its width; it sits beside the Flickable, not in it. Z's panel isn't a shared list component, and Deck's lists have no row drag, so only Z changes.
+- Auto-scroll: a 16ms Timer runs while the pointer (as the row under it last reported through `can-drop`) is within one row pitch (46px) of an edge; the step is 2–20px a frame on a square curve of how deep into that zone it is. The Timer also sets `drag-to` from the pointer's content position, since no DragMove comes while the pointer holds still.
+- Leaving the list stops the scrolling (no row under the pointer, `drag-to` -1), as before.
+Files: `crates/zyme-app/ui/controls.slint`, `crates/zyme-z/ui/app.slint`, `crates/zyme-z/src/tests.rs`, `WORKLOG.md`
+
+## [487] #860 — Background & Themes once custom themes exist (2026-12-03)
+What: Rumination settled: one Theme gallery for built-in and custom themes, an opt-in Tint switch, three page groups with fixed scale, and Collage renamed Custom theme in UI and code.
+Where: spawned #861.
+Choices: tint off by default; New opens a blank template in Z; thumbnails drawn from the sheet.
+Files: none (issues only).
+
+## [482] #855 — Collage themes v2: one PNG sheet made in Z from a template, auto ink per element; drop the maker app and .zymetheme (2026-12-03)
+What: A Collage theme is one 1920 × 1200 PNG in `~/Zyme/Themes/` (or `/usr/share/zyme/themes/`), cut into 13 fixed elements (now with `app-ground`, `side-left`, `side-right`); every text-bearing element picks dark or light ink by WCAG contrast over its text band, washed only when under 3:1 or busy. Themes are made in Z from a template with a never-exported guide layer; `zyme-collage`, `.zymetheme` and `zip` are gone.
+Where: feature/475-collage-theme
+Choices:
+- Layout: [480]'s places kept, the window's three areas set inside the frame's middle (the only overlap). The template isn't a shipped file: Settings builds it from `zyme_app::collage::ELEMENTS` (`guides()`, a 5 × 7 bitmap font for the names) and saves `~/Zyme/theme-<UTC stamp>.zyme`, so it can't drift from the table. Edit finds `~/Zyme/<name>.zyme` by exact name, else makes it there from the PNG over the guides.
+- Guides: Z had no layer kind to skip, so `zyme-format` gains `guide` on a layer (left out when false); Z's Export as PNG and `zyme_format::export` drop guide layers. On a piece with guides Export as PNG opens the save dialog at `~/Zyme/Themes/<piece>.png` (the "choose elsewhere"), not the stamped output-folder write.
+- Ink, measured on the UI thread when the sheet is cut and tinted: busy is a band luminance standard deviation over 0.12; the wash is the other ink at 55% (tested at ≥ 3:1 over every pixel of the busy fixture), since `Theme.wash` (ink at 8%) can't carry text on a busy band; muted is the chosen ink at 70%. Panels and the app ground are washed whole, not per text. Ink and wash ride `AppWindow`'s slots in the image's two alignments.
+- App areas are opt-in, so nothing else changes: `AppWindow.collage-ground: true` draws `ZAppGround` (also a `CanvasView`'s pasteboard) and gives `Collage.app-ground-ink`, `ZSidePanel { side }` the panels; Settings (areas, pages) and Z (tool strip, top and options bars, pasteboard, inspector) adopt them, `ZMenuBar` titles and `ZSlider`'s `ink`/`muted` follow. Still on Tight bevel's own ground: Files, Look, Viz, Promise, Deck, Shotgun, Matte, Nodes, Orb, Write, Docs, Print, Terminal, Hello, Brush Designer, Impress, Lite, Upscaler.
+- `made_with` is `theme.collage_made_with[name]`, recorded when a theme or the Collage look is first chosen; with none, a sheet shows untinted. Kept the two `NoDisplay` test tweaks from [480] (comments no longer name Collage); `zyme-io` stays 0.16.0 so the VM's apt never sees it go back.
+Files: `crates/zyme-app/src/collage.rs`, `crates/zyme-app/ui/{theme,controls,canvas}.slint`, `crates/zyme-app/themes/{make-sketch.py,sketch.png,fixtures/busy.png}`, `crates/zyme-format/src/{lib,composite}.rs`, `crates/zyme-z/{src/main.rs,ui/app.slint,docs/z/index.md}`, `crates/zyme-settings/src/{sheet,background_page,theme,tests}.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-shell/{src,ui}/`, removed `crates/zyme-collage/`, `crates/zyme-io/src/zymetheme.rs`, `components.md`, `build/meta/zyme-desktop/DEBIAN/control`, `Cargo.lock`
+
+## [481] #853 — .zymetheme: share a collage theme as one file (export and import) (2026-12-03)
+What: A Collage theme travels as one `.zymetheme` zip (`zyme_io::zymetheme`, feature `theme`): Settings' COLLAGE row has Export… per theme and Import…; opening one in Files runs `zyme-collage --import FILE`, which unpacks it into `<data>/zyme/themes/<name>/` (` 2`, ` 3`… on a clash) and opens it.
+Where: feature/475-collage-theme
+Choices:
+- Zip crate `zip` 9 (MIT), default features off, deflate through flate2 only (both new to `Cargo.lock`: no zip crate was there); JSON deflated, PNGs stored. The archive is the folder as is, `recipe.zyme` being a bundle folder (manifest, preview, chunks), so nested paths inside the theme are allowed; hidden files and links are left out.
+- Export goes to Settings' output folder in `io.json` (slug `settings`, `~/Settings` at the default, joined the first time a theme is exported), named for the theme's folder, `-2`, `-3`… if taken (`zyme_io::unclaimed`, as every export). The notice under the page says where, or why not.
+- Import names the theme after the file's stem; a name is taken if any themes folder has it (a shipped `sketch` too). Checked whole before anything is written: a path out of the folder (`..`, absolute, backslash, `:`), any file but json/png/zyme or a hidden one, no `theme.json`, a name twice, or over 64 MB as the archive declares it and again as it's read; then unpacked into a hidden folder and renamed in.
+- File manager wiring, since `zyme-mimeapps.list` and Files' `opener` already type Zyme's own files: `application/x-zymetheme` by extension, default `zyme-collage.desktop` (`Exec=zyme-collage --import %f`, still `NoDisplay`).
+- The 64 MB check is tested with the limit as a parameter (`import_within`), not with 64 MB written.
+Files: `crates/zyme-io/src/zymetheme.rs` (new), `crates/zyme-io/{Cargo.toml,src/lib.rs}`, `crates/zyme-settings/{Cargo.toml,src/background_page.rs,src/tests.rs,ui/app.slint}`, `crates/zyme-collage/{Cargo.toml,zyme-collage.desktop,src/main.rs,src/tests.rs}`, `crates/zyme-filing/src/opener.rs`, `crates/zyme-session/zyme-mimeapps.list`, `components.md`, `Cargo.lock`
+
+## [480] #852 — Collage theme maker: a focused app, launched from Settings, to collage every element and bake (2026-12-03)
+What: `zyme-collage`, a NoDisplay app Settings opens (Collage theme…, or Edit on a theme): one mock-desktop sheet of every element's region with draggable inset guides, pictures dropped, From folder or Random pull as layers on Z's canvas (move, scale, turn, opacity, blend, Foundry's Arrange/Erase/Restore mask brush, raise/lower, undo); Bake writes the theme folder, `recipe.zyme`, and selects it.
+Where: feature/475-collage-theme
+Choices:
+- The sheet is a 960 × 600 desktop drawn at 2× (1920 × 1200), regions not overlapping, so a region's crop of the flattened sheet is its PNG as is; regions are outlined only (nothing dimmed), and clipping happens at the bake.
+- From folder lists `~/Zyme` (the input every app starts from, walked by `zyme_io::images` skipping outputs) as names, no thumbnails; Random pull deals 6 from Z's, Promise's and Deck's `io.json` outputs, scattered at random; pictures are fitted to 65% of 1280 × 800 as they land.
+- The recipe keeps each picture's pixels inside `recipe.zyme` (copied, not referenced); turns are baked into a layer's pixels by the canvas; the final pass rides as a hidden 1 × 1 layer named "final pass" whose adjustment is the pass; `theme.json`'s `"recipe"` is the string `"recipe.zyme"`. The pass isn't previewed live, only applied at the bake.
+- A theme with no recipe (`sketch`) reopens with each PNG nine-sliced onto its region; a bake writes to `<data>/zyme/themes/<slug>/` (lowercase, `-` joined), which shadows a shipped theme of the same name.
+- Settings polls once a second (theme area and installed list) and re-shows the page on a change; Collage theme… sits in the APPEARANCE row, Edit beside each installed theme; `zyme-collage` joins `zyme-desktop` (0.21.0).
+Files: `crates/zyme-collage/` (new), `crates/zyme-settings/src/{background_page,tests,keys}.rs`, `crates/zyme-docs/src/tests.rs` (start-menu scans skip `NoDisplay`), `crates/zyme-settings/ui/app.slint`, `build/meta/zyme-desktop/DEBIAN/control`, `components.md`, `Cargo.lock`
+
+## [479] #851 — Collage look: draw chrome from baked nine-sliced pictures, hue-shifted live by the ground (2026-12-03)
+What: A third look, Collage: Tight bevel whose frame, title bar, buttons, menus, panels, bars, start key and task cells are nine-sliced (`ZNineSlice`) from a theme's baked 2× PNGs, re-tinted in memory by the ground's Oklch hue and chroma; Settings offers it with the installed themes, and `sketch` ships.
+Where: feature/475-collage-theme
+Choices:
+- Apps get the pictures as they get the look: six hidden 0 × 0 images in `AppWindow` (picture, and insets in the four clip fields) that `zyme_app::collage::show` sets and the window copies into its `Collage` global; the shell sets its own `Collage` on every surface. One tinted set per process per theme and ground, on the UI thread (no worker).
+- Elements: `title-bar`, `frame`, `button`, `button-pressed` (pressed and the current/primary choice), `menu`, `panel` (flyouts and the start menu), `taskbar`, `start-key`, `task-cell`, `top-bar`; no hover variants. The look reaches `AppWindow` through its look touch area's `has-hover`; `bevel()` is true under Collage, so its title bars default on.
+- No theme named is `sketch`; a grey ground greys the pictures (chroma ratio 0), as the spec's ratio says. Debug builds also look in `crates/zyme-app/themes/`, so a `cargo run` finds `sketch` uninstalled.
+- `sketch` is generated by `crates/zyme-app/themes/make-sketch.py` (stdlib only, seeded): dark grained paper inside a wobbly pencil line, made with `#2b241c`; packaged by zyme-settings to `/usr/share/zyme/themes/sketch/`.
+- Under Collage the start menu's body is clear over the panel picture, menu and flyout lines are always washed, and buttons and title text get a `Theme.wash` lozenge behind them.
+Files: `crates/zyme-app/src/collage.rs`, `crates/zyme-app/ui/{theme,controls}.slint`, `crates/zyme-app/src/{look,theme,testing}.rs`, `crates/zyme-app/themes/`, `crates/zyme-settings/src/{theme,background_page,tests}.rs`, `crates/zyme-settings/ui/app.slint`, `crates/zyme-shell/ui/{bar-ground,bar,taskbar,start-menu,theme,desktop}.slint`, `crates/zyme-shell/src/{main,wallpaper,ui_tests}.rs`, `components.md`
+
+## [478] #850 — Theme: collage every UI element from pictures (2026-12-03)
+What: Rumination settled into a third look, Collage: chrome drawn from nine-sliced baked pictures, re-tinted live by the ground, plus a focused maker app launched from Settings.
+Where: spawned #851, #852, #853 (built on feature/475-collage-theme for testing).
+Choices: maker is its own app `zyme-collage`, not in the start menu; inks stay ground-derived; transparency and frost still apply; bakes at 2× and shared as one .zymetheme file.
+Files: none (issues only).
+
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
 ## [477] #867 — The desktop's icons Plain in both looks, the Files launcher a plain folder, and the installer's icon (4 December 2026)

@@ -1,28 +1,49 @@
-import { Theme, Metrics, TaskItem } from "theme.slint";
+import { Theme, Metrics, TaskItem, CustomTheme, CustomThemeSlice } from "theme.slint";
 import { BarGround } from "bar-ground.slint";
 import { ZKey } from "@zyme/controls.slint";
 import { ZIcon, ZIcons } from "@zyme/icons.slint";
 
 // ---- Original ([354]): origin/master's, unchanged but for the names. ----
+// A custom theme ([490]) is drawn on these: each picture fills the
+// element's own place, and its text takes the picture's ink. With no
+// picture (and under Original) the ink is Theme's, as it always was.
 
 // The Zyme logo, recoloured to ink. `colorize` tints it per state, so one
-// asset serves rest, hover and open.
+// asset serves rest, hover and open. Under a custom theme the start key's
+// picture fills the button, its ink washed over it while the menu is open.
 component OriginalStartButton inherits Rectangle {
     in property <bool> open;
     callback clicked;
     // A right-click, at the pointer in window coordinates.
     callback right-clicked(length, length);
 
+    property <bool> pictured: CustomTheme.shown(CustomTheme.start-key);
+
     width: Metrics.start;
     accessible-role: button;
     accessible-label: "Start";
-    background: root.open ? Theme.wash : transparent;
+    background: root.open && !root.pictured ? Theme.wash : transparent;
+
+    if root.pictured: ZKey {
+        picture: CustomTheme.start-key;
+        picture-down: CustomTheme.start-key;
+    }
+    if root.pictured && root.open: Rectangle { background: CustomTheme.start-key-ink.with-alpha(0.14); }
+    if CustomTheme.washed(CustomTheme.start-key): Rectangle {
+        width: 30px;
+        height: 28px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.corner;
+        background: CustomTheme.start-key-wash;
+    }
 
     Image {
         width: 24px;
         height: 24px;
         source: @image-url("assets/logo.png");
-        colorize: root.open || touch.has-hover ? Theme.ink : Theme.muted;
+        colorize: root.open || touch.has-hover ? CustomTheme.start-key-ink
+            : root.pictured ? CustomTheme.start-key-ink.with-alpha(0.7) : Theme.muted;
     }
 
     touch := TouchArea {
@@ -41,7 +62,9 @@ component OriginalStartButton inherits Rectangle {
 // short one, muted, while it has a window here, the cell's whole width in
 // ink while that window has focus, none for a pin with no window. Hover
 // takes the line to 100%; the taskbar shows the window's title (or the
-// app's name) above the cell. No lift, no magnification.
+// app's name) above the cell. No lift, no magnification. Under a custom
+// theme a cell with a window is the task cell's picture; a bare pin sits
+// on the taskbar's, in its ink.
 component OriginalTaskCell inherits Rectangle {
     in property <TaskItem> item;
     callback clicked;
@@ -49,13 +72,30 @@ component OriginalTaskCell inherits Rectangle {
     // The pointer came onto the cell (true) or left it.
     callback hovered(bool);
 
+    property <CustomThemeSlice> slice: root.item.open ? CustomTheme.task-cell : CustomTheme.taskbar;
+    property <color> ink: CustomTheme.ink(root.slice);
+    property <color> muted: CustomTheme.muted(root.slice);
+
     accessible-role: button;
     accessible-label: root.item.app.name;
     accessible-description: (root.item.app.pinned ? "Pinned" : "Not pinned") + (root.item.focused ? ", focused" : root.item.open ? ", open" : ", closed");
     accessible-action-default => { root.clicked(); }
     border-width: Theme.hairline;
-    border-color: touch.has-hover ? Theme.ink : transparent;
+    border-color: touch.has-hover ? root.ink : transparent;
     animate border-color { duration: Theme.border-motion; }
+
+    if root.item.open && CustomTheme.shown(CustomTheme.task-cell): ZKey {
+        picture: CustomTheme.task-cell;
+        picture-down: CustomTheme.task-cell;
+    }
+    if CustomTheme.washed(root.slice): Rectangle {
+        width: 26px;
+        height: 24px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.corner;
+        background: CustomTheme.wash(root.slice);
+    }
 
     // The app's Plain icon at 20px (4 December 2026), or its glyph where it
     // has none.
@@ -63,14 +103,14 @@ component OriginalTaskCell inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         name: root.item.app.icon;
-        ink: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
+        ink: root.item.focused || touch.has-hover ? root.ink : root.muted;
     }
     if !ZIcons.known(root.item.app.icon): Text {
         text: root.item.app.glyph;
         font-family: Theme.mono;
         font-size: Theme.text-md;
         font-weight: 500;
-        color: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
+        color: root.item.focused || touch.has-hover ? root.ink : root.muted;
     }
 
     if root.item.open: Rectangle {
@@ -78,7 +118,7 @@ component OriginalTaskCell inherits Rectangle {
         y: parent.height - self.height;
         width: root.item.focused ? parent.width : Metrics.open-mark;
         height: Theme.rule;
-        background: root.item.focused || touch.has-hover ? Theme.ink : Theme.muted;
+        background: root.item.focused || touch.has-hover ? root.ink : root.muted;
     }
 
     touch := TouchArea {
@@ -93,12 +133,15 @@ component OriginalTaskCell inherits Rectangle {
 }
 
 // An end of a taskbar that scrolls: steps the cells a screenful that way,
-// faded where there's nothing more.
+// faded where there's nothing more. Under a custom theme, on the button's
+// picture, as Tight bevel's arrow is a key.
 component OriginalScrollArrow inherits Rectangle {
     in property <string> text;
     in property <string> label;
     in property <bool> more;
     callback clicked;
+
+    property <bool> pictured: CustomTheme.shown(CustomTheme.button);
 
     width: Metrics.task-arrow;
     accessible-role: button;
@@ -106,12 +149,14 @@ component OriginalScrollArrow inherits Rectangle {
     accessible-enabled: root.more;
     accessible-action-default => { root.clicked(); }
 
+    if root.pictured: ZKey { }
     Text {
         text: root.text;
         font-family: Theme.mono;
         font-size: Theme.text-md;
         // Opaque over a see-through ground, as the bar's other faded marks.
-        color: !root.more ? Theme.muted.mix(Theme.ground, 0.4) : touch.has-hover ? Theme.ink : Theme.muted;
+        color: root.pictured ? (root.more ? CustomTheme.button-ink : CustomTheme.button-muted.with-alpha(0.4))
+            : !root.more ? Theme.muted.mix(Theme.ground, 0.4) : touch.has-hover ? Theme.ink : Theme.muted;
     }
 
     touch := TouchArea {
@@ -176,7 +221,10 @@ component OriginalTaskbar inherits Rectangle {
     BarGround {
         ground-opacity: root.ground-opacity;
         frost: root.frost;
+        picture: CustomTheme.taskbar;
     }
+    // A custom theme's taskbar too busy for its ink alone: washed whole.
+    if CustomTheme.washed(CustomTheme.taskbar): Rectangle { background: CustomTheme.taskbar-wash; }
 
     // `Theme.line` laid on the solid ground: opaque, as it reads on a
     // solid bar.
@@ -312,10 +360,22 @@ component StartButton inherits Rectangle {
 
     if !root.open: ZKey {
         top: touch.has-hover ? Theme.key-high : Theme.key-top;
+        picture: CustomTheme.start-key;
+        picture-down: CustomTheme.start-key;
     }
     if root.open: Rectangle {
         border-radius: Theme.corner;
-        background: Theme.ink;
+        background: CustomTheme.start-key-ink;
+    }
+    // The custom theme's ([482]): a wash behind the logo only where the key's
+    // picture is too busy for its ink alone.
+    if !root.open && CustomTheme.washed(CustomTheme.start-key): Rectangle {
+        width: Metrics.logo + 6px;
+        height: Metrics.logo + 4px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.corner;
+        background: CustomTheme.start-key-wash;
     }
 
     ZIcon {
@@ -323,7 +383,7 @@ component StartButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: Metrics.logo;
         name: "logo";
-        ink: root.open ? Theme.ground : Theme.ink;
+        ink: root.open ? Theme.ground : CustomTheme.start-key-ink;
     }
 
     touch := TouchArea {
@@ -353,7 +413,11 @@ component TaskCell inherits Rectangle {
     // What the icon's cut-outs sit on: the key's middle, or the metal's.
     property <color> under: root.item.focused ? Theme.key-high.mix(Theme.key-bottom, 0.5)
         : root.item.open ? Theme.key-top.mix(Theme.key-bottom, 0.5) : Theme.metal-middle;
-    property <color> mark: root.item.open || touch.has-hover ? Theme.ink : Theme.ink.mix(root.under, Metrics.pin-ink);
+    // The ink: under a custom theme ([482]) the cell's picture's own, or the
+    // taskbar's for a bare pin, which sits on the bar.
+    property <CustomThemeSlice> slice: root.item.open ? CustomTheme.task-cell : CustomTheme.taskbar;
+    property <color> ink: CustomTheme.ink(root.slice);
+    property <color> mark: root.item.open || touch.has-hover ? root.ink : root.ink.mix(root.under, Metrics.pin-ink);
 
     accessible-role: button;
     accessible-label: root.item.app.name;
@@ -363,6 +427,24 @@ component TaskCell inherits Rectangle {
     if root.item.open: ZKey {
         top: root.item.focused ? Theme.key-high : Theme.key-top;
         edge: root.item.focused ? Theme.ink : Theme.outline;
+        picture: CustomTheme.task-cell;
+        picture-down: CustomTheme.task-cell;
+    }
+    // The custom theme's ([479]): the focused cell ringed in its ink over its
+    // picture, and a wash behind the icon or the two letters only where
+    // the picture is too busy for the ink alone ([482]).
+    if root.item.focused && CustomTheme.shown(CustomTheme.task-cell): Rectangle {
+        border-radius: Theme.corner;
+        border-width: Theme.hairline;
+        border-color: CustomTheme.task-cell-ink;
+    }
+    if CustomTheme.washed(root.slice): Rectangle {
+        width: 26px;
+        height: 24px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.corner;
+        background: CustomTheme.wash(root.slice);
     }
     if !root.item.open && touch.has-hover: Rectangle {
         border-radius: Theme.corner;
@@ -421,7 +503,8 @@ component ScrollArrow inherits Rectangle {
         text: root.text;
         font-family: Theme.mono;
         font-size: Theme.text-md;
-        color: root.more ? Theme.ink : Theme.muted.mix(Theme.key-bottom, 0.4);
+        color: CustomTheme.shown(CustomTheme.button) ? (root.more ? CustomTheme.button-ink : CustomTheme.button-muted.with-alpha(0.4))
+            : root.more ? Theme.ink : Theme.muted.mix(Theme.key-bottom, 0.4);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -492,6 +575,7 @@ component BevelTaskbar inherits Rectangle {
     BarGround {
         ground-opacity: root.ground-opacity;
         frost: root.frost;
+        picture: CustomTheme.taskbar;
     }
 
     // The edges: the outline along the top, the lit edge under it.

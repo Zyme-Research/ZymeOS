@@ -7,7 +7,7 @@
 // follows a change at once; an app names neither. Every shade is
 // `Theme`'s, derived from the ground. Apps import them as
 // "@zyme/controls.slint".
-import { Theme } from "theme.slint";
+import { Theme, CustomTheme, CustomThemeSlice, ZNineSlice } from "theme.slint";
 import { KeyRow } from "canvas.slint";
 import { ZIcon, ZIcons } from "icons.slint";
 
@@ -28,6 +28,50 @@ export component ZChannel inherits Rectangle {
         background: Theme.inset;
     }
     @children
+}
+
+// A list's scroll bar ([483]), set beside a Flickable rather than in it so
+// a drag on it isn't taken for the list's own: a 4px channel at the right
+// of the bar's width and a thumb as long as the share of the list that
+// shows, muted, `ink` under the pointer or while dragged. Bind
+// `content-y` both ways to the Flickable's and `content-height` to its
+// `content-height`; show it only while the list is taller than the bar
+// (`content-height > height`). The whole width takes the press, so a
+// narrow channel is still easy to catch. Shell's start menu draws its own
+// ([354]).
+export component ZScrollBar inherits Rectangle {
+    in-out property <length> content-y;
+    in property <length> content-height;
+    in property <color> ink: Theme.ink;
+    in property <color> muted: Theme.muted;
+    property <length> thumb: max(24px, root.height * root.height / max(1px, root.content-height));
+    property <length> travel: max(1px, root.content-height - root.height);
+    property <length> pressed-at;
+    width: 8px;
+
+    ZChannel {
+        x: parent.width - 4px;
+        width: 4px;
+        border-radius: 0;
+    }
+    Rectangle {
+        x: parent.width - 4px;
+        y: (root.height - root.thumb) * max(0, min(1, -root.content-y / root.travel));
+        width: 4px;
+        height: root.thumb;
+        background: drag.pressed || drag.has-hover ? root.ink : root.muted;
+    }
+    drag := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pressed-at = root.content-y;
+            }
+        }
+        moved => {
+            root.content-y = max(-root.travel, min(0px, root.pressed-at
+                - (self.mouse-y - self.pressed-y) * root.travel / max(1px, root.height - root.thumb)));
+        }
+    }
 }
 
 // A section header ([336]): under Tight bevel its name in 9px mono caps,
@@ -74,24 +118,36 @@ export component ZSectionHeader inherits Rectangle {
 // bottom shade, a 1px lit top edge, a 1px outline and a 3px corner
 // (`radius`; the shell's workspace cells take 2px, [352]). Buttons are
 // one; the shell's taskbar cells, start key and foot keys are too.
+//
+// Under a custom theme ([479]) it's its picture instead, nine-sliced: `picture`
+// (a button's, unless the shell names its own), `picture-down` while
+// `down` (pressed, or the current choice).
 export component ZKey inherits Rectangle {
     in property <color> top: Theme.key-top;
     in property <color> bottom: Theme.key-bottom;
     in property <color> edge: Theme.outline;
     in property <bool> lit: true;
     in property <length> radius: Theme.corner;
+    in property <CustomThemeSlice> picture: CustomTheme.button;
+    in property <CustomThemeSlice> picture-down: CustomTheme.button-pressed;
+    in property <bool> down;
+
+    property <bool> pictured: CustomTheme.shown(root.picture);
 
     border-radius: root.radius;
-    background: @linear-gradient(180deg, root.top 0%, root.bottom 100%);
+    background: root.pictured ? transparent : @linear-gradient(180deg, root.top 0%, root.bottom 100%);
 
-    if root.lit: Rectangle {
+    if root.pictured: ZNineSlice {
+        slice: root.down && CustomTheme.shown(root.picture-down) ? root.picture-down : root.picture;
+    }
+    if root.lit && !root.pictured: Rectangle {
         x: root.radius;
         y: Theme.hairline;
         width: max(0, parent.width - 2 * root.radius);
         height: Theme.hairline;
         background: Theme.lit;
     }
-    Rectangle {
+    if !root.pictured: Rectangle {
         border-radius: root.radius;
         border-width: Theme.hairline;
         border-color: root.edge;
@@ -105,7 +161,8 @@ export component ZKey inherits Rectangle {
 // mono caps, ink; `active` is a brighter key ringed in ink; `primary` is
 // the one action a window or sheet leads with: solid ink, dark text. The
 // key stands 22px tall in the 30px a button takes, so a row of them sits
-// as it always did.
+// as it always did. Under a custom theme ([490]) it's Original's button,
+// its picture filling it in place of the hairline and the wash.
 export component ZButton inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -122,29 +179,47 @@ export component ZButton inherits Rectangle {
 
     // Original's ring and wash, on the button itself.
     property <bool> chosen: root.active || root.primary;
+    // The custom theme's picture ([479]): the primary one is a key too, pressed.
+    property <bool> pictured: CustomTheme.shown(CustomTheme.button);
 
     height: Theme.control;
     min-width: label.preferred-width + 20px;
-    border-width: Theme.bevel ? 0 : Theme.hairline;
-    border-color: Theme.bevel ? transparent : root.chosen ? Theme.ink : Theme.line;
-    background: !Theme.bevel && (root.chosen || root.lifted) ? Theme.wash : transparent;
+    border-width: Theme.bevel || root.pictured ? 0 : Theme.hairline;
+    border-color: Theme.bevel || root.pictured ? transparent : root.chosen ? Theme.ink : Theme.line;
+    background: !Theme.bevel && !root.pictured && (root.chosen || root.lifted) ? Theme.wash : transparent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
 
-    if Theme.bevel && root.primary: Rectangle {
+    if Theme.bevel && root.primary && !root.pictured: Rectangle {
         y: root.inset;
         height: root.height - 2 * root.inset;
         border-radius: Theme.corner;
         background: root.enabled ? Theme.ink : Theme.muted;
         opacity: root.lifted ? 0.9 : 1;
     }
-    if Theme.bevel && !root.primary: ZKey {
+    if Theme.bevel && (!root.primary || root.pictured): ZKey {
         y: root.inset;
         height: root.height - 2 * root.inset;
         top: root.active || root.lifted ? Theme.key-high : Theme.key-top;
         edge: root.active ? Theme.ink : Theme.outline;
+        down: root.down;
+    }
+    // Original's button under a custom theme: the picture fills it.
+    if !Theme.bevel && root.pictured: ZKey { down: root.down; }
+    // The custom theme's label ([482]): in the ink its picture's own (the pressed
+    // picture's while it's down), a wash behind it only where the picture
+    // is too busy for the ink alone, and a breath of ink under the pointer.
+    property <bool> down: root.chosen || touch.pressed;
+    property <CustomThemeSlice> face: root.down && CustomTheme.shown(CustomTheme.button-pressed) ? CustomTheme.button-pressed : CustomTheme.button;
+    if root.pictured && (CustomTheme.washed(root.face) || root.lifted): Rectangle {
+        width: min(root.width - 8px, label.preferred-width + 12px);
+        height: min(16px, root.height - 2 * root.inset);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.corner;
+        background: CustomTheme.washed(root.face) ? CustomTheme.wash(root.face) : CustomTheme.ink(root.face).with-alpha(0.14);
     }
 
     label := Text {
@@ -152,7 +227,9 @@ export component ZButton inherits Rectangle {
         font-family: Theme.mono;
         font-size: Theme.bevel ? 10px : Theme.text-sm;
         letter-spacing: Theme.bevel ? 1px : 0;
-        color: Theme.bevel && root.primary ? Theme.channel : root.enabled ? Theme.ink : Theme.muted;
+        color: Theme.bevel && root.primary && !root.pictured ? Theme.channel
+            : root.pictured ? (root.enabled ? CustomTheme.ink(root.face) : CustomTheme.muted(root.face))
+            : root.enabled ? Theme.ink : Theme.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
         accessible-role: none;
@@ -238,6 +315,10 @@ export component ZSlider inherits Rectangle {
     // track ([400]: a brush's Size, 6–500, at 2 puts 6–100 in its first
     // 44% and 6–300 in its first 77%; linear, 6–100 would be a fifth).
     in property <float> curve: 1;
+    // The label's and the value's inks: an app's side panel's under
+    // A custom theme ([482]); the track keeps the theme's.
+    in property <color> ink: Theme.ink;
+    in property <color> muted: Theme.muted;
     callback changed(float);
     // The track let go after a press: a drag (or a click) is over.
     callback released();
@@ -270,7 +351,7 @@ export component ZSlider inherits Rectangle {
             width: root.label-width;
             text: root.label;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: root.muted;
             vertical-alignment: center;
         }
 
@@ -328,7 +409,7 @@ export component ZSlider inherits Rectangle {
             text: root.integer ? round(root.value) : root.value.to-fixed(2);
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: root.ink;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -761,11 +842,13 @@ component MenuLine inherits Rectangle {
     min-width: line.preferred-width;
     height: root.separator ? 9px : root.row-height;
     // Highlighted: washed under Original; a 1px ink outline, never a
-    // fill, under Tight bevel ([336]).
-    background: root.highlighted && !Theme.bevel ? Theme.wash : transparent;
+    // fill, under Tight bevel ([336]). the custom theme's lines take the menu's own
+    // ink, washed only where its picture is too busy for it ([482]).
+    background: root.highlighted && !Theme.bevel ? Theme.wash
+        : CustomTheme.washed(CustomTheme.menu) && !root.separator ? CustomTheme.menu-wash : transparent;
     border-radius: Theme.corner;
     border-width: root.highlighted && Theme.bevel ? Theme.hairline : 0;
-    border-color: Theme.ink;
+    border-color: CustomTheme.menu-ink;
 
     line := HorizontalLayout {
         padding-left: 10px;
@@ -776,20 +859,20 @@ component MenuLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.separator ? "" : root.label;
             font-size: Theme.text-sm;
-            color: root.enabled ? Theme.ink : Theme.muted;
+            color: root.enabled ? CustomTheme.menu-ink : CustomTheme.menu-muted;
             vertical-alignment: center;
         }
         if root.checked && !root.separator: Text {
             text: "✓";
             font-size: Theme.text-sm;
-            color: root.enabled ? Theme.ink : Theme.muted;
+            color: root.enabled ? CustomTheme.menu-ink : CustomTheme.menu-muted;
             vertical-alignment: center;
         }
         Text {
             text: root.separator ? "" : root.opens ? "▸" : root.shortcut;
             font-family: Theme.mono;
             font-size: root.opens ? Theme.text-sm : Theme.text-xs;
-            color: root.opens && root.enabled ? Theme.ink : Theme.muted;
+            color: root.opens && root.enabled ? CustomTheme.menu-ink : CustomTheme.menu-muted;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -843,6 +926,9 @@ component MenuPanel inherits Rectangle {
     border-radius: Theme.corner;
     drop-shadow-blur: 16px;
     drop-shadow-color: Theme.scrim;
+
+    // The custom theme's menu picture ([479]), over the ground.
+    if CustomTheme.shown(CustomTheme.menu): ZNineSlice { slice: CustomTheme.menu; }
 
     // Presses on the panel itself (padding, separators) stay here.
     TouchArea { }
@@ -903,6 +989,8 @@ component MenuPanel inherits Rectangle {
                 border-radius: Theme.corner;
                 drop-shadow-blur: 16px;
                 drop-shadow-color: Theme.scrim;
+
+                if CustomTheme.shown(CustomTheme.menu): ZNineSlice { slice: CustomTheme.menu; }
 
                 TouchArea { }
 
@@ -1233,7 +1321,7 @@ export component ZMenuBar inherits Rectangle {
             background: !Theme.bevel && (index == root.open-menu || touch.has-hover) ? Theme.wash : transparent;
             border-radius: Theme.corner;
             border-width: Theme.bevel && (index == root.open-menu || touch.has-hover) ? Theme.hairline : 0;
-            border-color: index == root.open-menu ? Theme.ink : Theme.line;
+            border-color: index == root.open-menu ? CustomTheme.app-ground-ink : Theme.line;
             accessible-role: button;
             accessible-label: menu.title;
             accessible-expandable: true;
@@ -1242,11 +1330,12 @@ export component ZMenuBar inherits Rectangle {
                 if index == root.open-menu { root.close(); } else { root.open-by-keys(index); }
             }
 
+            // On the window's ground: the custom theme's app ground's ink ([482]).
             title := Text {
                 text: menu.title;
                 font-family: Theme.mono;
                 font-size: Theme.text-sm;
-                color: Theme.ink;
+                color: CustomTheme.app-ground-ink;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -1311,10 +1400,12 @@ component FlyoutLine inherits Rectangle {
 
     min-width: line.preferred-width;
     height: 30px;
-    background: root.highlighted && !Theme.bevel ? Theme.wash : transparent;
+    // The custom theme's lines take the panel's own ink, washed only where its
+    // picture is too busy for it ([482]).
+    background: root.highlighted && !Theme.bevel ? Theme.wash : CustomTheme.washed(CustomTheme.panel) ? CustomTheme.panel-wash : transparent;
     border-radius: Theme.corner;
     border-width: root.highlighted && Theme.bevel ? Theme.hairline : 0;
-    border-color: Theme.ink;
+    border-color: CustomTheme.panel-ink;
     accessible-role: button;
     accessible-label: root.item.name;
     accessible-action-default => { root.clicked(); }
@@ -1324,7 +1415,7 @@ component FlyoutLine inherits Rectangle {
         x: 0;
         width: Theme.rule;
         height: parent.height;
-        background: Theme.ink;
+        background: CustomTheme.panel-ink;
     }
 
     line := HorizontalLayout {
@@ -1341,7 +1432,7 @@ component FlyoutLine inherits Rectangle {
                 viewbox-width: 16;
                 viewbox-height: 16;
                 commands: root.item.glyph;
-                stroke: Theme.ink;
+                stroke: CustomTheme.panel-ink;
                 stroke-width: 1px;
             }
         }
@@ -1349,14 +1440,14 @@ component FlyoutLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.item.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.panel-ink;
             vertical-alignment: center;
         }
         Text {
             text: root.item.key;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.panel-muted;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -1459,6 +1550,9 @@ export component ZFlyout inherits Rectangle {
             border-radius: Theme.corner;
             drop-shadow-blur: 16px;
             drop-shadow-color: Theme.scrim;
+
+            // The custom theme's panel picture ([479]), over the ground.
+            if CustomTheme.shown(CustomTheme.panel): ZNineSlice { slice: CustomTheme.panel; }
 
             // Presses on the panel itself stay here.
             TouchArea { }

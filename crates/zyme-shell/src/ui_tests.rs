@@ -2386,8 +2386,8 @@ mod pinning {
 }
 
 /// Renders the shell on Qt ([352], [354], `QT_QPA_PLATFORM=offscreen`) in
-/// both looks to `$ZYME_SHELL_SHOT-<look>-<name>.png` (`original`,
-/// `bevel`), to look at against the Tight bevel's "04 Shell" board
+/// every look to `$ZYME_SHELL_SHOT-<look>-<name>.png` (`original`,
+/// `bevel`, `custom` with the test sheet `zyme_app::testing::fixture_sheet`), to look at against the Tight bevel's "04 Shell" board
 /// (`core/tight-bevel.md` §3.5) and to set Original's beside master's: the
 /// bars with every kind of cell and a hovered pin (`closed`), the start
 /// menu with a picked row and a hovered one (`open`), the keyboard's last
@@ -2399,7 +2399,9 @@ mod pinning {
 fn the_shell_rendered() {
     let Ok(prefix) = std::env::var("ZYME_SHELL_SHOT") else { return };
     zyme_app::init("zyme-shell").expect("Qt");
-    for (look, name) in [(ThemeLook::Original, "original"), (ThemeLook::TightBevel, "bevel")] {
+    for (look, name) in
+        [(ThemeLook::Original, "original"), (ThemeLook::TightBevel, "bevel"), (ThemeLook::Custom, "custom")]
+    {
         render_shell(&format!("{prefix}-{name}"), look);
     }
 }
@@ -2409,6 +2411,13 @@ fn the_shell_rendered() {
 fn render_shell(prefix: &str, look: ThemeLook) {
     let ui = Desktop::new().expect("the desktop");
     ui.global::<Theme>().set_look(look);
+    if look == ThemeLook::Custom {
+        let ground = ui.global::<Theme>().get_ground();
+        crate::show_custom_theme(
+            &ui.global::<crate::CustomTheme>(),
+            Some(&zyme_app::custom_theme::cut(&zyme_app::testing::fixture_sheet(), ground, ground)),
+        );
+    }
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     let state = ui.global::<ShellState>();
     let with = |id: &str, name: &str, icon: &str| AppEntry { icon: icon.into(), ..app(id, name, "") };
@@ -2470,10 +2479,11 @@ fn render_shell(prefix: &str, look: ThemeLook) {
         .expect("png");
     };
     // The fourth cell's middle, the taskbar's, and the menu's gap above it:
-    // Original's 44px cells after the 52px button, Tight bevel's 38px keys
-    // 3px apart after the start key and the rule.
+    // Original's 44px cells after the 52px button (a custom theme's too,
+    // [490]), Tight bevel's 38px keys 3px apart after the start key and the
+    // rule.
     let (write_x, taskbar, gap) = match look {
-        ThemeLook::Original => (52.0 + 3.0 * 44.0 + 22.0, 44.0, 0.0),
+        ThemeLook::Original | ThemeLook::Custom => (52.0 + 3.0 * 44.0 + 22.0, 44.0, 0.0),
         ThemeLook::TightBevel => (63.0 + 3.0 * 41.0 + 19.0, TASKBAR, 4.0),
     };
 
@@ -2626,4 +2636,41 @@ fn ctrl_slash_toggles_the_keys_sheet_in_the_window() {
     send(&ui, WindowEvent::KeyPressed { text: Key::Escape.into() });
     send(&ui, WindowEvent::KeyReleased { text: Key::Escape.into() });
     assert_eq!(*asked.borrow(), [true, false, false], "and Esc");
+}
+
+/// A custom theme ([479]): the bars take Original's heights ([490]), and every
+/// surface's `CustomTheme` takes a theme's pictures (the test sheet's, [489]),
+/// or none again.
+#[test]
+fn custom_theme_bars_measure_as_original_and_take_the_pictures() {
+    i_slint_backend_testing::init_no_event_loop();
+    let bar = BarPanel::new().expect("the top bar");
+    let taskbar = TaskbarPanel::new().expect("the taskbar");
+    let blue = slint::Color::from_rgb_u8(0x00, 0x47, 0xab);
+    let pictures =
+        zyme_app::custom_theme::cut(&zyme_app::testing::fixture_sheet(), zyme_app::testing::FIXTURE_GROUND, blue);
+    assert!(!pictures.is_empty(), "the test sheet's");
+    for theme in [bar.global::<Theme>(), taskbar.global()] {
+        theme.set_look(ThemeLook::Custom);
+    }
+    crate::show_custom_theme(&bar.global::<crate::CustomTheme>(), Some(&pictures));
+    crate::show_custom_theme(&taskbar.global::<crate::CustomTheme>(), Some(&pictures));
+    let original = |theme: Theme<'_>| theme.set_look(ThemeLook::Original);
+    let (custom_bar, custom_taskbar) = (bar.get_surface_height(), taskbar.get_surface_height());
+    original(bar.global());
+    original(taskbar.global());
+    assert_eq!((custom_bar, custom_taskbar), (bar.get_surface_height(), taskbar.get_surface_height()), "Original's");
+    assert_eq!(custom_bar, 44.0);
+    for theme in [bar.global::<Theme>(), taskbar.global()] {
+        theme.set_look(ThemeLook::Custom);
+    }
+    let custom_theme = taskbar.global::<crate::CustomTheme>();
+    for slice in [custom_theme.get_taskbar(), custom_theme.get_start_key(), custom_theme.get_task_cell()] {
+        assert!(slice.image.size().width > 0 && slice.top > 0, "a picture with its insets");
+        assert!(slice.light && !slice.wash, "the test sheet's dark paper takes the light ink, unwashed ([482])");
+    }
+    assert_eq!(custom_theme.get_task_cell_ink(), slint::Color::from_rgb_u8(0xe9, 0xe9, 0xe3));
+    assert!(bar.global::<crate::CustomTheme>().get_top_bar().image.size().width > 0);
+    crate::show_custom_theme(&custom_theme, None);
+    assert_eq!(custom_theme.get_taskbar().image.size().width, 0, "none: drawn as Original");
 }

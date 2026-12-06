@@ -50,6 +50,14 @@ pub const VERSION: u32 = 1;
 /// A bundle's file extension.
 pub const EXTENSION: &str = "zyme";
 
+/// The Paper layer's name ([485]): the one layer a new Z document starts
+/// with, over a transparent canvas.
+pub const PAPER: &str = "Paper";
+
+/// The Paper layer's colour, #F2F0EB: a slightly warm off-white, so Hue,
+/// Saturation and Lightness can move it either way.
+pub const PAPER_COLOUR: [u8; 4] = [0xF2, 0xF0, 0xEB, 0xFF];
+
 const MANIFEST: &str = "manifest.json";
 /// The flattened piece every save writes beside the manifest: 8-bit RGBA
 /// PNG, sRGB, straight alpha, for whatever wants a look without decoding
@@ -130,6 +138,12 @@ pub struct LayerProps {
     /// entry, left out when it changes nothing.
     #[serde(default, skip_serializing_if = "Transform::is_identity")]
     pub transform: Transform,
+    /// A guide ([482]): shown while working, as any layer, and never in
+    /// what's exported (Z leaves it out of Export as PNG). the custom theme's
+    /// template outlines each element's place on one. A `guide` entry,
+    /// left out when false; a reader that doesn't know it shows the layer.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guide: bool,
 }
 
 impl LayerProps {
@@ -452,6 +466,25 @@ fn opaque() -> f32 {
 
 fn shown() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+impl Document {
+    /// The document without its guides ([482]): what an export flattens.
+    pub fn without_guides(&self) -> Document {
+        let mut doc = self.clone();
+        doc.layers.retain(|layer| !layer.props.guide);
+        doc
+    }
+
+    /// Whether any layer is a guide: a Custom theme's sheet, made from its
+    /// template.
+    pub fn has_guides(&self) -> bool {
+        self.layers.iter().any(|layer| layer.props.guide)
+    }
 }
 
 fn white() -> u8 {
@@ -797,8 +830,16 @@ impl Layer {
             adjust: Adjust::default(),
             filter: Filter::NONE,
             transform: Transform::IDENTITY,
+            guide: false,
         };
         Layer { props, mask: None, pixels, chunk: None, adjusted: Adjusted::None, effect: None }
+    }
+
+    /// The Paper layer ([485]): solid `PAPER_COLOUR`, `width` × `height`,
+    /// an ordinary layer in every way (hidden, erased or deleted, the
+    /// canvas's own transparency shows).
+    pub fn paper(width: u32, height: u32) -> Self {
+        Layer::new(PAPER, RgbaImage::from_pixel(width, height, image::Rgba(PAPER_COLOUR)))
     }
 
     /// A new adjustment layer ([132]) on a canvas `width` × `height`: its
@@ -979,6 +1020,14 @@ impl Document {
     /// An empty, transparent canvas.
     pub fn new(width: u32, height: u32) -> Self {
         Document { width, height, derived_from: None, board: None, layers: Vec::new() }
+    }
+
+    /// A new document as Z starts one ([485]): a transparent canvas with
+    /// the Paper layer (`Layer::paper`) at the bottom.
+    pub fn on_paper(width: u32, height: u32) -> Self {
+        let mut doc = Document::new(width, height);
+        doc.layers.push(Layer::paper(width, height));
+        doc
     }
 }
 
@@ -1427,6 +1476,27 @@ mod tests {
         assert_eq!(load(&scratch.bundle()).expect("load"), doc);
     }
 
+    /// A guide ([482]) is saved as one, written only when it is, and left
+    /// out of what an export flattens.
+    #[test]
+    fn a_guide_round_trips_and_is_left_out_without_guides() {
+        let scratch = Scratch::new("guide");
+        let mut doc = two_layers();
+        assert!(!doc.has_guides());
+        let mut guides = Layer::new("guides", solid(4, 3, [255, 0, 128, 255]));
+        guides.props.guide = true;
+        doc.layers.push(guides);
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let manifest = fs::read_to_string(scratch.bundle().join(MANIFEST)).expect("manifest");
+        assert_eq!(manifest.matches("\"guide\"").count(), 1, "written for the guide alone");
+        let read = load(&scratch.bundle()).expect("load");
+        assert_eq!(read, doc);
+        assert!(read.has_guides());
+        let plain = read.without_guides();
+        assert_eq!(plain.layers.len(), 2);
+        assert_eq!(flatten(&plain), flatten(&two_layers()));
+    }
+
     #[test]
     fn a_board_s_look_round_trips_and_its_mark_is_kept_when_unset() {
         let scratch = Scratch::new("board-look");
@@ -1743,6 +1813,27 @@ mod tests {
         let pixel = *image::open(&path).expect("read jpeg").to_rgb8().get_pixel(4, 4);
         assert!(pixel.0.iter().all(|&c| c > 250), "{pixel:?}");
         assert!(matches!(export(&doc, &scratch.0.join("out.bmp")), Err(Error::Unsupported(_))));
+    }
+
+    /// [485]: a new document is Paper over transparency. Where Paper is
+    /// erased the PNG export is clear, and a `.zyme` keeps that alpha;
+    /// hidden, the whole export is clear.
+    #[test]
+    fn paper_over_transparency_exports_and_saves_its_alpha() {
+        let scratch = Scratch::new("paper");
+        let mut doc = Document::on_paper(4, 3);
+        assert_eq!((doc.layers.len(), doc.layers[0].props.name.as_str()), (1, PAPER));
+        assert_eq!(flatten(&doc).get_pixel(2, 1).0, PAPER_COLOUR);
+        doc.layers[0].pixels.put_pixel(0, 0, Rgba([0; 4]));
+        let path = scratch.0.join("out.png");
+        export(&doc, &path).expect("export");
+        let png = image::open(&path).expect("read png").to_rgba8();
+        assert_eq!((png.get_pixel(0, 0)[3], png.get_pixel(3, 2).0), (0, PAPER_COLOUR));
+        save(&scratch.bundle(), &mut doc).expect("save");
+        let loaded = load(&scratch.bundle()).expect("load");
+        assert_eq!(loaded.layers[0].pixels.get_pixel(0, 0)[3], 0);
+        doc.layers[0].props.visible = false;
+        assert!(flatten(&doc).pixels().all(|p| p[3] == 0), "hidden, nothing but alpha");
     }
 
     /// The flatten before [52], a pixel at a time through [`blend_pixel`]:

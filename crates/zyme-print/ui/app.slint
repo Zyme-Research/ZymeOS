@@ -12,7 +12,7 @@
 // shows the last preview or scan on the same void, and the right column
 // the scanners SANE can see, the scanner's choices, Preview and Scan, and
 // where the picture went (src/scanning.rs).
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZPicture, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSegmented, ZSectionHeader, ZMenu, ZMenuItem } from "@zyme/controls.slint";
@@ -28,7 +28,7 @@ export struct PrinterRow {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -44,14 +44,26 @@ component VRule inherits Rectangle {
 
 component Hint inherits Text {
     font-size: Theme.text-xs;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     wrap: word-wrap;
+}
+
+// A label and a hint on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
+}
+
+component SideHint inherits Hint {
+    color: CustomTheme.side-right-muted;
 }
 
 export component App inherits AppWindow {
     title: "Print";
     preferred-width: 1180px;
     preferred-height: 800px;
+    // The bar and the void on the custom theme's app ground (the sheet is
+    // content), the printers and the scanners on its right side panel ([486]).
+    custom-ground: true;
     rail-state: root.scan-mode ? root.scan-status : root.status;
     rail-place: root.scan-mode ? root.scan-place-text : root.place-text;
 
@@ -203,7 +215,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.scan-mode ? root.scan-status : root.status;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -219,7 +231,9 @@ export component App inherits AppWindow {
                     // the hint to wrap in, at the window's minimum
                     // (`core/app-feel.md` §3.15).
                     min-width: 240px;
-                    background: Theme.pasteboard;
+                    // The pasteboard is the app ground: the custom theme's
+                    // picture shows here instead ([486]).
+                    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                     clip: true;
 
                     property <length> pad: 32px;
@@ -339,7 +353,9 @@ export component App inherits AppWindow {
                 // Scan: the last preview or scan on the void, whole.
                 if root.scan-mode: Rectangle {
                     min-width: 240px;
-                    background: Theme.pasteboard;
+                    // The pasteboard is the app ground: the custom theme's
+                    // picture shows here instead ([486]).
+                    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                     clip: true;
 
                     if root.has-scan-picture: ZPicture {
@@ -357,7 +373,7 @@ export component App inherits AppWindow {
                         text: root.scan-caption;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         horizontal-alignment: center;
                         overflow: elide;
                     }
@@ -376,321 +392,329 @@ export component App inherits AppWindow {
                 // window is shorter than the column, so the window's
                 // minimum height isn't the whole column's
                 // (`core/app-feel.md` §3.15).
-                if !root.scan-mode: Flickable {
+                // On the custom theme's right side panel ([486]).
+                if !root.scan-mode: ZSidePanel {
+                    side: ZSide.right;
                     width: 300px;
                     min-height: 160px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        alignment: start;
+                    Flickable {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            alignment: start;
 
-                        ZSectionHeader { text: "Printer"; }
-                        for printer[index] in root.printers: Rectangle {
-                            height: 30px;
-                            border-width: Theme.hairline;
-                            border-color: index == root.printer-index ? Theme.ink : row-touch.has-hover ? Theme.line : transparent;
+                            ZSectionHeader { text: "Printer"; }
+                            for printer[index] in root.printers: Rectangle {
+                                height: 30px;
+                                border-width: Theme.hairline;
+                                border-color: index == root.printer-index ? CustomTheme.side-right-ink : row-touch.has-hover ? Theme.line : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: printer.name;
+                                        font-size: Theme.text-sm;
+                                        color: CustomTheme.side-right-ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: printer.state;
+                                        font-size: Theme.text-xs;
+                                        color: printer.ready ? CustomTheme.side-right-muted : Theme.alarm;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                        overflow: elide;
+                                        horizontal-stretch: 0;
+                                        max-width: 140px;
+                                    }
+                                }
+                                row-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.printer-chosen(index); keys.focus(); }
+                                }
+                            }
+                            if root.printers-note != "": SideHint {
+                                text: root.printers-note;
+                            }
                             HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 8px;
-                                Text {
-                                    text: printer.name;
-                                    font-size: Theme.text-sm;
-                                    color: Theme.ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                Text {
-                                    text: printer.state;
-                                    font-size: Theme.text-xs;
-                                    color: printer.ready ? Theme.muted : Theme.alarm;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
-                                    overflow: elide;
-                                    horizontal-stretch: 0;
-                                    max-width: 140px;
+                                alignment: start;
+                                ZButton {
+                                    text: root.listing ? "Looking…" : "Refresh";
+                                    enabled: !root.listing;
+                                    clicked => { root.refresh(); keys.focus(); }
                                 }
                             }
-                            row-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.printer-chosen(index); keys.focus(); }
-                            }
-                        }
-                        if root.printers-note != "": Hint {
-                            text: root.printers-note;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: root.listing ? "Looking…" : "Refresh";
-                                enabled: !root.listing;
-                                clicked => { root.refresh(); keys.focus(); }
-                            }
-                        }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Paper"; }
-                        HorizontalLayout {
-                            alignment: start;
-                            paper-button := ZButton {
-                                text: root.paper-label + "  ▾";
-                                clicked => { paper-menu.open(self.absolute-position.x, self.absolute-position.y + self.height); }
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Paper"; }
+                            HorizontalLayout {
+                                alignment: start;
+                                paper-button := ZButton {
+                                    text: root.paper-label + "  ▾";
+                                    clicked => { paper-menu.open(self.absolute-position.x, self.absolute-position.y + self.height); }
+                                }
                             }
-                        }
-                        ZSegmented {
-                            options: ["Portrait", "Landscape"];
-                            current: root.landscape ? 1 : 0;
-                            chosen(index) => { root.orientation-chosen(index); keys.focus(); }
-                        }
+                            ZSegmented {
+                                options: ["Portrait", "Landscape"];
+                                current: root.landscape ? 1 : 0;
+                                chosen(index) => { root.orientation-chosen(index); keys.focus(); }
+                            }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Picture"; }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            ZButton {
-                                text: "Fit";
-                                enabled: root.has-picture;
-                                clicked => { root.fit(); keys.focus(); }
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Picture"; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Fit";
+                                    enabled: root.has-picture;
+                                    clicked => { root.fit(); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Fill";
+                                    enabled: root.has-picture;
+                                    clicked => { root.fill(); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Actual size";
+                                    enabled: root.has-picture;
+                                    clicked => { root.actual(); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Centre";
+                                    enabled: root.has-picture;
+                                    clicked => { root.centre(); keys.focus(); }
+                                }
                             }
-                            ZButton {
-                                text: "Fill";
-                                enabled: root.has-picture;
-                                clicked => { root.fill(); keys.focus(); }
-                            }
-                            ZButton {
-                                text: "Actual size";
-                                enabled: root.has-picture;
-                                clicked => { root.actual(); keys.focus(); }
-                            }
-                            ZButton {
-                                text: "Centre";
-                                enabled: root.has-picture;
-                                clicked => { root.centre(); keys.focus(); }
-                            }
-                        }
-                        if root.has-picture: Text {
-                            text: root.size-text;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                        }
-                        if root.has-picture: Text {
-                            text: root.density-text;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                        }
-                        if root.has-picture && root.soft: Hint {
-                            text: "Under 150 pixels per inch: it may print soft.";
-                            color: Theme.alarm;
-                        }
-                        ZSegmented {
-                            options: ["in", "mm"];
-                            current: root.millimetres ? 1 : 0;
-                            chosen(index) => { root.units-chosen(index); keys.focus(); }
-                        }
-
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Print"; }
-                        if root.colour-offered: ZSegmented {
-                            options: ["Colour", "Black and white"];
-                            current: root.colour ? 0 : 1;
-                            chosen(index) => { root.colour-chosen(index == 0); keys.focus(); }
-                        }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            Label {
-                                text: "COPIES";
-                                width: 64px;
-                            }
-                            ZButton {
-                                text: "−";
-                                enabled: root.copies > 1;
-                                clicked => { root.copies-changed(root.copies - 1); keys.focus(); }
-                            }
-                            Text {
-                                text: root.copies;
+                            if root.has-picture: Text {
+                                text: root.size-text;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-sm;
-                                color: Theme.ink;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                width: 32px;
+                                color: CustomTheme.side-right-ink;
                             }
-                            ZButton {
-                                text: "+";
-                                enabled: root.copies < 99;
-                                clicked => { root.copies-changed(root.copies + 1); keys.focus(); }
+                            if root.has-picture: Text {
+                                text: root.density-text;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
                             }
-                        }
-                        if root.qualities.length > 0: ZSegmented {
-                            options: root.qualities;
-                            current: root.quality-index;
-                            chosen(index) => { root.quality-chosen(index); keys.focus(); }
-                        }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            ZButton {
-                                text: "Print";
-                                primary: true;
-                                enabled: root.can-print;
-                                clicked => { root.print(); keys.focus(); }
+                            if root.has-picture && root.soft: SideHint {
+                                text: "Under 150 pixels per inch: it may print soft.";
+                                color: Theme.alarm;
                             }
-                            if root.can-cancel: ZButton {
-                                text: "Cancel";
-                                clicked => { root.cancel(); keys.focus(); }
+                            ZSegmented {
+                                options: ["in", "mm"];
+                                current: root.millimetres ? 1 : 0;
+                                chosen(index) => { root.units-chosen(index); keys.focus(); }
                             }
-                        }
-                        Hint {
-                            text: "What prints is the sheet as shown: the same place, the same size.";
-                        }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Keys"; }
-                        Text {
-                            text: root.mod-name + "+O  open image…\n" + root.mod-name + "+P  print\nSuper+R  open Print\ndrag  move · corner  scale";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Print"; }
+                            if root.colour-offered: ZSegmented {
+                                options: ["Colour", "Black and white"];
+                                current: root.colour ? 0 : 1;
+                                chosen(index) => { root.colour-chosen(index == 0); keys.focus(); }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                SideLabel {
+                                    text: "COPIES";
+                                    width: 64px;
+                                }
+                                ZButton {
+                                    text: "−";
+                                    enabled: root.copies > 1;
+                                    clicked => { root.copies-changed(root.copies - 1); keys.focus(); }
+                                }
+                                Text {
+                                    text: root.copies;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-sm;
+                                    color: CustomTheme.side-right-ink;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    width: 32px;
+                                }
+                                ZButton {
+                                    text: "+";
+                                    enabled: root.copies < 99;
+                                    clicked => { root.copies-changed(root.copies + 1); keys.focus(); }
+                                }
+                            }
+                            if root.qualities.length > 0: ZSegmented {
+                                options: root.qualities;
+                                current: root.quality-index;
+                                chosen(index) => { root.quality-chosen(index); keys.focus(); }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Print";
+                                    primary: true;
+                                    enabled: root.can-print;
+                                    clicked => { root.print(); keys.focus(); }
+                                }
+                                if root.can-cancel: ZButton {
+                                    text: "Cancel";
+                                    clicked => { root.cancel(); keys.focus(); }
+                                }
+                            }
+                            SideHint {
+                                text: "What prints is the sheet as shown: the same place, the same size.";
+                            }
+
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Keys"; }
+                            Text {
+                                text: root.mod-name + "+O  open image…\n" + root.mod-name + "+P  print\nSuper+R  open Print\ndrag  move · corner  scale";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }
 
                 // Scan's column, as Print's: the scanners, the choices,
                 // and where the picture goes.
-                if root.scan-mode: Flickable {
+                // On the custom theme's right side panel ([486]).
+                if root.scan-mode: ZSidePanel {
+                    side: ZSide.right;
                     width: 300px;
                     min-height: 160px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        alignment: start;
+                    Flickable {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            alignment: start;
 
-                        ZSectionHeader { text: "Scanner"; }
-                        for scanner[index] in root.scanners: Rectangle {
-                            height: 30px;
-                            border-width: Theme.hairline;
-                            border-color: index == root.scanner-index ? Theme.ink : scanner-touch.has-hover ? Theme.line : transparent;
+                            ZSectionHeader { text: "Scanner"; }
+                            for scanner[index] in root.scanners: Rectangle {
+                                height: 30px;
+                                border-width: Theme.hairline;
+                                border-color: index == root.scanner-index ? CustomTheme.side-right-ink : scanner-touch.has-hover ? Theme.line : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: scanner.name;
+                                        font-size: Theme.text-sm;
+                                        color: CustomTheme.side-right-ink;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: scanner.state;
+                                        font-size: Theme.text-xs;
+                                        color: CustomTheme.side-right-muted;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                        overflow: elide;
+                                        horizontal-stretch: 0;
+                                        max-width: 140px;
+                                    }
+                                }
+                                scanner-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.scanner-chosen(index); keys.focus(); }
+                                }
+                            }
+                            if root.scanners-note != "": SideHint {
+                                text: root.scanners-note;
+                            }
                             HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 8px;
-                                Text {
-                                    text: scanner.name;
-                                    font-size: Theme.text-sm;
-                                    color: Theme.ink;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                }
-                                Text {
-                                    text: scanner.state;
-                                    font-size: Theme.text-xs;
-                                    color: Theme.muted;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
-                                    overflow: elide;
-                                    horizontal-stretch: 0;
-                                    max-width: 140px;
+                                alignment: start;
+                                ZButton {
+                                    text: root.scanners-listing ? "Looking…" : "Refresh";
+                                    enabled: !root.scanners-listing && !root.scanning;
+                                    clicked => { root.scan-refresh(); keys.focus(); }
                                 }
                             }
-                            scanner-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.scanner-chosen(index); keys.focus(); }
-                            }
-                        }
-                        if root.scanners-note != "": Hint {
-                            text: root.scanners-note;
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: root.scanners-listing ? "Looking…" : "Refresh";
-                                enabled: !root.scanners-listing && !root.scanning;
-                                clicked => { root.scan-refresh(); keys.focus(); }
-                            }
-                        }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Scan"; }
-                        if root.scan-colour-offered: ZSegmented {
-                            options: ["Colour", "Black and white"];
-                            current: root.scan-colour ? 0 : 1;
-                            chosen(index) => { root.scan-colour-chosen(index == 0); keys.focus(); }
-                        }
-                        if root.resolutions.length > 0: HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            Label {
-                                text: "RESOLUTION";
-                                width: 88px;
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Scan"; }
+                            if root.scan-colour-offered: ZSegmented {
+                                options: ["Colour", "Black and white"];
+                                current: root.scan-colour ? 0 : 1;
+                                chosen(index) => { root.scan-colour-chosen(index == 0); keys.focus(); }
                             }
-                            ZButton {
-                                text: root.resolution-label + "  ▾";
-                                clicked => { resolution-menu.open(self.absolute-position.x, self.absolute-position.y + self.height); }
+                            if root.resolutions.length > 0: HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                SideLabel {
+                                    text: "RESOLUTION";
+                                    width: 88px;
+                                }
+                                ZButton {
+                                    text: root.resolution-label + "  ▾";
+                                    clicked => { resolution-menu.open(self.absolute-position.x, self.absolute-position.y + self.height); }
+                                }
                             }
-                        }
-                        if root.sources-offered: ZSegmented {
-                            options: ["Flatbed", "Feeder"];
-                            current: root.feeder ? 1 : 0;
-                            chosen(index) => { root.source-chosen(index); keys.focus(); }
-                        }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            ZButton {
-                                text: "Preview";
-                                enabled: root.can-preview;
-                                clicked => { root.preview(); keys.focus(); }
+                            if root.sources-offered: ZSegmented {
+                                options: ["Flatbed", "Feeder"];
+                                current: root.feeder ? 1 : 0;
+                                chosen(index) => { root.source-chosen(index); keys.focus(); }
                             }
-                            ZButton {
-                                text: "Scan";
-                                primary: true;
-                                enabled: root.can-scan;
-                                clicked => { root.scan(); keys.focus(); }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Preview";
+                                    enabled: root.can-preview;
+                                    clicked => { root.preview(); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Scan";
+                                    primary: true;
+                                    enabled: root.can-scan;
+                                    clicked => { root.scan(); keys.focus(); }
+                                }
+                                if root.scanning: ZButton {
+                                    text: "Cancel";
+                                    clicked => { root.scan-cancel(); keys.focus(); }
+                                }
                             }
-                            if root.scanning: ZButton {
-                                text: "Cancel";
-                                clicked => { root.scan-cancel(); keys.focus(); }
+                            SideHint {
+                                text: root.feeder ? "One sheet a scan from the feeder. Preview reads the glass only."
+                                    : "One page a scan. Preview is a quick look; Scan keeps it.";
                             }
-                        }
-                        Hint {
-                            text: root.feeder ? "One sheet a scan from the feeder. Preview reads the glass only."
-                                : "One page a scan. Preview is a quick look; Scan keeps it.";
-                        }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Saved to"; }
-                        Text {
-                            text: root.scan-folder;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.ink;
-                            wrap: word-wrap;
-                        }
-                        Hint {
-                            text: "Each scan is a PNG of its own there, named for when it was made.";
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: "Print this scan";
-                                enabled: root.can-print-scan;
-                                clicked => { root.print-scan(); keys.focus(); }
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Saved to"; }
+                            Text {
+                                text: root.scan-folder;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: CustomTheme.side-right-ink;
+                                wrap: word-wrap;
                             }
-                        }
+                            SideHint {
+                                text: "Each scan is a PNG of its own there, named for when it was made.";
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ZButton {
+                                    text: "Print this scan";
+                                    enabled: root.can-print-scan;
+                                    clicked => { root.print-scan(); keys.focus(); }
+                                }
+                            }
 
-                        Rectangle { height: 6px; }
-                        ZSectionHeader { text: "Keys"; }
-                        Text {
-                            text: "Super+R  open Print";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            Rectangle { height: 6px; }
+                            ZSectionHeader { text: "Keys"; }
+                            Text {
+                                text: "Super+R  open Print";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }

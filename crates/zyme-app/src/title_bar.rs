@@ -72,7 +72,7 @@ pub const GRIP_AREA: f64 = 18.0;
 /// Whether a settings file has the apps draw their own title bars: the
 /// switch where the field is a bool, else the look's default
 /// ([`default_for`]), so a missing file, area or field is off under
-/// Original and on under Tight bevel.
+/// Original and on under Tight bevel and a custom theme.
 pub fn stored(file: &Path) -> bool {
     fs::read(file)
         .ok()
@@ -82,10 +82,11 @@ pub fn stored(file: &Path) -> bool {
 }
 
 /// Whether the apps draw their own title bars while the switch is unset:
-/// under Tight bevel, whose frame is the bar ([335]); not under Original
-/// ([317]'s opt-in).
+/// under Tight bevel, whose frame is the bar ([335]), and a custom theme,
+/// whose title bar's picture needs them ([490]); not under Original
+/// ([317]'s opt-in). [`Look::own_title_bars`](crate::look::Look::own_title_bars).
 pub fn default_for(look: crate::look::Look) -> bool {
-    look.bevel()
+    look.own_title_bars()
 }
 
 /// Gives `window` the bar the settings in `file` ask for: what
@@ -305,6 +306,9 @@ mod tests {
             assert!(read(&format!("{{{bevel}, {on}}}")), "{on}");
         }
         assert!(read(&format!("{{{bevel}}}")), "nothing but the look: its default");
+        // A custom theme is Original's layout but keeps the bars on by
+        // default, for its title bar's picture ([490]).
+        assert!(default_for(crate::look::Look::Custom) && !default_for(crate::look::Look::Original));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -312,7 +316,7 @@ mod tests {
     fn a_press_resizes_only_inside_the_margins() {
         use crate::look::Look;
         let (w, h) = (400.0, 300.0);
-        for look in [Look::Original, Look::TightBevel] {
+        for look in [Look::Original, Look::TightBevel, Look::Custom] {
             let edges = |x, y, w, h| edges_for(look, x, y, w, h);
             assert_eq!(edges(200.0, 150.0, w, h), 0, "the middle");
             assert_eq!(edges(200.0, 4.0, w, h), 0, "just under the top margin: the bar");
@@ -333,6 +337,7 @@ mod tests {
         // Inside both margins near the bottom right: the app's under
         // Original (master's), the grip's under Tight bevel.
         assert_eq!(edges_for(Look::Original, 395.0, 290.0, w, h), 0, "Original: no grip");
+        assert_eq!(edges_for(Look::Custom, 395.0, 290.0, w, h), 0, "a custom theme, on Original ([490]): no grip");
         assert_eq!(edges_for(Look::TightBevel, 395.0, 290.0, w, h), 4 | 8, "Tight bevel: the grip's square");
     }
 

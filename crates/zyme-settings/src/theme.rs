@@ -3,16 +3,16 @@
 //! it.
 //!
 //! ```json
-//! "theme": { "ground": "#2e5e3a", "custom": "#2e5e3a" }
+//! "theme": { "ground": "#2e5e3a", "own_colour": "#2e5e3a" }
 //! ```
 //!
 //! A theme is its master colour, the ground: one of [`THEMES`], the short
 //! list the author curates (decisions-log, 10 November 2026), or since
 //! [229] the third choice, **Custom**, a colour of the person's own picked
-//! in `@zyme`'s colour picker. `ground` is what everyone reads; `custom` is
+//! in `@zyme`'s colour picker. `ground` is what everyone reads; `own_colour` is
 //! Custom's colour, remembered while Grey or Research blue is the theme, so
 //! Custom comes back as it was left. A ground that's none of the shipped
-//! ones (a colour typed in [221]'s hex field, with no `custom` beside it)
+//! ones (a colour typed in [221]'s hex field, with no `own_colour` beside it)
 //! is Custom, and its colour. The ink
 //! is chosen from the ground's lightness (the light ink on a dark ground, a
 //! dark one on a light ground, [`ink`]) and muted is kept at least 4.5:1
@@ -33,10 +33,21 @@
 //! frame, keys and channels, the status rail and the Pebble icons). Written
 //! only once chosen. `zyme_app::look` reads it for the apps, the shell
 //! follows it at once, and [`crate::title_bars`] takes its default from it.
+//! [`Look::Custom`] ([479]) is Original with its chrome drawn from a
+//! theme's sheet (`zyme_app::custom_theme`, [482], [490]), the theme named
+//! by `"custom"`; with none named it's Original ([490]: no theme ships to
+//! stand in). A custom theme is shown
+//! exactly as made until its **Tint** is switched on ([488]): then the
+//! ground in use is recorded for it in `"custom_made_with"`, and its
+//! pictures are re-tinted from there as the ground changes.
 //!
 //! ```json
 //! "theme": { "ground": "#1a1a1a", "look": "tight-bevel" }
+//! "theme": { "ground": "#2b241c", "look": "custom", "custom": "rust paper",
+//!            "custom_made_with": { "rust paper": "#2b241c" } }
 //! ```
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -108,26 +119,30 @@ pub fn ink(ground: Rgb) -> Rgb {
     if is_light(ground) { DARK_INK } else { INK }
 }
 
-/// One of the two looks ([354]), as `zyme_app::look::Look` has them (this
-/// crate's library half links no UI toolkit, so it can't name that one).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// One of the three looks ([354], [479]), as `zyme_app::look::Look` has them
+/// (this crate's library half links no UI toolkit, so it can't name that
+/// one).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Look {
     /// The flat desktop language: the default.
     #[default]
     Original,
     /// The metal frame, keys, channels, rail and Pebble icons.
     TightBevel,
+    /// Original drawn from a theme's pictures ([490]).
+    Custom,
 }
 
 impl Look {
-    /// Both, in the order Settings offers them.
-    pub const ALL: [Look; 2] = [Look::Original, Look::TightBevel];
+    /// All three, in the order Settings offers them.
+    pub const ALL: [Look; 3] = [Look::Original, Look::TightBevel, Look::Custom];
 
     /// The look's word in `settings.json`: `zyme_app::look::Look::key`'s.
     pub fn key(self) -> &'static str {
         match self {
             Look::Original => "original",
             Look::TightBevel => "tight-bevel",
+            Look::Custom => "custom",
         }
     }
 
@@ -136,12 +151,21 @@ impl Look {
         match self {
             Look::Original => "Original",
             Look::TightBevel => "Tight bevel",
+            Look::Custom => "Custom theme",
         }
     }
 
-    /// Whether it's Tight bevel.
+    /// Whether it has Tight bevel's measures: Tight bevel alone. A custom
+    /// theme is drawn over Original's ([490]).
     pub fn bevel(self) -> bool {
         self == Look::TightBevel
+    }
+
+    /// Whether the apps draw their own title bars while the switch is
+    /// unset: under Tight bevel, and under a custom theme, whose title
+    /// bar's picture needs them ([490]): `zyme_app::look::Look::own_title_bars`'s.
+    pub fn own_title_bars(self) -> bool {
+        self != Look::Original
     }
 }
 
@@ -152,13 +176,22 @@ pub struct Theme {
     /// `#rrggbb`; `None` (or one that isn't a colour) is Grey.
     pub ground: Option<String>,
     /// Custom's colour, `#rrggbb`, kept while another theme is chosen;
-    /// `None` until one is picked.
+    /// `None` until one is picked. (Stored as `"own_colour"` since [488],
+    /// when `"custom"` became the custom theme's name.)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub custom: Option<String>,
+    pub own_colour: Option<String>,
     /// The look's word ([354]); `None` until one is chosen, and anything
-    /// but `"tight-bevel"` is Original.
+    /// but `"tight-bevel"` and `"custom"` is Original.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
+    /// The custom theme's name ([479]); `None` until one is chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<String>,
+    /// The ground each custom theme's Tint was switched on with ([488]),
+    /// `#rrggbb` by theme name: the one its pictures are re-tinted from.
+    /// A theme with none here has Tint off, and is shown as it was made.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_made_with: BTreeMap<String, String>,
 }
 
 impl Theme {
@@ -176,9 +209,57 @@ impl Theme {
         self.ground.as_deref().and_then(parse_hex)
     }
 
-    /// The look: Original until Tight bevel is chosen.
+    /// The look: Original until another is chosen; a custom theme with
+    /// none named is Original too ([490]).
     pub fn look(&self) -> Look {
-        if self.look.as_deref() == Some(Look::TightBevel.key()) { Look::TightBevel } else { Look::Original }
+        let look = Look::ALL.into_iter().find(|look| self.look.as_deref() == Some(look.key())).unwrap_or_default();
+        if look == Look::Custom && self.custom.is_none() { Look::Original } else { look }
+    }
+
+    /// The custom theme: none until one is chosen.
+    pub fn custom_theme(&self) -> Option<&str> {
+        self.custom.as_deref()
+    }
+
+    /// Chooses the custom theme by name (the look is left as it is).
+    pub fn set_custom_theme(&mut self, name: &str) {
+        self.custom = Some(name.to_owned());
+    }
+
+    /// The ground the custom theme `name`'s Tint was switched on with:
+    /// `None` while its Tint is off.
+    pub fn made_with(&self, name: &str) -> Option<Rgb> {
+        self.custom_made_with.get(name).and_then(|ground| parse_hex(ground))
+    }
+
+    /// Whether the custom theme `name` is re-tinted by the ground.
+    pub fn tinted(&self, name: &str) -> bool {
+        self.made_with(name).is_some()
+    }
+
+    /// Switches the custom theme's Tint ([488]): on records the ground in
+    /// use now, which its pictures are re-tinted from as the ground
+    /// changes; off forgets it, so the theme shows exactly as made.
+    pub fn set_tint(&mut self, on: bool) {
+        let Some(name) = self.custom.clone() else { return };
+        if on {
+            let ground = hex(self.ground());
+            self.custom_made_with.insert(name, ground);
+        } else {
+            self.custom_made_with.remove(&name);
+        }
+    }
+
+    /// A custom theme deleted: forgets its Tint, and the choice if it was
+    /// the one, the look falling back to Original ([490]).
+    pub fn forget_custom_theme(&mut self, name: &str) {
+        self.custom_made_with.remove(name);
+        if self.custom.as_deref() == Some(name) {
+            self.custom = None;
+            if self.look.as_deref() == Some(Look::Custom.key()) {
+                self.set_look(Look::Original);
+            }
+        }
     }
 
     /// Chooses the look; written, even Original, once chosen.
@@ -193,8 +274,8 @@ impl Theme {
 
     /// Custom's colour: the one picked, else a ground that's none of the
     /// shipped ones (one typed before [229]), else [`FIRST_CUSTOM`].
-    pub fn custom(&self) -> Rgb {
-        self.custom
+    pub fn own_colour(&self) -> Rgb {
+        self.own_colour
             .as_deref()
             .and_then(parse_hex)
             .or_else(|| self.stored().filter(|ground| shipped(*ground).is_none()))
@@ -203,9 +284,9 @@ impl Theme {
 
     /// Makes Custom the theme, at its colour as last left.
     pub fn choose_custom(&mut self) {
-        let custom = hex(self.custom());
-        self.ground = Some(custom.clone());
-        self.custom = Some(custom);
+        let own = hex(self.own_colour());
+        self.ground = Some(own.clone());
+        self.own_colour = Some(own);
     }
 
     /// Makes a colour of the person's own the theme, as the picker gives it
@@ -214,7 +295,7 @@ impl Theme {
     pub fn choose_hex(&mut self, text: &str) -> bool {
         let Some(rgb) = parse_hex(text) else { return false };
         self.ground = Some(hex(rgb));
-        self.custom = Some(hex(rgb));
+        self.own_colour = Some(hex(rgb));
         true
     }
 
@@ -283,13 +364,13 @@ mod tests {
         assert!(follow.refresh(), "a follower sees it");
         let read = Theme::read(follow.settings());
         assert_eq!((read.ground(), read.current()), (RESEARCH_BLUE.ground, 1));
-        assert_eq!(store.read().expect("read").get(AREA, "custom"), None, "nothing picked, nothing kept");
+        assert_eq!(store.read().expect("read").get(AREA, "own_colour"), None, "nothing picked, nothing kept");
 
         // A ground set by hand that's on no list (a [221] colour): Custom,
         // and Custom's colour.
         let hand = Settings::from_json(br##"{"theme": {"ground": "#123456"}}"##).expect("parse");
         let hand = Theme::read(&hand);
-        assert_eq!((hand.current(), hand.custom()), (CUSTOM_INDEX, [0x12, 0x34, 0x56]));
+        assert_eq!((hand.current(), hand.own_colour()), (CUSTOM_INDEX, [0x12, 0x34, 0x56]));
     }
 
     #[test]
@@ -309,7 +390,7 @@ mod tests {
         let read = || Theme::read(&store.read().expect("read"));
 
         // Custom before anything's picked: its first colour.
-        assert_eq!(Theme::default().custom(), FIRST_CUSTOM);
+        assert_eq!(Theme::default().own_colour(), FIRST_CUSTOM);
         write(&|theme| theme.choose_custom());
         assert_eq!((read().ground(), read().current()), (FIRST_CUSTOM, CUSTOM_INDEX));
 
@@ -317,13 +398,13 @@ mod tests {
         write(&|theme| assert!(theme.choose_hex("#8A3B2E")));
         let stored = store.read().expect("read");
         assert_eq!(stored.get(AREA, "ground"), Some(&json!("#8a3b2e")));
-        assert_eq!(stored.get(AREA, "custom"), Some(&json!("#8a3b2e")));
+        assert_eq!(stored.get(AREA, "own_colour"), Some(&json!("#8a3b2e")));
         assert!(follow.refresh(), "a follower sees it");
         assert_eq!(Theme::read(follow.settings()).ground(), [0x8a, 0x3b, 0x2e]);
 
         // Grey and Research blue are as shipped, and Custom is kept.
         write(&|theme| theme.choose(&GREY));
-        assert_eq!((read().ground(), read().current(), read().custom()), (GREY.ground, 0, [0x8a, 0x3b, 0x2e]));
+        assert_eq!((read().ground(), read().current(), read().own_colour()), (GREY.ground, 0, [0x8a, 0x3b, 0x2e]));
         write(&|theme| theme.choose(&RESEARCH_BLUE));
         assert_eq!((read().ground(), read().current()), ([0x00, 0x47, 0xab], 1));
         assert_eq!(THEMES, [GREY, RESEARCH_BLUE]);
@@ -335,7 +416,7 @@ mod tests {
 
         // Text that isn't a colour changes nothing.
         write(&|theme| assert!(!theme.choose_hex("rust")));
-        assert_eq!(read().custom(), [0x8a, 0x3b, 0x2e]);
+        assert_eq!(read().own_colour(), [0x8a, 0x3b, 0x2e]);
     }
 
     #[test]
@@ -355,11 +436,14 @@ mod tests {
         store.change(|s| s.set_area(AREA, &theme).expect("serialise")).expect("write");
         assert_eq!(store.read().expect("read").get(AREA, "look"), None, "not written until chosen");
         // Each way, beside the colour, which it leaves alone.
-        for look in [Look::TightBevel, Look::Original] {
+        for look in [Look::TightBevel, Look::Custom, Look::Original] {
             store
                 .change(|s| {
                     let mut theme: Theme = s.area(AREA);
                     theme.set_look(look);
+                    if look == Look::Custom {
+                        theme.set_custom_theme("paper");
+                    }
                     s.set_area(AREA, &theme).expect("serialise");
                 })
                 .expect("write");
@@ -368,7 +452,37 @@ mod tests {
             assert_eq!(stored.get(AREA, "ground"), Some(&json!("#0047ab")));
             assert_eq!(Theme::read(&stored).look(), look);
         }
-        assert_eq!(Look::ALL.map(Look::name), ["Original", "Tight bevel"]);
+        assert_eq!(Look::ALL.map(Look::name), ["Original", "Tight bevel", "Custom theme"]);
+        assert!(!Look::Custom.bevel() && Look::TightBevel.bevel(), "a custom theme measures as Original ([490])");
+        assert!(Look::Custom.own_title_bars() && !Look::Original.own_title_bars(), "but keeps its own title bars");
+        // The custom theme: none until one is chosen, and with none the
+        // custom look is Original ([490]).
+        assert_eq!(Theme::default().custom_theme(), None);
+        let unnamed = Theme { look: Some(Look::Custom.key().to_owned()), ..Theme::default() };
+        assert_eq!(unnamed.look(), Look::Original);
+        let mut theme = Theme::read(&store.read().expect("read"));
+        theme.set_custom_theme("paper");
+        store.change(|s| s.set_area(AREA, &theme).expect("serialise")).expect("write");
+        assert_eq!(store.read().expect("read").get(AREA, "custom"), Some(&json!("paper")));
+        // Tint ([488]): off until switched on, shown as made; on records
+        // the ground in use, kept when the ground changes; off forgets it.
+        assert!(!theme.tinted("paper") && theme.made_with("paper").is_none(), "off by default");
+        theme.set_tint(true);
+        assert_eq!(theme.made_with("paper"), Some([0x00, 0x47, 0xab]));
+        theme.choose(&GREY);
+        theme.set_look(Look::Custom);
+        assert_eq!(theme.made_with("paper"), Some([0x00, 0x47, 0xab]), "kept");
+        assert_eq!(theme.made_with("ink"), None, "per theme");
+        store.change(|s| s.set_area(AREA, &theme).expect("serialise")).expect("write");
+        assert_eq!(store.read().expect("read").get(AREA, "custom_made_with"), Some(&json!({"paper": "#0047ab"})));
+        theme.set_tint(false);
+        assert!(!theme.tinted("paper"));
+        // A theme deleted is forgotten, and the look falls back to
+        // Original ([490]).
+        theme.set_tint(true);
+        theme.forget_custom_theme("paper");
+        assert_eq!((theme.custom_theme(), theme.made_with("paper")), (None, None));
+        assert_eq!((theme.look(), theme.look.as_deref()), (Look::Original, Some("original")));
     }
 
     #[test]

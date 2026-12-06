@@ -5,9 +5,9 @@
 //! Qt converted all of it and scaled it to the window on the CPU: at 4096²
 //! that cost more than Z's own work (`core/performance.md`, rule 2). Now
 //! the piece keeps its flatten (`Piece::flat`, full resolution, what saves
-//! and exports read) and, beside it, the canvas on white halved again and
-//! again (the levels, each pixel the 2 × 2 average of the one before), and
-//! the view is sampled from them:
+//! and exports read) and, beside it, the canvas halved again and again
+//! (the levels, premultiplied, each pixel the 2 × 2 average of the one
+//! before), and the view is sampled from them:
 //!
 //! - **Zoomed in** to 100% and past, each screen pixel shows the canvas
 //!   pixel under its centre (nearest, pixels as squares).
@@ -22,7 +22,9 @@
 //! reaches. A pan or a zoom re-samples the whole view from the levels as
 //! they are: nothing is flattened again.
 //!
-//! The image is the canvas on white, opaque, as `SharedPixelBuffer<Rgb8Pixel>`:
+//! The image is the canvas laid on its ground (`Ground`: a checkerboard
+//! where it's clear, [485], or white for an app that wants it), opaque, as
+//! `SharedPixelBuffer<Rgb8Pixel>`:
 //! Qt 6's raster `QPixmap::fromImage` turns every format Slint hands it
 //! into its own (RGB32 for an opaque image), and RGB888 is the cheapest of
 //! the three to turn (`core/performance.md`, Findings).
@@ -46,6 +48,35 @@ const PAINT_PIXELS: usize = 64 * 1024;
 
 /// The deepest level kept: 4096 times smaller than the canvas.
 const MAX_LEVEL: usize = 12;
+
+/// What shows where the whole canvas is clear ([485]). Never part of the
+/// piece: only the view draws it, and nothing exports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ground {
+    /// The usual two neutral greys in squares (`CHECK` physical pixels,
+    /// fixed to the view): the canvas's alpha shown as alpha. Z's.
+    #[default]
+    Checker,
+    /// White, as every canvas showed before [485]: an app whose pieces lie
+    /// on a ground of their own (Deck, Promise) keeps it explicitly.
+    White,
+}
+
+/// The checkerboard's square, in the view's physical pixels.
+const CHECK: i32 = 10;
+
+/// The checkerboard's two greys, light and dark.
+const CHECK_GREYS: [u8; 2] = [0xE6, 0xBF];
+
+impl Ground {
+    /// The ground's grey at the view's pixel (`x`, `y`).
+    fn at(self, x: i32, y: i32) -> u8 {
+        match self {
+            Ground::White => u8::MAX,
+            Ground::Checker => CHECK_GREYS[((x.div_euclid(CHECK) + y.div_euclid(CHECK)) & 1) as usize],
+        }
+    }
+}
 
 /// Where the canvas is in the view, in the view's physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,13 +144,13 @@ pub struct Shown {
     pub at: (i32, i32),
 }
 
-/// A halving of the canvas on white: level `k` is `2^k` times smaller,
+/// A halving of the canvas, premultiplied: level `k` is `2^k` times smaller,
 /// each pixel the average of the 2 × 2 under it (the edge's own pixel
 /// repeated where an odd side runs out).
 struct Level {
     width: u32,
     height: u32,
-    pixels: Vec<[u8; 3]>,
+    pixels: Vec<[u8; 4]>,
     /// What's changed on the canvas since it was last brought up to date,
     /// in canvas pixels.
     stale: Rect,
@@ -148,6 +179,8 @@ pub(crate) struct View {
     buffers: [Buffer; 2],
     /// The view shown last.
     shown: usize,
+    /// What shows where the canvas is clear.
+    ground: Ground,
 }
 
 fn none() -> Rect {
@@ -155,8 +188,23 @@ fn none() -> Rect {
 }
 
 impl View {
-    pub(crate) fn new() -> View {
-        View { levels: Vec::new(), buffers: [Buffer::new(), Buffer::new()], shown: 0 }
+    pub(crate) fn new(ground: Ground) -> View {
+        View { levels: Vec::new(), buffers: [Buffer::new(), Buffer::new()], shown: 0, ground }
+    }
+
+    pub(crate) fn ground(&self) -> Ground {
+        self.ground
+    }
+
+    /// The canvas laid on `ground` from now on: both views are painted
+    /// again (the levels hold no ground, so they stay).
+    pub(crate) fn set_ground(&mut self, ground: Ground) {
+        if ground != self.ground {
+            self.ground = ground;
+            for buffer in &mut self.buffers {
+                buffer.sight = None;
+            }
+        }
     }
 
     /// The canvas changed size: every level and view is made again.
@@ -179,7 +227,7 @@ impl View {
     }
 
     /// The view as `sight` sees `flat` (the flatten, straight alpha, laid
-    /// on white), if it differs from the one shown last: what changed since
+    /// on the ground), if it differs from the one shown last: what changed since
     /// re-sampled, or all of it for a new sight.
     pub(crate) fn show(&mut self, flat: &RgbaImage, sight: Sight) -> Option<Shown> {
         let last = &self.buffers[self.shown];
@@ -203,7 +251,7 @@ impl View {
         };
         if !region.is_empty() {
             let source = if level == 0 { Source::Flat(flat) } else { Source::Level(&self.levels[level - 1]) };
-            paint(&mut buffer.pixels, covers, region, sight, level, &source);
+            paint(&mut buffer.pixels, covers, region, (sight, level, self.ground), &source);
         }
         buffer.sight = Some(sight);
         buffer.covers = covers;
@@ -213,7 +261,7 @@ impl View {
     }
 
     /// A drag's frame ([179], `overlay`): `frame`, the view's pixels
-    /// `covers` (straight alpha), laid on white as it is. The view it
+    /// `covers` (straight alpha), laid on the ground as it is. The view it
     /// lands in no longer shows the flatten, so the next `show` paints it
     /// whole.
     pub(crate) fn show_overlay(&mut self, frame: &RgbaImage, covers: Rect) -> Shown {
@@ -225,9 +273,11 @@ impl View {
         }
         let from = frame.as_raw().as_chunks::<4>().0;
         let row = width as usize;
+        let ground = self.ground;
         in_bands(buffer.pixels.make_mut_slice(), row, 0, row, |y, out| {
-            for (pixel, &canvas) in out.iter_mut().zip(&from[y * row..(y + 1) * row]) {
-                let [r, g, b] = over_white(canvas);
+            let vy = covers.y0 + y as i32;
+            for (x, (pixel, &canvas)) in out.iter_mut().zip(&from[y * row..(y + 1) * row]).enumerate() {
+                let [r, g, b] = on(premultiplied(canvas), ground.at(covers.x0 + x as i32, vy));
                 *pixel = Rgb8Pixel::new(r, g, b);
             }
         });
@@ -238,13 +288,20 @@ impl View {
     }
 }
 
-/// A canvas pixel laid on white, as the view shows it.
-fn over_white(pixel: [u8; 4]) -> [u8; 3] {
+/// A canvas pixel (straight alpha) premultiplied, as the levels hold it.
+fn premultiplied(pixel: [u8; 4]) -> [u8; 4] {
     let alpha = u32::from(pixel[3]);
-    std::array::from_fn(|i| ((u32::from(pixel[i]) * alpha + 255 * (255 - alpha) + 127) / 255) as u8)
+    std::array::from_fn(|i| if i == 3 { pixel[3] } else { ((u32::from(pixel[i]) * alpha + 127) / 255) as u8 })
 }
 
-/// What a level or the view is sampled from: the flatten (laid on white as
+/// A premultiplied pixel laid on the ground's `grey`, as the view shows it.
+/// On white (255) it's exactly the straight pixel laid on white.
+fn on(pixel: [u8; 4], grey: u8) -> [u8; 3] {
+    let under = (u32::from(grey) * (255 - u32::from(pixel[3])) + 127) / 255;
+    std::array::from_fn(|i| (u32::from(pixel[i]) + under).min(255) as u8)
+}
+
+/// What a level or the view is sampled from: the flatten (premultiplied as
 /// it's read) or a level.
 enum Source<'a> {
     Flat(&'a RgbaImage),
@@ -271,7 +328,7 @@ fn refresh(levels: &mut Vec<Level>, flat: &RgbaImage, upto: usize) {
             levels.push(Level {
                 width,
                 height,
-                pixels: vec![[255; 3]; width as usize * height as usize],
+                pixels: vec![[0; 4]; width as usize * height as usize],
                 stale: Rect::sized(0, 0, canvas.0, canvas.1),
             });
         }
@@ -295,7 +352,7 @@ fn refresh(levels: &mut Vec<Level>, flat: &RgbaImage, upto: usize) {
         match source {
             Source::Flat(flat) => {
                 let pixels = flat.as_raw().as_chunks::<4>().0;
-                halve(level, rect, flat.dimensions(), |i| over_white(pixels[i]));
+                halve(level, rect, flat.dimensions(), |i| premultiplied(pixels[i]));
             }
             Source::Level(before) => halve(level, rect, (before.width, before.height), |i| before.pixels[i]),
         }
@@ -304,7 +361,7 @@ fn refresh(levels: &mut Vec<Level>, flat: &RgbaImage, upto: usize) {
 
 /// `rect` of `level` made again from the level before it, `size`, read
 /// through `fetch` (by index).
-fn halve(level: &mut Level, rect: Rect, size: (u32, u32), fetch: impl Fn(usize) -> [u8; 3] + Sync) {
+fn halve(level: &mut Level, rect: Rect, size: (u32, u32), fetch: impl Fn(usize) -> [u8; 4] + Sync) {
     let (sw, sh) = (size.0 as usize, size.1 as usize);
     let columns = rect.x0 as usize..rect.x1 as usize;
     let width = level.width as usize;
@@ -354,13 +411,12 @@ fn taps(range: Range<i32>, origin: f32, zoom: f32, level: usize, side: u32) -> V
 }
 
 /// `region` of the view (`covers` is where `pixels` lie in it) sampled from
-/// `source` at `level` as `sight` sees it.
+/// `source` at `level` as `sight` sees it, laid on `ground`.
 fn paint(
     pixels: &mut SharedPixelBuffer<Rgb8Pixel>,
     covers: Rect,
     region: Rect,
-    sight: Sight,
-    level: usize,
+    (sight, level, ground): (Sight, usize, Ground),
     source: &Source,
 ) {
     let (sw, sh) = source.size();
@@ -371,12 +427,17 @@ fn paint(
     let left = (region.x0 - covers.x0) as usize;
     let out = &mut pixels.make_mut_slice()[first * width..last * width];
     let stride = sw as usize;
-    let sample = |fetch: &(dyn Fn(usize) -> [u8; 3] + Sync), out: &mut [Rgb8Pixel]| {
+    let sample = |fetch: &(dyn Fn(usize) -> [u8; 4] + Sync), out: &mut [Rgb8Pixel]| {
         in_bands(out, width, first, columns.len(), |y, row| {
             let tap = rows[y - first];
             let (near, far) = (tap.near as usize * stride, tap.far as usize * stride);
-            for (pixel, column) in row[left..left + columns.len()].iter_mut().zip(&columns) {
+            let vy = covers.y0 + y as i32;
+            for (k, (pixel, column)) in row[left..left + columns.len()].iter_mut().zip(&columns).enumerate() {
                 let (x0, x1) = (column.near as usize, column.far as usize);
+                // Each tap laid on the ground under this screen pixel, then
+                // mixed: on white, as the view mixed before [485].
+                let grey = ground.at(region.x0 + k as i32, vy);
+                let fetch = |i: usize| on(fetch(i), grey);
                 let [r, g, b] = if tap.weight == 0 && column.weight == 0 {
                     fetch(near + x0)
                 } else {
@@ -395,7 +456,7 @@ fn paint(
     match source {
         Source::Flat(flat) => {
             let flat = flat.as_raw().as_chunks::<4>().0;
-            sample(&|i| over_white(flat[i]), out);
+            sample(&|i| premultiplied(flat[i]), out);
         }
         Source::Level(level) => sample(&|i| level.pixels[i], out),
     }
@@ -445,7 +506,7 @@ mod tests {
 
     /// The flatten laid on white, as an image of its own.
     fn paper(flat: &RgbaImage) -> Vec<[u8; 3]> {
-        flat.pixels().map(|p| over_white(p.0)).collect()
+        flat.pixels().map(|p| on(premultiplied(p.0), u8::MAX)).collect()
     }
 
     /// What the screen showed before [178], modelled: the whole canvas on
@@ -529,7 +590,7 @@ mod tests {
     fn the_view_looks_as_it_did() {
         let flat = picture(CANVAS.0, CANVAS.1);
         for (name, sight) in sights() {
-            let mut view = View::new();
+            let mut view = View::new(Ground::White);
             let shown = view.show(&flat, sight).expect("a view");
             let covers = sight.covers(flat.dimensions());
             assert_eq!(shown.at, (covers.x0, covers.y0), "{name}");
@@ -571,7 +632,7 @@ mod tests {
         let size = (640, 480);
         for zoom in [0.2, 0.37, 0.6, 1.0, 2.5] {
             let sight = Sight { origin: (17.3, -11.6), zoom, size };
-            let mut view = View::new();
+            let mut view = View::new(Ground::White);
             let mut held = Vec::new();
             held.push(view.show(&flat, sight).expect("first"));
             assert!(view.show(&flat, sight).is_none(), "nothing changed");
@@ -584,14 +645,14 @@ mod tests {
                 }
                 view.changed(rect);
                 let shown = view.show(&flat, sight).expect("changed");
-                let fresh = View::new().show(&flat, sight).expect("fresh");
+                let fresh = View::new(Ground::White).show(&flat, sight).expect("fresh");
                 assert!(pixels(&shown).as_slice() == pixels(&fresh).as_slice(), "zoom {zoom}, step {step}");
                 // As Slint holds what it shows.
                 held.push(shown);
             }
             let panned = Sight { origin: (sight.origin.0 + 33.0, sight.origin.1 - 7.0), ..sight };
             let shown = view.show(&flat, panned).expect("panned");
-            let fresh = View::new().show(&flat, panned).expect("fresh");
+            let fresh = View::new(Ground::White).show(&flat, panned).expect("fresh");
             assert!(pixels(&shown).as_slice() == pixels(&fresh).as_slice(), "zoom {zoom}, panned");
         }
     }
@@ -604,9 +665,40 @@ mod tests {
         let mut levels = Vec::new();
         refresh(&mut levels, &flat, 2);
         assert_eq!((levels[0].width, levels[0].height, levels[1].width, levels[1].height), (3, 2, 2, 1));
-        assert_eq!(levels[0].pixels[0], [25, 50, 0]);
-        assert_eq!(levels[0].pixels[2], [200, 50, 0], "the odd column with itself");
-        assert_eq!(levels[0].pixels[5], [200, 200, 0], "and the odd row");
+        assert_eq!(levels[0].pixels[0], [25, 50, 0, 255]);
+        assert_eq!(levels[0].pixels[2], [200, 50, 0, 255], "the odd column with itself");
+        assert_eq!(levels[0].pixels[5], [200, 200, 0, 255], "and the odd row");
+    }
+
+    /// [485]: where the canvas is clear the view shows the checkerboard,
+    /// its squares fixed to the view's pixels at any zoom; where it's
+    /// opaque, the canvas; half-clear, the two mixed. White still lays it
+    /// on white.
+    #[test]
+    fn a_clear_canvas_shows_the_checkerboard() {
+        let mut flat = RgbaImage::new(40, 30);
+        flat.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        flat.put_pixel(1, 0, image::Rgba([255, 0, 0, 128]));
+        for zoom in [1.0, 0.5] {
+            let sight = Sight { origin: (0.0, 0.0), zoom, size: (40, 30) };
+            let shown = pixels(&View::new(Ground::Checker).show(&flat, sight).expect("a view"));
+            let row = shown.width() as usize;
+            let at = |x: usize, y: usize| {
+                let p = shown.as_slice()[y * row + x];
+                [p.r, p.g, p.b]
+            };
+            let [light, dark] = CHECK_GREYS;
+            assert_eq!(at(5, 12), [dark; 3], "zoom {zoom}");
+            assert_eq!(at(12, 12), [light; 3], "zoom {zoom}");
+            assert_eq!(at(3, 3), [light; 3], "zoom {zoom}");
+        }
+        let sight = Sight::whole((40, 30));
+        let shown = pixels(&View::new(Ground::Checker).show(&flat, sight).expect("a view"));
+        let half = 128 + (u32::from(CHECK_GREYS[0]) * 127 + 127) / 255;
+        assert_eq!(shown.as_slice()[0], Rgb8Pixel::new(10, 20, 30));
+        assert_eq!(shown.as_slice()[1], Rgb8Pixel::new(half as u8, 115, 115));
+        let white = pixels(&View::new(Ground::White).show(&flat, sight).expect("a view"));
+        assert_eq!(white.as_slice()[5], Rgb8Pixel::new(255, 255, 255));
     }
 
     #[test]

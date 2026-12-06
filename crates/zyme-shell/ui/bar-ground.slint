@@ -7,13 +7,20 @@
 // which Rust blurred once (`src/frost.rs`), is drawn first and the ground
 // over it: the strip is opaque, so the bar then hides a window under it
 // rather than showing it sharp through the glass.
-import { Theme } from "theme.slint";
+// Under a custom theme ([479], [490], on Original's bars) the bar's picture
+// (`picture`) is drawn in place of the ground, at the bars' opacity, over
+// the frosted strip; with no picture, the ground as Original draws it.
+import { Theme, CustomTheme, CustomThemeSlice, ZNineSlice } from "theme.slint";
 
 export component BarGround inherits Rectangle {
     // 0.5 to 1.
     in property <float> ground-opacity: 1;
     // The blurred strip, at the bar's size in physical pixels, or none.
     in property <image> frost;
+    // The custom theme's picture for this bar: the top bar's or the taskbar's.
+    in property <CustomThemeSlice> picture;
+
+    property <bool> pictured: CustomTheme.shown(root.picture);
 
     if root.frost.width > 0: Image {
         width: parent.width;
@@ -24,10 +31,14 @@ export component BarGround inherits Rectangle {
         accessible-label: "Frosted wallpaper";
     }
 
-    if !Theme.bevel: Rectangle {
+    if !Theme.bevel && !root.pictured: Rectangle {
         background: Theme.ground.with-alpha(root.ground-opacity);
     }
-    if Theme.bevel: Rectangle {
+    if root.pictured: ZNineSlice {
+        slice: root.picture;
+        opacity: root.ground-opacity;
+    }
+    if Theme.bevel && !root.pictured: Rectangle {
         background: @linear-gradient(180deg,
             Theme.metal-top.with-alpha(root.ground-opacity) 0%,
             Theme.metal-middle.with-alpha(root.ground-opacity) 50%,

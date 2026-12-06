@@ -34,7 +34,7 @@
 // path, or a folder dragged onto the PLACES heading, adds one; a place's menu
 // removes it and the heading's restores the defaults; a place dragged up or
 // down moves. Each sidebar heading folds its section with a click.
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZPicture, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZDocs, ZField, ZKey, ZKeysSheet, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -230,8 +230,22 @@ export global Drops {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
+}
+
+// Labels on the side panels ([486]).
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
+}
+
+component LeftLabel inherits Label {
+    color: CustomTheme.side-left-muted;
+}
+
+component RightLabel inherits Label {
+    color: CustomTheme.side-right-muted;
 }
 
 component HRule inherits Rectangle {
@@ -247,7 +261,7 @@ component VRule inherits Rectangle {
 // The one picture in the app until real icons are drawn: a folder in a
 // hairline, square-cornered like everything else.
 component FolderIcon inherits Path {
-    in property <color> ink: Theme.ink;
+    in property <color> ink: CustomTheme.app-ground-ink;
     viewbox-width: 24;
     viewbox-height: 20;
     commands: "M 1.5 2.5 L 9 2.5 L 11 5 L 22.5 5 L 22.5 17.5 L 1.5 17.5 Z";
@@ -263,6 +277,9 @@ component FolderIcon inherits Path {
 component Badge inherits Rectangle {
     in property <string> text;
     in property <bool> lit;
+    // Its inks: the area's it sits on ([486]).
+    in property <color> ink: CustomTheme.app-ground-ink;
+    in property <color> muted: CustomTheme.app-ground-muted;
     out property <bool> over: touch.has-hover || root.lit;
     callback hovered(bool);
     callback pointer(PointerEvent, length, length);
@@ -272,7 +289,7 @@ component Badge inherits Rectangle {
     accessible-role: AccessibleRole.text;
     accessible-label: root.text + " badge";
     border-width: Theme.hairline;
-    border-color: root.over ? Theme.ink : Theme.line;
+    border-color: root.over ? root.ink : Theme.line;
     animate border-color { duration: Theme.border-motion; }
     changed over => { root.hovered(self.over); }
 
@@ -280,7 +297,7 @@ component Badge inherits Rectangle {
         text: root.text;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: root.over ? Theme.ink : Theme.muted;
+        color: root.over ? root.ink : root.muted;
         vertical-alignment: center;
     }
     touch := TouchArea {
@@ -303,6 +320,8 @@ component Badges inherits HorizontalLayout {
     in property <length> pointer-y;
     in property <bool> pointer-in;
     in property <Point> origin;
+    in property <color> ink: CustomTheme.app-ground-ink;
+    in property <color> muted: CustomTheme.app-ground-muted;
     callback hint(string, length, length);
     callback unhint();
     callback pointer(PointerEvent, length, length);
@@ -320,6 +339,8 @@ component Badges inherits HorizontalLayout {
         alignment: center;
         Badge {
             text: "in";
+            ink: root.ink;
+            muted: root.muted;
             lit: root.lit(self.absolute-position, self.width, self.height);
             hovered(on) => {
                 if on {
@@ -335,6 +356,8 @@ component Badges inherits HorizontalLayout {
         alignment: center;
         Badge {
             text: "out";
+            ink: root.ink;
+            muted: root.muted;
             lit: root.lit(self.absolute-position, self.width, self.height);
             hovered(on) => {
                 if on {
@@ -370,6 +393,8 @@ component Selectable inherits Rectangle {
     // row takes them on its icon and name; the rest of the row is where a
     // box selection can start (the pane handles presses there).
     in property <length> grip;
+    // The ink its box is drawn in: the area's it sits on ([486]).
+    in property <color> ink: CustomTheme.app-ground-ink;
     // Hovered where the pane, not this, takes the pointer.
     in property <bool> hover;
     // A place: dragged up or down its list it moves (`slide-began`, then
@@ -400,7 +425,7 @@ component Selectable inherits Rectangle {
     property <bool> sliding;
 
     border-width: Theme.hairline;
-    border-color: root.selected || root.target ? Theme.ink : touch.has-hover || root.hover || root.cursor ? Theme.line : transparent;
+    border-color: root.selected || root.target ? root.ink : touch.has-hover || root.hover || root.cursor ? Theme.line : transparent;
     background: root.target ? Theme.line : transparent;
     opacity: Drops.active && root.selected && root.draggable && Drops.from-pane == root.pane ? 0.5 : 1;
     animate border-color, background { duration: Theme.border-motion; }
@@ -483,7 +508,8 @@ component Selectable inherits Rectangle {
 
 // A tag's number key, beside its name in TAGS ([396]): the list is the
 // legend. Original: the number in mono in a hairline box. Tight bevel: on a
-// raised key, as the buttons are.
+// raised key, as the buttons are. A custom theme ([490]): Original's box,
+// the button's picture in it where the theme has one.
 component TagKeyCap inherits Rectangle {
     in property <string> key;
     width: 16px;
@@ -491,8 +517,8 @@ component TagKeyCap inherits Rectangle {
     accessible-role: text;
     accessible-label: "key " + root.key;
 
-    if Theme.bevel: ZKey { }
-    if !Theme.bevel: Rectangle {
+    if Theme.bevel || CustomTheme.shown(CustomTheme.button): ZKey { }
+    if !Theme.bevel && !CustomTheme.shown(CustomTheme.button): Rectangle {
         border-width: Theme.hairline;
         border-color: Theme.line;
         border-radius: Theme.corner;
@@ -501,7 +527,7 @@ component TagKeyCap inherits Rectangle {
         text: root.key;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: Theme.ink;
+        color: CustomTheme.side-left-ink;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -510,6 +536,7 @@ component TagKeyCap inherits Rectangle {
 // A place, or a tag with its count (mono, muted, at the right) and its key,
 // as the library's sidebar rows.
 component PlaceRow inherits Selectable {
+    ink: CustomTheme.side-left-ink;
     in property <string> name;
     in property <string> count;
     // A tag's number key, after its name.
@@ -538,7 +565,7 @@ component PlaceRow inherits Selectable {
         y: root.rule < 0 ? -(2px + Theme.rule) / 2 : root.height + (2px - Theme.rule) / 2;
         width: parent.width;
         height: Theme.rule;
-        background: Theme.ink;
+        background: CustomTheme.side-left-ink;
     }
 
     HorizontalLayout {
@@ -549,7 +576,7 @@ component PlaceRow inherits Selectable {
             horizontal-stretch: 1;
             text: root.name;
             font-size: Theme.text-sm;
-            color: root.gone || root.dim ? Theme.muted : Theme.ink;
+            color: root.gone || root.dim ? CustomTheme.side-left-muted : CustomTheme.side-left-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -561,7 +588,7 @@ component PlaceRow inherits Selectable {
             text: root.gone ? "gone" : root.count;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.side-left-muted;
             vertical-alignment: center;
         }
         if root.ejectable: Text {
@@ -571,7 +598,7 @@ component PlaceRow inherits Selectable {
             font-size: Theme.text-xs;
             horizontal-alignment: right;
             vertical-alignment: center;
-            color: ejecting.has-hover ? Theme.ink : Theme.muted;
+            color: ejecting.has-hover ? CustomTheme.side-left-ink : CustomTheme.side-left-muted;
             accessible-role: button;
             accessible-label: "eject " + root.name;
             accessible-action-default => { root.eject(); }
@@ -581,6 +608,8 @@ component PlaceRow inherits Selectable {
             }
         }
         if root.inputs != "" || root.outputs != "": Badges {
+            ink: CustomTheme.side-left-ink;
+            muted: CustomTheme.side-left-muted;
             inputs: root.inputs;
             outputs: root.outputs;
             under: true;
@@ -612,18 +641,18 @@ component SectionHead inherits Rectangle {
     accessible-label: (root.open ? "fold " : "unfold ") + root.section;
     accessible-action-default => { root.toggled(); }
     border-width: Theme.hairline;
-    border-color: dropper.has-drag ? Theme.ink : transparent;
+    border-color: dropper.has-drag ? CustomTheme.side-left-ink : transparent;
     background: dropper.has-drag ? Theme.line : transparent;
     animate border-color, background { duration: Theme.border-motion; }
 
     HorizontalLayout {
         padding-left: 8px;
         spacing: 6px;
-        Label {
+        LeftLabel {
             text: root.text;
-            color: touch.has-hover ? Theme.ink : Theme.muted;
+            color: touch.has-hover ? CustomTheme.side-left-ink : CustomTheme.side-left-muted;
         }
-        Label { text: root.open ? "▾" : "▸"; horizontal-stretch: 1; }
+        LeftLabel { text: root.open ? "▾" : "▸"; horizontal-stretch: 1; }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -665,7 +694,7 @@ component Crumbs inherits Rectangle {
                 text: root.separator;
                 font-family: Theme.mono;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
             }
             Rectangle {
@@ -675,7 +704,7 @@ component Crumbs inherits Rectangle {
                 // A drop target, boxed as a row is: drop on a folder above
                 // this one to move things up into it.
                 border-width: Theme.hairline;
-                border-color: dropper.has-drag ? Theme.ink : transparent;
+                border-color: dropper.has-drag ? CustomTheme.app-ground-ink : transparent;
                 background: dropper.has-drag ? Theme.line : transparent;
                 animate border-color, background { duration: Theme.border-motion; }
                 label := Text {
@@ -683,7 +712,7 @@ component Crumbs inherits Rectangle {
                     text: crumb.name;
                     font-family: Theme.mono;
                     font-size: Theme.text-sm;
-                    color: index == root.crumbs.length - 1 || touch.has-hover || dropper.has-drag ? Theme.ink : Theme.muted;
+                    color: index == root.crumbs.length - 1 || touch.has-hover || dropper.has-drag ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                 }
                 touch := TouchArea {
@@ -720,13 +749,13 @@ component Head inherits Rectangle {
 
         Label {
             text: root.text;
-            color: root.sorted || touch.has-hover ? Theme.ink : Theme.muted;
+            color: root.sorted || touch.has-hover ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
         }
         if root.sorted: Text {
             text: root.descending ? "↓" : "↑";
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
         }
     }
@@ -771,14 +800,14 @@ component ListRow inherits Selectable {
                 x: 2px;
                 width: 18px;
                 height: 15px;
-                ink: Theme.muted;
+                ink: CustomTheme.app-ground-muted;
             }
             if !root.item.dir: Text {
                 x: 2px;
                 text: "—";
                 font-family: Theme.mono;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
             }
         }
@@ -786,7 +815,7 @@ component ListRow inherits Selectable {
             horizontal-stretch: 1;
             text: root.item.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -813,7 +842,7 @@ component ListRow inherits Selectable {
             text: root.trash ? root.item.from : root.item.size;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             horizontal-alignment: root.trash ? left : right;
             vertical-alignment: center;
             overflow: elide;
@@ -823,7 +852,7 @@ component ListRow inherits Selectable {
             text: root.item.modified;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
         }
         Text {
@@ -831,7 +860,7 @@ component ListRow inherits Selectable {
             text: root.item.kind;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -868,10 +897,13 @@ component GridCell inherits Selectable {
                 font-family: Theme.mono;
                 font-size: Theme.text-md;
                 font-weight: 500;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
             }
             // A folder's badges, in the picture's top right corner.
             if root.item.inputs != "" || root.item.outputs != "": Badges {
+                // Over the picture, which is content: the plain inks.
+                ink: Theme.ink;
+                muted: Theme.muted;
                 x: parent.width - self.preferred-width;
                 y: 0;
                 width: self.preferred-width;
@@ -890,7 +922,7 @@ component GridCell inherits Selectable {
         Text {
             text: root.item.name;
             font-size: Theme.text-xs;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -910,7 +942,7 @@ component ScrollRule inherits Rectangle {
         width: Theme.rule;
         height: max(24px, root.height * root.height / max(root.content, 1px));
         y: (root.height - self.height) * (-root.offset) / max(root.content - root.height, 1px);
-        background: drag.pressed || drag.has-hover ? Theme.ink : Theme.line;
+        background: drag.pressed || drag.has-hover ? CustomTheme.app-ground-ink : Theme.line;
     }
 
     drag := TouchArea {
@@ -1337,7 +1369,7 @@ component Pane inherits Rectangle {
                             width: abs(root.band-x1 - root.band-x0);
                             height: abs(root.band-y1 - root.band-y0);
                             border-width: Theme.hairline;
-                            border-color: Theme.ink;
+                            border-color: CustomTheme.app-ground-ink;
                             background: Theme.wash;
                         }
                     }
@@ -1411,7 +1443,7 @@ component Pane inherits Rectangle {
                         width: abs(root.band-x1 - root.band-x0);
                         height: abs(root.band-y1 - root.band-y0);
                         border-width: Theme.hairline;
-                        border-color: Theme.ink;
+                        border-color: CustomTheme.app-ground-ink;
                         background: Theme.wash;
                     }
                 }
@@ -1426,7 +1458,7 @@ component Pane inherits Rectangle {
             if root.state.total == 0: Text {
                 text: root.state.empty-text;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -1476,7 +1508,7 @@ component Pane inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        Label { text: "← → TO STEP · ESC TO CLOSE"; }
+                        SheetLabel { text: "← → TO STEP · ESC TO CLOSE"; }
                     }
                 }
             }
@@ -1486,7 +1518,7 @@ component Pane inherits Rectangle {
     // Under a drag from the other pane: boxed in ink, as a folder is.
     Rectangle {
         border-width: Theme.hairline;
-        border-color: dropper.has-drag ? Theme.ink : transparent;
+        border-color: dropper.has-drag ? CustomTheme.app-ground-ink : transparent;
         animate border-color { duration: Theme.border-motion; }
     }
 }
@@ -1508,7 +1540,7 @@ component Picture inherits Rectangle {
         font-family: Theme.mono;
         font-size: root.glyph-size;
         font-weight: 500;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
     }
 }
 
@@ -1523,7 +1555,7 @@ component TagLine inherits HorizontalLayout {
         horizontal-stretch: 1;
         text: root.tag.name;
         font-size: Theme.text-sm;
-        color: root.tag.partial == "" ? Theme.ink : Theme.muted;
+        color: root.tag.partial == "" ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -1531,13 +1563,13 @@ component TagLine inherits HorizontalLayout {
         text: root.tag.partial;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
         vertical-alignment: center;
     }
     Rectangle {
         width: 22px;
         border-width: Theme.hairline;
-        border-color: remove.has-hover ? Theme.ink : Theme.line;
+        border-color: remove.has-hover ? CustomTheme.side-right-ink : Theme.line;
         accessible-role: button;
         accessible-label: "untag " + root.tag.name;
         accessible-action-default => { root.remove(); }
@@ -1545,7 +1577,7 @@ component TagLine inherits HorizontalLayout {
             text: "×";
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
         }
         remove := TouchArea {
             mouse-cursor: pointer;
@@ -1578,14 +1610,14 @@ component StepRow inherits HorizontalLayout {
         Text {
             text: root.step.name;
             font-size: Theme.text-sm;
-            color: root.step.found ? Theme.ink : Theme.muted;
+            color: root.step.found ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
             overflow: elide;
         }
         if root.step.note != "": Text {
             text: root.step.note;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.side-right-muted;
             overflow: elide;
         }
     }
@@ -1605,7 +1637,7 @@ component MetaLine inherits VerticalLayout {
             horizontal-stretch: 1;
             text: root.field.label;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
             vertical-alignment: center;
             overflow: elide;
             // Out of the layout: only its clipboard is wanted.
@@ -1628,7 +1660,7 @@ component MetaLine inherits VerticalLayout {
         text: root.field.value;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
         // By character: raw XMP holds words (a base64 thumbnail) longer than the panel.
         wrap: char-wrap;
     }
@@ -1640,13 +1672,13 @@ component Detail inherits HorizontalLayout {
     in property <string> value;
     spacing: 8px;
     height: 22px;
-    Label { width: 72px; text: root.label; }
+    RightLabel { width: 72px; text: root.label; }
     Text {
         horizontal-stretch: 1;
         text: root.value;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: Theme.ink;
+        color: CustomTheme.side-right-ink;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -1733,36 +1765,36 @@ component Inspector inherits VerticalLayout {
             alignment: start;
             spacing: 10px;
 
-            Label { text: root.heading; }
+            RightLabel { text: root.heading; }
             if root.selected == 0: Text {
                 text: root.name;
                 font-size: Theme.text-md;
-                color: Theme.ink;
+                color: CustomTheme.side-right-ink;
                 overflow: elide;
             }
             if root.selected == 0: Text {
                 text: root.count;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
-                color: Theme.muted;
+                color: CustomTheme.side-right-muted;
             }
 
             if root.io: HRule { }
-            if root.io: Label { text: "APPS"; }
+            if root.io: RightLabel { text: "APPS"; }
             if root.io && root.inputs == "" && root.outputs == "": Text {
                 text: "No app's input or output.";
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.side-right-muted;
             }
             if root.io && root.inputs != "": Text {
                 text: root.inputs;
                 font-size: Theme.text-sm;
-                color: Theme.ink;
+                color: CustomTheme.side-right-ink;
             }
             if root.io && root.outputs != "": Text {
                 text: root.outputs;
                 font-size: Theme.text-sm;
-                color: Theme.ink;
+                color: CustomTheme.side-right-ink;
             }
             if root.io: HorizontalLayout {
                 spacing: 6px;
@@ -1789,7 +1821,7 @@ component Inspector inherits VerticalLayout {
                 Text {
                     text: root.name;
                     font-size: Theme.text-sm;
-                    color: Theme.ink;
+                    color: CustomTheme.side-right-ink;
                     overflow: elide;
                     height: 24px;
                     vertical-alignment: center;
@@ -1805,7 +1837,7 @@ component Inspector inherits VerticalLayout {
             }
 
             if root.media: HRule { }
-            if root.media: Label { text: "TAGS"; }
+            if root.media: RightLabel { text: "TAGS"; }
             if root.media: VerticalLayout {
                 spacing: 2px;
                 for tag in root.tags: TagLine {
@@ -1824,10 +1856,10 @@ component Inspector inherits VerticalLayout {
             }
 
             if root.lineage: HRule { }
-            if root.lineage: Label { text: "LINEAGE"; }
+            if root.lineage: RightLabel { text: "LINEAGE"; }
             if root.lineage && root.steps.length == 0: Text {
                 text: "Nothing recorded: it starts here.";
-                color: Theme.muted;
+                color: CustomTheme.side-right-muted;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
             }
@@ -1835,7 +1867,7 @@ component Inspector inherits VerticalLayout {
                     spacing: 6px;
                     for step in root.steps: VerticalLayout {
                         spacing: 6px;
-                        if step.heading != "": Label { text: step.heading; height: 22px; }
+                        if step.heading != "": RightLabel { text: step.heading; height: 22px; }
                         StepRow { step: step; }
                     }
 
@@ -1852,8 +1884,8 @@ component Inspector inherits VerticalLayout {
                             accessible-action-default => { root.toggle-meta(); }
                             HorizontalLayout {
                                 spacing: 6px;
-                                Label { text: "METADATA"; }
-                                Label { text: root.meta-open ? "▾" : "▸"; horizontal-stretch: 1; }
+                                RightLabel { text: "METADATA"; }
+                                RightLabel { text: root.meta-open ? "▾" : "▸"; horizontal-stretch: 1; }
                             }
                             TouchArea {
                                 mouse-cursor: pointer;
@@ -1864,7 +1896,7 @@ component Inspector inherits VerticalLayout {
                             spacing: 10px;
                             for field in root.meta-fields: VerticalLayout {
                                 spacing: 6px;
-                                if field.heading != "": Label { text: field.heading; height: 22px; }
+                                if field.heading != "": RightLabel { text: field.heading; height: 22px; }
                                 MetaLine { field: field; }
                             }
                         }
@@ -1875,7 +1907,7 @@ component Inspector inherits VerticalLayout {
 
     // Pull: how many, then the button; while a pull runs, Cancel instead.
     if root.pull: HRule { }
-    if root.pull: Label { text: "PULL"; color: root.pull-marked ? Theme.alarm : Theme.muted; }
+    if root.pull: RightLabel { text: "PULL"; color: root.pull-marked ? Theme.alarm : CustomTheme.side-right-muted; }
     if root.pull && root.pull-marked && !root.pulling: Text {
         text: "Start here: press pull, and pictures from the server land in this folder.";
         font-size: Theme.text-sm;
@@ -1911,7 +1943,7 @@ component Inspector inherits VerticalLayout {
         text: root.pull-status != "" ? root.pull-status : "New pictures from the server, into this folder.";
         font-family: root.pull-status != "" ? Theme.mono : Theme.sans;
         font-size: Theme.text-xs;
-        color: root.pull-alarm ? Theme.alarm : Theme.muted;
+        color: root.pull-alarm ? Theme.alarm : CustomTheme.side-right-muted;
         wrap: word-wrap;
     }
 }
@@ -2190,6 +2222,10 @@ export component App inherits AppWindow {
     title: root.window-title;
     preferred-width: 980px;
     preferred-height: 640px;
+    // The bars and the panes on the custom theme's app ground, the places
+    // on its left side panel and the inspector on its right one; the large
+    // view and the badges' tip stay solid ([486]).
+    custom-ground: true;
     // No `min-width` or `min-height`: the window's minimum is its layouts'.
 
     property <int> per-line: root.active-pane == 1 ? second-pane.per-line : first-pane.per-line;
@@ -2540,185 +2576,189 @@ export component App inherits AppWindow {
                 vertical-stretch: 1;
 
                 // Places, then the tags in ~/Zyme, scrolling together.
-                VerticalLayout {
+                // On the custom theme's left side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.left;
                     width: 200px;
-                    padding-top: 12px;
-                    padding-bottom: 12px;
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
 
-                    Flickable {
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            alignment: start;
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 2px;
-
+                        Flickable {
+                            vertical-stretch: 1;
                             VerticalLayout {
-                                padding-bottom: 2px;
-                                SectionHead {
-                                    text: "PLACES";
-                                    section: "places";
-                                    open: root.places-open;
-                                    accepts: !root.picking;
-                                    toggled => { root.toggle-section("places"); keys.focus(); }
-                                    context(x, y) => { root.place-context-at(-1, x, y); }
-                                }
-                            }
-                            // Dragged up or down, a place moves a row per
-                            // pitch, an ink rule showing where it lands.
-                            if root.places-open: VerticalLayout {
+                                alignment: start;
+                                padding-left: 12px;
+                                padding-right: 12px;
                                 spacing: 2px;
-                                for place[index] in root.places: PlaceRow {
-                                    name: place.name;
-                                    inputs: place.inputs;
-                                    outputs: place.outputs;
-                                    gone: place.gone;
-                                    selected: place.current;
-                                    accepts: place.accepts;
-                                    into-trash: place.trash;
-                                    kind: "place";
-                                    index: index;
-                                    reorderable: !root.picking;
-                                    opacity: root.place-drag-row == index ? 0.5 : 1;
-                                    rule: root.place-drag-row >= 0 && root.place-drag-to == index && index != root.place-drag-row ? (index < root.place-drag-row ? -1 : 1) : 0;
-                                    pressed => {
-                                        root.go-place(index);
-                                        keys.focus();
+
+                                VerticalLayout {
+                                    padding-bottom: 2px;
+                                    SectionHead {
+                                        text: "PLACES";
+                                        section: "places";
+                                        open: root.places-open;
+                                        accepts: !root.picking;
+                                        toggled => { root.toggle-section("places"); keys.focus(); }
+                                        context(x, y) => { root.place-context-at(-1, x, y); }
                                     }
-                                    context(x, y) => { root.place-context-at(index, x, y); }
-                                    slide-began => {
-                                        root.tip-text = "";
-                                        root.place-drag-row = index;
-                                        root.place-drag-to = index;
+                                }
+                                // Dragged up or down, a place moves a row per
+                                // pitch, an ink rule showing where it lands.
+                                if root.places-open: VerticalLayout {
+                                    spacing: 2px;
+                                    for place[index] in root.places: PlaceRow {
+                                        name: place.name;
+                                        inputs: place.inputs;
+                                        outputs: place.outputs;
+                                        gone: place.gone;
+                                        selected: place.current;
+                                        accepts: place.accepts;
+                                        into-trash: place.trash;
+                                        kind: "place";
+                                        index: index;
+                                        reorderable: !root.picking;
+                                        opacity: root.place-drag-row == index ? 0.5 : 1;
+                                        rule: root.place-drag-row >= 0 && root.place-drag-to == index && index != root.place-drag-row ? (index < root.place-drag-row ? -1 : 1) : 0;
+                                        pressed => {
+                                            root.go-place(index);
+                                            keys.focus();
+                                        }
+                                        context(x, y) => { root.place-context-at(index, x, y); }
+                                        slide-began => {
+                                            root.tip-text = "";
+                                            root.place-drag-row = index;
+                                            root.place-drag-to = index;
+                                        }
+                                        slid(dy) => {
+                                            // Esc may have cancelled it since.
+                                            if root.place-drag-row == index {
+                                                root.place-drag-to = clamp(index + round(dy / (Theme.control + 2px)), 0, root.places.length - 1);
+                                            }
+                                        }
+                                        slide-ended => {
+                                            if root.place-drag-row == index && root.place-drag-to >= 0 && root.place-drag-to != index {
+                                                root.move-place(index, root.place-drag-to);
+                                            }
+                                            root.place-drag-row = -1;
+                                            root.place-drag-to = -1;
+                                            keys.focus();
+                                        }
+                                        hint(text, x, y) => { root.show-tip(text, x, y); }
+                                        unhint => { root.tip-text = ""; }
                                     }
-                                    slid(dy) => {
-                                        // Esc may have cancelled it since.
-                                        if root.place-drag-row == index {
-                                            root.place-drag-to = clamp(index + round(dy / (Theme.control + 2px)), 0, root.places.length - 1);
+                                }
+
+                                // The drives plugged in, under their labels; the
+                                // section goes when there are none.
+                                if root.drives.length > 0: VerticalLayout {
+                                    padding-top: 16px;
+                                    padding-bottom: 2px;
+                                    SectionHead {
+                                        text: "DRIVES";
+                                        section: "drives";
+                                        open: root.drives-open;
+                                        toggled => { root.toggle-section("drives"); keys.focus(); }
+                                    }
+                                }
+                                if root.drives-open: VerticalLayout {
+                                    spacing: 2px;
+                                    // A drop on one goes into its top folder,
+                                    // boxed in ink as a place is ([371]).
+                                    for drive[index] in root.drives: PlaceRow {
+                                        name: drive.name;
+                                        accepts: !root.picking;
+                                        kind: "drive";
+                                        index: index;
+                                        dim: !drive.mounted;
+                                        ejectable: drive.mounted;
+                                        count: drive.read-only ? "read-only" : "";
+                                        selected: drive.current;
+                                        pressed => {
+                                            root.go-drive(index);
+                                            keys.focus();
+                                        }
+                                        eject => {
+                                            root.eject-drive(index);
+                                            keys.focus();
+                                        }
+                                        context(x, y) => {
+                                            root.tip-text = "";
+                                            root.drive-menu-index = index;
+                                            drive-menu.open(x, y);
                                         }
                                     }
-                                    slide-ended => {
-                                        if root.place-drag-row == index && root.place-drag-to >= 0 && root.place-drag-to != index {
-                                            root.move-place(index, root.place-drag-to);
+                                }
+
+                                // The folders io.json names outside ~/Zyme, each
+                                // with its badge; the section goes when there are
+                                // none.
+                                if !root.picking && root.elsewhere.length > 0: VerticalLayout {
+                                    padding-top: 16px;
+                                    padding-bottom: 2px;
+                                    SectionHead {
+                                        text: "ELSEWHERE";
+                                        section: "elsewhere";
+                                        open: root.elsewhere-open;
+                                        toggled => { root.toggle-section("elsewhere"); keys.focus(); }
+                                    }
+                                }
+                                if !root.picking && root.elsewhere-open: VerticalLayout {
+                                    spacing: 2px;
+                                    for folder[index] in root.elsewhere: PlaceRow {
+                                        name: folder.name;
+                                        inputs: folder.inputs;
+                                        outputs: folder.outputs;
+                                        selected: folder.current;
+                                        pressed => {
+                                            root.go-elsewhere(index);
+                                            keys.focus();
                                         }
-                                        root.place-drag-row = -1;
-                                        root.place-drag-to = -1;
-                                        keys.focus();
+                                        hint(text, x, y) => { root.show-tip(text, x, y); }
+                                        unhint => { root.tip-text = ""; }
                                     }
-                                    hint(text, x, y) => { root.show-tip(text, x, y); }
-                                    unhint => { root.tip-text = ""; }
                                 }
-                            }
 
-                            // The drives plugged in, under their labels; the
-                            // section goes when there are none.
-                            if root.drives.length > 0: VerticalLayout {
-                                padding-top: 16px;
-                                padding-bottom: 2px;
-                                SectionHead {
-                                    text: "DRIVES";
-                                    section: "drives";
-                                    open: root.drives-open;
-                                    toggled => { root.toggle-section("drives"); keys.focus(); }
-                                }
-                            }
-                            if root.drives-open: VerticalLayout {
-                                spacing: 2px;
-                                // A drop on one goes into its top folder,
-                                // boxed in ink as a place is ([371]).
-                                for drive[index] in root.drives: PlaceRow {
-                                    name: drive.name;
-                                    accepts: !root.picking;
-                                    kind: "drive";
-                                    index: index;
-                                    dim: !drive.mounted;
-                                    ejectable: drive.mounted;
-                                    count: drive.read-only ? "read-only" : "";
-                                    selected: drive.current;
-                                    pressed => {
-                                        root.go-drive(index);
-                                        keys.focus();
-                                    }
-                                    eject => {
-                                        root.eject-drive(index);
-                                        keys.focus();
-                                    }
-                                    context(x, y) => {
-                                        root.tip-text = "";
-                                        root.drive-menu-index = index;
-                                        drive-menu.open(x, y);
+                                // TAGS is there while browsing, with no tags
+                                // yet too, so one can be made ([397]): its
+                                // heading's menu and the list's foot.
+                                if !root.picking: VerticalLayout {
+                                    padding-top: 16px;
+                                    padding-bottom: 2px;
+                                    SectionHead {
+                                        text: "TAGS";
+                                        section: "tags";
+                                        open: root.tags-open;
+                                        toggled => { root.toggle-section("tags"); keys.focus(); }
+                                        context(x, y) => { root.tag-context-at("", "", x, y); }
                                     }
                                 }
-                            }
-
-                            // The folders io.json names outside ~/Zyme, each
-                            // with its badge; the section goes when there are
-                            // none.
-                            if !root.picking && root.elsewhere.length > 0: VerticalLayout {
-                                padding-top: 16px;
-                                padding-bottom: 2px;
-                                SectionHead {
-                                    text: "ELSEWHERE";
-                                    section: "elsewhere";
-                                    open: root.elsewhere-open;
-                                    toggled => { root.toggle-section("elsewhere"); keys.focus(); }
-                                }
-                            }
-                            if !root.picking && root.elsewhere-open: VerticalLayout {
-                                spacing: 2px;
-                                for folder[index] in root.elsewhere: PlaceRow {
-                                    name: folder.name;
-                                    inputs: folder.inputs;
-                                    outputs: folder.outputs;
-                                    selected: folder.current;
-                                    pressed => {
-                                        root.go-elsewhere(index);
-                                        keys.focus();
+                                if !root.picking && root.tags-open: VerticalLayout {
+                                    spacing: 2px;
+                                    // Pictures dragged onto one are given it, the
+                                    // row boxed in ink as a place is ([397]).
+                                    for tag[index] in root.tags: PlaceRow {
+                                        name: tag.name;
+                                        count: tag.count;
+                                        key: tag.key;
+                                        selected: tag.current;
+                                        accepts: !root.in-trash;
+                                        kind: "tag";
+                                        index: index;
+                                        pressed => {
+                                            root.open-tag(tag.name);
+                                            keys.focus();
+                                        }
+                                        context(x, y) => { root.tag-context-at(tag.name, tag.key, x, y); }
                                     }
-                                    hint(text, x, y) => { root.show-tip(text, x, y); }
-                                    unhint => { root.tip-text = ""; }
-                                }
-                            }
-
-                            // TAGS is there while browsing, with no tags
-                            // yet too, so one can be made ([397]): its
-                            // heading's menu and the list's foot.
-                            if !root.picking: VerticalLayout {
-                                padding-top: 16px;
-                                padding-bottom: 2px;
-                                SectionHead {
-                                    text: "TAGS";
-                                    section: "tags";
-                                    open: root.tags-open;
-                                    toggled => { root.toggle-section("tags"); keys.focus(); }
-                                    context(x, y) => { root.tag-context-at("", "", x, y); }
-                                }
-                            }
-                            if !root.picking && root.tags-open: VerticalLayout {
-                                spacing: 2px;
-                                // Pictures dragged onto one are given it, the
-                                // row boxed in ink as a place is ([397]).
-                                for tag[index] in root.tags: PlaceRow {
-                                    name: tag.name;
-                                    count: tag.count;
-                                    key: tag.key;
-                                    selected: tag.current;
-                                    accepts: !root.in-trash;
-                                    kind: "tag";
-                                    index: index;
-                                    pressed => {
-                                        root.open-tag(tag.name);
-                                        keys.focus();
+                                    if !root.in-trash: PlaceRow {
+                                        name: "New tag…";
+                                        dim: true;
+                                        pressed => {
+                                            root.new-tag();
+                                        }
+                                        context(x, y) => { root.tag-context-at("", "", x, y); }
                                     }
-                                    context(x, y) => { root.tag-context-at(tag.name, tag.key, x, y); }
-                                }
-                                if !root.in-trash: PlaceRow {
-                                    name: "New tag…";
-                                    dim: true;
-                                    pressed => {
-                                        root.new-tag();
-                                    }
-                                    context(x, y) => { root.tag-context-at("", "", x, y); }
                                 }
                             }
                         }
@@ -2797,45 +2837,49 @@ export component App inherits AppWindow {
                 }
 
                 if root.info-shown && !root.picking: VRule { }
-                if root.info-shown && !root.picking: Inspector {
+                // On the custom theme's right side panel ([486]).
+                if root.info-shown && !root.picking: ZSidePanel {
+                    side: ZSide.right;
                     width: 280px;
-                    selected: root.info-selected;
-                    media: root.info-media;
-                    heading: root.info-heading;
-                    name: root.info-name;
-                    kind: root.info-kind;
-                    size: root.info-size;
-                    modified: root.info-modified;
-                    folder: root.info-folder;
-                    count: root.info-count;
-                    picture: root.info-picture;
-                    thumb: root.info-thumb;
-                    has-thumb: root.info-has-thumb;
-                    tags: root.info-tags;
-                    lineage: root.info-lineage;
-                    steps: root.info-steps;
-                    metadata: root.info-metadata;
-                    meta-open: root.info-meta-open;
-                    meta-fields: root.info-meta-fields;
-                    toggle-meta => { root.toggle-meta(); }
-                    pull: root.info-pull;
-                    pulling: root.info-pulling;
-                    pull-status: root.info-pull-status;
-                    pull-alarm: root.info-pull-alarm;
-                    pull-count <=> root.info-pull-count;
-                    pull-marked: root.info-pull-marked;
-                    start-pull(typed) => { root.pull(typed); }
-                    cancel-pull => { root.cancel-pull(); }
-                    add-tag(text) => { root.add-tag(text); }
-                    remove-tag(tag) => { root.remove-tag(tag); }
-                    show-in-folder => { root.show-in-folder(); }
-                    io: root.info-io;
-                    inputs: root.info-inputs;
-                    outputs: root.info-outputs;
-                    has-apps: root.has-apps;
-                    has-input-apps: root.has-input-apps;
-                    use-as(role, x, y) => { root.open-apps(role, x, y); }
-                    done => { keys.focus(); }
+                    Inspector {
+                        selected: root.info-selected;
+                        media: root.info-media;
+                        heading: root.info-heading;
+                        name: root.info-name;
+                        kind: root.info-kind;
+                        size: root.info-size;
+                        modified: root.info-modified;
+                        folder: root.info-folder;
+                        count: root.info-count;
+                        picture: root.info-picture;
+                        thumb: root.info-thumb;
+                        has-thumb: root.info-has-thumb;
+                        tags: root.info-tags;
+                        lineage: root.info-lineage;
+                        steps: root.info-steps;
+                        metadata: root.info-metadata;
+                        meta-open: root.info-meta-open;
+                        meta-fields: root.info-meta-fields;
+                        toggle-meta => { root.toggle-meta(); }
+                        pull: root.info-pull;
+                        pulling: root.info-pulling;
+                        pull-status: root.info-pull-status;
+                        pull-alarm: root.info-pull-alarm;
+                        pull-count <=> root.info-pull-count;
+                        pull-marked: root.info-pull-marked;
+                        start-pull(typed) => { root.pull(typed); }
+                        cancel-pull => { root.cancel-pull(); }
+                        add-tag(text) => { root.add-tag(text); }
+                        remove-tag(tag) => { root.remove-tag(tag); }
+                        show-in-folder => { root.show-in-folder(); }
+                        io: root.info-io;
+                        inputs: root.info-inputs;
+                        outputs: root.info-outputs;
+                        has-apps: root.has-apps;
+                        has-input-apps: root.has-input-apps;
+                        use-as(role, x, y) => { root.open-apps(role, x, y); }
+                        done => { keys.focus(); }
+                    }
                 }
             }
 
@@ -2868,7 +2912,7 @@ export component App inherits AppWindow {
                     if root.asking != "": Text {
                         text: root.asking;
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -2876,7 +2920,7 @@ export component App inherits AppWindow {
                     if root.replacing != "": Text {
                         text: "Replace " + root.replacing + "?";
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -2890,7 +2934,7 @@ export component App inherits AppWindow {
                         text: root.error != "" || Theme.bevel ? root.error : root.replacing != "" || root.asking != "" ? "" : root.status;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
-                        color: root.error != "" ? Theme.alarm : Theme.muted;
+                        color: root.error != "" ? Theme.alarm : CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         overflow: elide;
                     }

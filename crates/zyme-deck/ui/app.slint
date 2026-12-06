@@ -19,7 +19,7 @@
 // back which row moved. The chrome is the desktop language v0
 // (`core/app-feel.md`); the faces, the names and the flip are Zyme Draw's.
 
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZAppGround, ZPicture, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZColourPicker, ZColourSwatch, ZField, ZKeysSheet, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -273,7 +273,7 @@ component DockNotice inherits Rectangle {
     in property <string> text;
     in property <float> arrive: 1;
     border-width: Theme.hairline;
-    border-color: Theme.muted;
+    border-color: CustomTheme.side-right-muted;
     border-radius: 4px;
     background: Theme.wash;
     height: line.preferred-height + 16px;
@@ -284,7 +284,7 @@ component DockNotice inherits Rectangle {
         width: parent.width - 20px;
         text: root.text;
         font-size: Theme.text-sm;
-        color: Theme.ink;
+        color: CustomTheme.side-right-ink;
         wrap: word-wrap;
         horizontal-alignment: center;
     }
@@ -324,7 +324,7 @@ component Control inherits VerticalLayout {
     if root.item.kind == 0: Text {
         text: root.item.label;
         font-size: Theme.text-sm;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
         wrap: word-wrap;
     }
     // A slider, named on hover over its whole row, as Zyme Draw's label.
@@ -347,7 +347,7 @@ component Control inherits VerticalLayout {
             text: round(slider.value) + root.item.unit;
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -402,7 +402,7 @@ component Control inherits VerticalLayout {
             width: 72px;
             text: root.item.label;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.side-right-muted;
             vertical-alignment: center;
         }
         VerticalLayout {
@@ -419,7 +419,7 @@ component Control inherits VerticalLayout {
             text: root.item.hex;
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -436,7 +436,7 @@ component Control inherits VerticalLayout {
             width: 72px;
             text: root.item.label;
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.side-right-muted;
             vertical-alignment: center;
         }
         fewer := ZButton {
@@ -454,7 +454,7 @@ component Control inherits VerticalLayout {
             text: round(root.item.value);
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -594,7 +594,10 @@ component CommissionPage inherits Rectangle {
     property <length> gap: 14px;
     property <length> name-height: 16px;
 
-    background: Theme.pasteboard;
+    // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     TouchArea {
         scroll-event(event) => { accept }
@@ -607,12 +610,12 @@ component CommissionPage inherits Rectangle {
             font-family: Theme.mono;
             font-size: Theme.text-md;
             letter-spacing: Theme.tracking-label;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
         }
         Text {
             text: "Every cast opens on a commission: the card this face is for. Choose one, or let the deck decide.";
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             wrap: word-wrap;
         }
         Flickable {
@@ -640,7 +643,7 @@ component CommissionPage inherits Rectangle {
                     text: card.name;
                     font-size: Theme.text-xs;
                     letter-spacing: 0.04 * Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     horizontal-alignment: center;
                     vertical-alignment: top;
                     overflow: elide;
@@ -684,7 +687,10 @@ component PlatesPage inherits Rectangle {
     property <length> least: 150px;
     property <length> gap: 16px;
 
-    background: Theme.pasteboard;
+    // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     TouchArea {
         scroll-event(event) => { accept }
@@ -697,12 +703,12 @@ component PlatesPage inherits Rectangle {
             font-family: Theme.mono;
             font-size: Theme.text-md;
             letter-spacing: Theme.tracking-label;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
         }
         if root.error == "": Text {
             text: root.hint;
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             wrap: word-wrap;
         }
         if root.error != "": VerticalLayout {
@@ -710,14 +716,14 @@ component PlatesPage inherits Rectangle {
             Text {
                 text: root.error;
                 font-size: Theme.text-sm;
-                color: Theme.ink;
+                color: CustomTheme.app-ground-ink;
                 wrap: word-wrap;
             }
             if root.folder != "": Text {
                 text: root.folder;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 wrap: char-wrap;
             }
             HorizontalLayout {
@@ -743,7 +749,7 @@ component PlatesPage inherits Rectangle {
                 height: parent.tile-height;
                 border-radius: 4px;
                 border-width: take.has-hover ? 2px : Theme.hairline;
-                border-color: take.has-hover ? Theme.ink : Theme.line;
+                border-color: take.has-hover ? CustomTheme.app-ground-ink : Theme.line;
                 // White behind the plate: its window reads as the empty
                 // face will through it.
                 background: white;
@@ -795,7 +801,7 @@ component GroundPicker inherits VerticalLayout {
         text: "GROUND";
         font-size: Theme.text-xs;
         letter-spacing: 0.1 * Theme.text-xs;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
     }
     HorizontalLayout {
         spacing: 6px;
@@ -820,7 +826,7 @@ component GroundPicker inherits VerticalLayout {
             width: 72px;
             text: "Custom";
             font-size: Theme.text-xs;
-            color: Theme.muted;
+            color: CustomTheme.side-right-muted;
             vertical-alignment: center;
         }
         VerticalLayout {
@@ -837,7 +843,7 @@ component GroundPicker inherits VerticalLayout {
             text: root.hex;
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-right-ink;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
@@ -845,7 +851,7 @@ component GroundPicker inherits VerticalLayout {
     Text {
         text: "The color under the image. It bakes in with the arrangement when you draw.";
         font-size: Theme.text-sm;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
         wrap: word-wrap;
     }
 }
@@ -867,7 +873,7 @@ component PlacementLayers inherits VerticalLayout {
     if root.reorder: Text {
         text: "Drag to reorder the stack.";
         font-size: Theme.text-sm;
-        color: Theme.muted;
+        color: CustomTheme.side-right-muted;
         wrap: word-wrap;
     }
     Rectangle {
@@ -878,7 +884,7 @@ component PlacementLayers inherits VerticalLayout {
                 property <bool> lit: root.dragging >= 0 && root.over == index;
                 height: layer.loaded ? root.row-height : name-line.preferred-height + 10px;
                 border-width: Theme.hairline;
-                border-color: self.lit ? Theme.ink.with-alpha(0.5) : Theme.line;
+                border-color: self.lit ? CustomTheme.side-right-ink.with-alpha(0.5) : Theme.line;
                 border-radius: Theme.corner;
                 background: self.lit ? Theme.lit : Theme.wash;
                 opacity: root.dragging == index ? 0.4 : 1;
@@ -905,7 +911,7 @@ component PlacementLayers inherits VerticalLayout {
                         text: layer.name;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        color: CustomTheme.side-right-muted;
                         overflow: elide;
                         vertical-alignment: center;
                     }
@@ -986,7 +992,10 @@ component Page inherits Rectangle {
     // One line of name: every card's fits at 104 px.
     property <length> name-height: 16px;
 
-    background: Theme.pasteboard;
+    // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     // Nothing under the page is worked: the canvas takes no press or wheel.
     TouchArea {
@@ -1001,12 +1010,12 @@ component Page inherits Rectangle {
             font-family: Theme.mono;
             font-size: Theme.text-md;
             letter-spacing: Theme.tracking-label;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
         }
         Text {
             text: root.hint;
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             wrap: word-wrap;
         }
         if root.cards.length > 0: HorizontalLayout {
@@ -1033,7 +1042,7 @@ component Page inherits Rectangle {
                     width: parent.width;
                     height: parent.picture-height;
                     border-width: Theme.hairline;
-                    border-color: Theme.muted;
+                    border-color: CustomTheme.app-ground-muted;
                 }
                 caption := Text {
                     x: 0;
@@ -1042,7 +1051,7 @@ component Page inherits Rectangle {
                     // `uiText.json`'s `shared.workGlance`.
                     text: "Image Status";
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     horizontal-alignment: center;
                 }
             }
@@ -1073,7 +1082,10 @@ component Page inherits Rectangle {
                         width: parent.face-width;
                         height: parent.face-height;
                         border-radius: 6px;
-                        background: Theme.pasteboard;
+                        // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
                         drop-shadow-blur: 22px;
                         drop-shadow-color: #5fb56d8c;
                     }
@@ -1094,7 +1106,7 @@ component Page inherits Rectangle {
                         height: parent.face-height + (card.chosen ? 4px : 0);
                         border-radius: card.chosen ? 8px : 6px;
                         border-width: card.chosen ? 5px : Theme.hairline;
-                        border-color: card.chosen ? #5fb56d : touch.has-hover ? Theme.muted : Theme.line;
+                        border-color: card.chosen ? #5fb56d : touch.has-hover ? CustomTheme.app-ground-muted : Theme.line;
                     }
                     // How many of it are left: Zyme Draw's ×count chip.
                     CountChip {
@@ -1109,7 +1121,7 @@ component Page inherits Rectangle {
                         text: card.name;
                         font-size: Theme.text-xs;
                         letter-spacing: 0.04 * Theme.text-xs;
-                        color: card.chosen ? #5fb56d : Theme.muted;
+                        color: card.chosen ? #5fb56d : CustomTheme.app-ground-muted;
                         horizontal-alignment: center;
                         vertical-alignment: top;
                         overflow: elide;
@@ -1166,7 +1178,7 @@ component Page inherits Rectangle {
             Text {
                 text: root.foot;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
                 wrap: word-wrap;
                 horizontal-stretch: 1;
@@ -1203,7 +1215,10 @@ component Grid inherits Rectangle {
     callback clicked(int);
     callback confirmed();
 
-    background: Theme.pasteboard;
+    // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     VerticalLayout {
         padding: 20px;
@@ -1214,12 +1229,12 @@ component Grid inherits Rectangle {
             font-family: Theme.mono;
             font-size: Theme.text-md;
             letter-spacing: Theme.tracking-label;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
         }
         Text {
             text: root.hint;
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             wrap: word-wrap;
         }
         // Square tiles 8 px apart, as Zyme Draw's `.grid-thumbs`: as big
@@ -1249,7 +1264,7 @@ component Grid inherits Rectangle {
                 // Taken: Zyme Draw's place green and stash amber, a mark of
                 // its own that stays with it (`core/app-feel.md` §3.16).
                 border-width: tile.badge != "" ? 2px : Theme.hairline;
-                border-color: tile.badge == "STASH" ? #d9a441 : tile.badge != "" ? #5fb56d : (touch.has-hover ? Theme.muted : Theme.line);
+                border-color: tile.badge == "STASH" ? #d9a441 : tile.badge != "" ? #5fb56d : (touch.has-hover ? CustomTheme.app-ground-muted : Theme.line);
                 if tile.badge != "": Rectangle {
                     x: 8px;
                     y: 8px;
@@ -1278,7 +1293,7 @@ component Grid inherits Rectangle {
                 text: root.foot;
                 font-family: Theme.mono;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
                 wrap: word-wrap;
                 horizontal-stretch: 1;
@@ -1308,7 +1323,10 @@ component Plinth inherits Rectangle {
     in property <image> piece;
     in property <string> caption;
 
-    background: Theme.pasteboard;
+    // The app ground ([486]): the custom theme's picture over the canvas
+    // under the page, else the pasteboard as always.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     // Nothing under the Plinth is worked: the canvas takes no press or wheel.
     TouchArea {
@@ -1327,7 +1345,7 @@ component Plinth inherits Rectangle {
         font-family: Theme.mono;
         font-size: Theme.text-xs;
         letter-spacing: Theme.tracking-label;
-        color: Theme.muted;
+        color: CustomTheme.app-ground-muted;
         horizontal-alignment: center;
     }
 }
@@ -1455,7 +1473,10 @@ component OpeningPage inherits Rectangle {
     // The second door: Foundry, past the same check of the folders.
     callback foundry();
 
-    background: Theme.window-ground;
+    // The app ground ([486]): the custom theme's picture over what's under
+    // the page, else the window's ground as always. The sheet stays solid.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.window-ground;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     // The input folder has the caret whenever the page shows, at the start
     // and back from a session, as Zyme Draw's `autoFocus` on its field.
@@ -1673,7 +1694,10 @@ component DeckEditorPage inherits Rectangle {
     // A pool face clicked: it opens larger.
     callback zoom(int);
 
-    background: Theme.window-ground;
+    // The app ground ([486]): the custom theme's picture over what's under
+    // the page, else the window's ground as always. The sheet stays solid.
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.window-ground;
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     pane := Flickable {
         width: parent.width;
@@ -2222,6 +2246,10 @@ export component App inherits AppWindow {
     title: "Deck";
     preferred-width: 1280px;
     preferred-height: 880px;
+    // The header and the pages over the canvas on the custom theme's app
+    // ground, the panel on its right side panel; cards, sheets and the
+    // overlays stay solid ([486]).
+    custom-ground: true;
 
     // The panel, in Zyme Draw's order: the title, a card lying in it (the
     // Coda's) and the card's name, the lines, the controls, the choices,
@@ -2591,7 +2619,7 @@ export component App inherits AppWindow {
                     font-family: Theme.mono;
                     font-size: Theme.text-sm;
                     letter-spacing: 0.2 * Theme.text-sm;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     vertical-alignment: center;
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -2602,7 +2630,7 @@ export component App inherits AppWindow {
                     if root.foundry && root.foundry-note != "": Text {
                         text: root.foundry-note;
                         font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                     // The deck overlay ([429]).
@@ -2755,374 +2783,378 @@ export component App inherits AppWindow {
                 // The panel: what this moment is and the card's tools, which
                 // scroll, then the dock pinned at the foot, so the deck never
                 // moves; where there's no dock, the beat's one button.
-                VerticalLayout {
+                // On the custom theme's right side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.right;
                     width: root.panel-width;
-                    padding: root.panel-padding;
-                    spacing: 16px;
+                    VerticalLayout {
+                        padding: root.panel-padding;
+                        spacing: 16px;
 
-                    panel-scroll := Flickable {
-                        vertical-stretch: 1;
-                        min-height: 60px;
-                        // Its own sizes, not its rows' (a Flickable's
-                        // default), so Skim's turned card can be sized to
-                        // its height without a loop ([456]).
-                        preferred-height: 60px;
-                        max-height: 100000px;
-                        width: root.panel-width - 2 * root.panel-padding;
-                        content-height: rows.preferred-height;
-                        // It scrolls by the wheel, as Zyme Draw's
-                        // `panel-scroll` does: a drag is the layers list's,
-                        // or a slider's, never the panel's.
-                        mouse-drag-pan-enabled: false;
-                        rows := VerticalLayout {
-                            width: parent.width;
-                            spacing: 12px;
-                            alignment: start;
-                            // The round's title, the card and its tools: what
-                            // shows above the dock at the minimum size, with
-                            // no scrolling ([440]); the layers list and the
-                            // piece written may go below the fold.
-                            // In three parts, so Skim's turned card can take
-                            // what the other two leave; the gaps are the
-                            // parts' padding, as they were the one list's.
-                            tools := VerticalLayout {
-                                tools-head := VerticalLayout {
-                                    spacing: 12px;
-                                    Text {
-                                        text: root.phase-title;
-                                        font-family: Theme.mono;
-                                        font-size: Theme.text-sm;
-                                        letter-spacing: 0.2 * Theme.text-sm;
-                                        color: Theme.ink;
-                                    }
-                                    // The Coda lies here, at the panel's size (Zyme
-                                    // Draw's `card--panel`, 200 px or 70 %).
-                                    if root.panel-card-shown: HorizontalLayout {
-                                        alignment: center;
-                                        PanelCard {
-                                            width: min(200px, 0.7 * (root.panel-width - 2 * root.panel-padding));
-                                            height: self.width * 1040 / 745;
-                                            face: root.panel-card;
-                                            name: root.card-name;
-                                            kind: root.panel-card-kind;
-                                            flip: root.beat-flip;
-                                            lit: panel-zoom.has-hover;
-                                            // It opens larger, as Zyme Draw's does.
-                                            panel-zoom := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.zoom-panel(); keys.focus(); }
-                                            }
-                                            // Zyme Draw's "View larger", over the
-                                            // face's top.
-                                            if panel-zoom.has-hover: HoverName {
-                                                x: 6px;
-                                                y: 6px;
-                                                text: "View larger";
+                        panel-scroll := Flickable {
+                            vertical-stretch: 1;
+                            min-height: 60px;
+                            // Its own sizes, not its rows' (a Flickable's
+                            // default), so Skim's turned card can be sized to
+                            // its height without a loop ([456]).
+                            preferred-height: 60px;
+                            max-height: 100000px;
+                            width: root.panel-width - 2 * root.panel-padding;
+                            content-height: rows.preferred-height;
+                            // It scrolls by the wheel, as Zyme Draw's
+                            // `panel-scroll` does: a drag is the layers list's,
+                            // or a slider's, never the panel's.
+                            mouse-drag-pan-enabled: false;
+                            rows := VerticalLayout {
+                                width: parent.width;
+                                spacing: 12px;
+                                alignment: start;
+                                // The round's title, the card and its tools: what
+                                // shows above the dock at the minimum size, with
+                                // no scrolling ([440]); the layers list and the
+                                // piece written may go below the fold.
+                                // In three parts, so Skim's turned card can take
+                                // what the other two leave; the gaps are the
+                                // parts' padding, as they were the one list's.
+                                tools := VerticalLayout {
+                                    tools-head := VerticalLayout {
+                                        spacing: 12px;
+                                        Text {
+                                            text: root.phase-title;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-sm;
+                                            letter-spacing: 0.2 * Theme.text-sm;
+                                            color: CustomTheme.side-right-ink;
+                                        }
+                                        // The Coda lies here, at the panel's size (Zyme
+                                        // Draw's `card--panel`, 200 px or 70 %).
+                                        if root.panel-card-shown: HorizontalLayout {
+                                            alignment: center;
+                                            PanelCard {
+                                                width: min(200px, 0.7 * (root.panel-width - 2 * root.panel-padding));
+                                                height: self.width * 1040 / 745;
+                                                face: root.panel-card;
+                                                name: root.card-name;
+                                                kind: root.panel-card-kind;
+                                                flip: root.beat-flip;
+                                                lit: panel-zoom.has-hover;
+                                                // It opens larger, as Zyme Draw's does.
+                                                panel-zoom := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.zoom-panel(); keys.focus(); }
+                                                }
+                                                // Zyme Draw's "View larger", over the
+                                                // face's top.
+                                                if panel-zoom.has-hover: HoverName {
+                                                    x: 6px;
+                                                    y: 6px;
+                                                    text: "View larger";
+                                                }
                                             }
                                         }
+                                        // The card's name under the art: art alone
+                                        // shouldn't have to name the card.
+                                        if root.card-name != "": Text {
+                                            text: root.card-name;
+                                            font-size: Theme.text-md;
+                                            font-weight: 300;
+                                            letter-spacing: 0.12 * Theme.text-md;
+                                            color: CustomTheme.side-right-ink;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
                                     }
-                                    // The card's name under the art: art alone
-                                    // shouldn't have to name the card.
-                                    if root.card-name != "": Text {
-                                        text: root.card-name;
-                                        font-size: Theme.text-md;
-                                        font-weight: 300;
-                                        letter-spacing: 0.12 * Theme.text-md;
-                                        color: Theme.ink;
-                                        horizontal-alignment: center;
-                                        wrap: word-wrap;
+                                    // Skim's turned card, large, its name under it
+                                    // ([456]; Zyme Draw lays it on the deck). It
+                                    // turns over where it lies and opens larger.
+                                    if root.top-shown: VerticalLayout {
+                                        padding-top: 12px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            FlipCard {
+                                                height: clamp(root.turned-room - turned-name.preferred-height, 96px, root.turned-full);
+                                                width: self.height * 745 / 1040;
+                                                face: root.top-face;
+                                                name: root.top-name;
+                                                flip: root.top-turn;
+                                                in-place: true;
+                                                lit: turned-zoom.has-hover;
+                                                turned-zoom := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.zoom-turned(); keys.focus(); }
+                                                }
+                                                // Zyme Draw's "View larger", over
+                                                // the face's top.
+                                                if turned-zoom.has-hover: HoverName {
+                                                    x: 6px;
+                                                    y: 6px;
+                                                    text: "View larger";
+                                                }
+                                            }
+                                        }
+                                        turned-name := Text {
+                                            text: root.top-name;
+                                            font-size: Theme.text-md;
+                                            font-weight: 300;
+                                            letter-spacing: 0.08 * Theme.text-md;
+                                            color: CustomTheme.side-right-ink;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                    tools-body := VerticalLayout {
+                                        padding-top: root.lines.length > 0 || root.controls.length > 0 || root.ground-shown ? 12px : 0;
+                                        spacing: 12px;
+                                        for line in root.lines: Text {
+                                            text: line.text;
+                                            font-size: Theme.text-sm;
+                                            color: line.error ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                                            wrap: word-wrap;
+                                        }
+                                        for row[index] in root.controls: Control {
+                                            item: row;
+                                            slid(value) => { root.control-slid(index, value); }
+                                            released => { root.control-released(index); keys.focus(); }
+                                            chosen(option) => { root.control-chosen(index, option); keys.focus(); }
+                                            pick(x, y) => { dye-picker.open("dye", x, y); }
+                                        }
+                                        if root.ground-shown: GroundPicker {
+                                            swatches: root.ground-swatches;
+                                            chosen: root.ground-chosen;
+                                            colour: root.ground;
+                                            hex: root.ground-hex;
+                                            swatch(index) => { root.ground-swatch(index); keys.focus(); }
+                                            pick(x, y) => { dye-picker.open("ground", x, y); }
+                                        }
                                     }
                                 }
-                                // Skim's turned card, large, its name under it
-                                // ([456]; Zyme Draw lays it on the deck). It
-                                // turns over where it lies and opens larger.
-                                if root.top-shown: VerticalLayout {
-                                    padding-top: 12px;
+                                if root.placed.length > 0: PlacementLayers {
+                                    layers: root.placed;
+                                    reorder: root.reorder;
+                                    reordered(from, to) => { root.reorder-layer(from, to); keys.focus(); }
+                                }
+                                // The piece written: Zyme Draw's thumbnail, "Saved
+                                // to:", the path and Open output folder, in its order.
+                                if root.saved-path != "": VerticalLayout {
                                     spacing: 8px;
+                                    ZPicture {
+                                        source: root.saved-thumb;
+                                        height: 200px;
+                                    }
+                                    Text {
+                                        text: "Saved to:";
+                                        font-size: Theme.text-sm;
+                                        color: CustomTheme.side-right-muted;
+                                    }
+                                    Text {
+                                        text: root.saved-path;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.text-xs;
+                                        color: CustomTheme.side-right-ink;
+                                        wrap: char-wrap;
+                                    }
+                                    if root.saved-note != "": Text {
+                                        text: root.saved-note;
+                                        font-size: Theme.text-sm;
+                                        color: CustomTheme.side-right-muted;
+                                        wrap: word-wrap;
+                                    }
                                     HorizontalLayout {
-                                        alignment: center;
-                                        FlipCard {
-                                            height: clamp(root.turned-room - turned-name.preferred-height, 96px, root.turned-full);
-                                            width: self.height * 745 / 1040;
-                                            face: root.top-face;
-                                            name: root.top-name;
-                                            flip: root.top-turn;
-                                            in-place: true;
-                                            lit: turned-zoom.has-hover;
-                                            turned-zoom := TouchArea {
+                                        alignment: start;
+                                        ZButton {
+                                            text: "Open output folder";
+                                            clicked => { root.open-output(); keys.focus(); }
+                                        }
+                                    }
+                                }
+                                for choice[index] in root.choices: ZButton {
+                                    text: choice;
+                                    clicked => { root.choice(index); keys.focus(); }
+                                }
+                            }
+                        }
+                        // Click-only, as Zyme Draw's: accepting the Coda, or a
+                        // new piece (Enter does that one too, on the Plinth).
+                        if root.primary != "": foot-button := ZButton {
+                            height: 40px;
+                            text: root.primary;
+                            primary: true;
+                            clicked => { root.primary-pressed(); keys.focus(); }
+                            if foot-button.hovered && root.primary-tip != "": HoverName {
+                                text: root.primary-tip;
+                            }
+                        }
+                        if root.show-undo: HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            undo-button := ZButton {
+                                text: "Undo";
+                                enabled: root.can-undo;
+                                clicked => { root.undo(false); keys.focus(); }
+                                if undo-button.hovered: HoverName {
+                                    text: root.command-key + "+Z";
+                                }
+                            }
+                            redo-button := ZButton {
+                                text: "Redo";
+                                enabled: root.can-redo;
+                                clicked => { root.undo(true); keys.focus(); }
+                                if redo-button.hovered: HoverName {
+                                    text: root.command-key + "+Shift+Z";
+                                }
+                            }
+                        }
+                        if root.notice != "": Text {
+                            text: root.notice;
+                            font-size: Theme.text-sm;
+                            color: CustomTheme.side-right-ink;
+                            wrap: word-wrap;
+                        }
+
+                        // The dock (Zyme Draw's `DeckDock`): the slot above the
+                        // deck, the deck (the button) and the card dealt beside
+                        // it, the count and the standing line.
+                        if root.dock-shown: VerticalLayout {
+                            // The room past its own is the tools'.
+                            vertical-stretch: 0;
+                            spacing: 8px;
+                            HRule { }
+                            // One slot for the held right and the one-shot lines:
+                            // the newest line while it stands, else the token.
+                            if root.dock-notice != "": VerticalLayout {
+                                padding-top: 6px;
+                                DockNotice {
+                                    text: root.dock-notice;
+                                    arrive: root.notice-in;
+                                }
+                            }
+                            if root.dock-notice == "" && root.delay-held: HorizontalLayout {
+                                padding-top: 6px;
+                                spacing: 10px;
+                                alignment: start;
+                                CardFace {
+                                    face: root.delay-face;
+                                    name: "Delay";
+                                    name-size: 9px;
+                                    width: root.dock-small ? 32px : 64px;
+                                    height: self.width * 1040 / 745;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "held: the first Coda can be set aside";
+                                    font-size: Theme.text-sm;
+                                    color: CustomTheme.side-right-muted;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                // Room for the offset backs under the stack.
+                                padding-bottom: 10px;
+                                // The deck, a back on top: Skim's turned card
+                                // lies in the panel, not here ([456]).
+                                VerticalLayout {
+                                    width: root.card-width;
+                                    alignment: end;
+                                    deck := Rectangle {
+                                        height: root.card-height;
+                                        // Disabled, the deck dims.
+                                        opacity: root.deck-enabled ? 1 : 0.45;
+                                        // Two backs behind the top card, offset
+                                        // down and left: the deck reads as a stack.
+                                        CardBack { x: -6px; y: 8px; width: parent.width; height: parent.height; }
+                                        CardBack { x: -3px; y: 4px; width: parent.width; height: parent.height; }
+                                        CardBack {
+                                            y: draw.has-hover && root.deck-enabled ? -5px : 0;
+                                            width: parent.width;
+                                            height: parent.height;
+                                            border-color: draw.has-hover && root.deck-enabled ? CustomTheme.side-right-ink : Theme.line;
+                                            animate y { duration: 140ms; easing: ease; }
+                                        }
+                                        // Always under the pointer, so the deck
+                                        // names itself on hover even while it
+                                        // can't be drawn; a press then does
+                                        // nothing.
+                                        draw := TouchArea {
+                                            mouse-cursor: root.deck-enabled ? pointer : default;
+                                            clicked => {
+                                                if root.deck-enabled {
+                                                    root.deck-pressed();
+                                                }
+                                                keys.focus();
+                                            }
+                                        }
+                                        // Zyme Draw's `title`: what the deck will
+                                        // do, and its key.
+                                        if draw.has-hover && root.deck-action != "": HoverName {
+                                            text: root.deck-action + " — Enter";
+                                        }
+                                    }
+                                }
+                                // Empty until a card is dealt; the columns are
+                                // fixed, so the deck stays put either way.
+                                VerticalLayout {
+                                    width: root.card-width;
+                                    alignment: end;
+                                    Rectangle {
+                                        height: root.card-height;
+                                        if root.face-shown: FlipCard {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            face: root.face;
+                                            name: root.face-name;
+                                            flip: root.flip;
+                                            lit: dealt-zoom.has-hover;
+                                            // The dealt card opens larger.
+                                            dealt-zoom := TouchArea {
                                                 mouse-cursor: pointer;
-                                                clicked => { root.zoom-turned(); keys.focus(); }
+                                                clicked => { root.zoom-dealt(); keys.focus(); }
                                             }
                                             // Zyme Draw's "View larger", over
                                             // the face's top.
-                                            if turned-zoom.has-hover: HoverName {
+                                            if dealt-zoom.has-hover: HoverName {
                                                 x: 6px;
                                                 y: 6px;
                                                 text: "View larger";
                                             }
                                         }
                                     }
-                                    turned-name := Text {
-                                        text: root.top-name;
-                                        font-size: Theme.text-md;
-                                        font-weight: 300;
-                                        letter-spacing: 0.08 * Theme.text-md;
-                                        color: Theme.ink;
-                                        horizontal-alignment: center;
-                                    }
                                 }
-                                tools-body := VerticalLayout {
-                                    padding-top: root.lines.length > 0 || root.controls.length > 0 || root.ground-shown ? 12px : 0;
-                                    spacing: 12px;
-                                    for line in root.lines: Text {
-                                        text: line.text;
-                                        font-size: Theme.text-sm;
-                                        color: line.error ? Theme.ink : Theme.muted;
+                                // The small form's count and standing line,
+                                // beside the cards rather than under them.
+                                // Its width set, so the line's height is taken
+                                // at the width it wraps to.
+                                if root.dock-small: VerticalLayout {
+                                    width: root.panel-width - 2 * root.panel-padding - 2 * root.card-width - 24px;
+                                    alignment: center;
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.deck-count;
+                                        font-size: Theme.text-xs;
+                                        color: CustomTheme.side-right-muted;
+                                    }
+                                    Text {
+                                        text: root.deck-hint;
+                                        font-size: Theme.text-xs;
+                                        color: CustomTheme.side-right-muted;
                                         wrap: word-wrap;
                                     }
-                                    for row[index] in root.controls: Control {
-                                        item: row;
-                                        slid(value) => { root.control-slid(index, value); }
-                                        released => { root.control-released(index); keys.focus(); }
-                                        chosen(option) => { root.control-chosen(index, option); keys.focus(); }
-                                        pick(x, y) => { dye-picker.open("dye", x, y); }
-                                    }
-                                    if root.ground-shown: GroundPicker {
-                                        swatches: root.ground-swatches;
-                                        chosen: root.ground-chosen;
-                                        colour: root.ground;
-                                        hex: root.ground-hex;
-                                        swatch(index) => { root.ground-swatch(index); keys.focus(); }
-                                        pick(x, y) => { dye-picker.open("ground", x, y); }
-                                    }
                                 }
                             }
-                            if root.placed.length > 0: PlacementLayers {
-                                layers: root.placed;
-                                reorder: root.reorder;
-                                reordered(from, to) => { root.reorder-layer(from, to); keys.focus(); }
+                            if !root.dock-small: Text {
+                                text: root.deck-count;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                                horizontal-alignment: center;
                             }
-                            // The piece written: Zyme Draw's thumbnail, "Saved
-                            // to:", the path and Open output folder, in its order.
-                            if root.saved-path != "": VerticalLayout {
-                                spacing: 8px;
-                                ZPicture {
-                                    source: root.saved-thumb;
-                                    height: 200px;
-                                }
-                                Text {
-                                    text: "Saved to:";
-                                    font-size: Theme.text-sm;
-                                    color: Theme.muted;
-                                }
-                                Text {
-                                    text: root.saved-path;
-                                    font-family: Theme.mono;
-                                    font-size: Theme.text-xs;
-                                    color: Theme.ink;
-                                    wrap: char-wrap;
-                                }
-                                if root.saved-note != "": Text {
-                                    text: root.saved-note;
-                                    font-size: Theme.text-sm;
-                                    color: Theme.muted;
-                                    wrap: word-wrap;
-                                }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    ZButton {
-                                        text: "Open output folder";
-                                        clicked => { root.open-output(); keys.focus(); }
-                                    }
-                                }
-                            }
-                            for choice[index] in root.choices: ZButton {
-                                text: choice;
-                                clicked => { root.choice(index); keys.focus(); }
-                            }
-                        }
-                    }
-                    // Click-only, as Zyme Draw's: accepting the Coda, or a
-                    // new piece (Enter does that one too, on the Plinth).
-                    if root.primary != "": foot-button := ZButton {
-                        height: 40px;
-                        text: root.primary;
-                        primary: true;
-                        clicked => { root.primary-pressed(); keys.focus(); }
-                        if foot-button.hovered && root.primary-tip != "": HoverName {
-                            text: root.primary-tip;
-                        }
-                    }
-                    if root.show-undo: HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        undo-button := ZButton {
-                            text: "Undo";
-                            enabled: root.can-undo;
-                            clicked => { root.undo(false); keys.focus(); }
-                            if undo-button.hovered: HoverName {
-                                text: root.command-key + "+Z";
-                            }
-                        }
-                        redo-button := ZButton {
-                            text: "Redo";
-                            enabled: root.can-redo;
-                            clicked => { root.undo(true); keys.focus(); }
-                            if redo-button.hovered: HoverName {
-                                text: root.command-key + "+Shift+Z";
-                            }
-                        }
-                    }
-                    if root.notice != "": Text {
-                        text: root.notice;
-                        font-size: Theme.text-sm;
-                        color: Theme.ink;
-                        wrap: word-wrap;
-                    }
-
-                    // The dock (Zyme Draw's `DeckDock`): the slot above the
-                    // deck, the deck (the button) and the card dealt beside
-                    // it, the count and the standing line.
-                    if root.dock-shown: VerticalLayout {
-                        // The room past its own is the tools'.
-                        vertical-stretch: 0;
-                        spacing: 8px;
-                        HRule { }
-                        // One slot for the held right and the one-shot lines:
-                        // the newest line while it stands, else the token.
-                        if root.dock-notice != "": VerticalLayout {
-                            padding-top: 6px;
-                            DockNotice {
-                                text: root.dock-notice;
-                                arrive: root.notice-in;
-                            }
-                        }
-                        if root.dock-notice == "" && root.delay-held: HorizontalLayout {
-                            padding-top: 6px;
-                            spacing: 10px;
-                            alignment: start;
-                            CardFace {
-                                face: root.delay-face;
-                                name: "Delay";
-                                name-size: 9px;
-                                width: root.dock-small ? 32px : 64px;
-                                height: self.width * 1040 / 745;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: "held: the first Coda can be set aside";
-                                font-size: Theme.text-sm;
-                                color: Theme.muted;
-                                vertical-alignment: center;
+                            if !root.dock-small: Text {
+                                text: root.deck-hint;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                                horizontal-alignment: center;
                                 wrap: word-wrap;
                             }
-                        }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            // Room for the offset backs under the stack.
-                            padding-bottom: 10px;
-                            // The deck, a back on top: Skim's turned card
-                            // lies in the panel, not here ([456]).
-                            VerticalLayout {
-                                width: root.card-width;
-                                alignment: end;
-                                deck := Rectangle {
-                                    height: root.card-height;
-                                    // Disabled, the deck dims.
-                                    opacity: root.deck-enabled ? 1 : 0.45;
-                                    // Two backs behind the top card, offset
-                                    // down and left: the deck reads as a stack.
-                                    CardBack { x: -6px; y: 8px; width: parent.width; height: parent.height; }
-                                    CardBack { x: -3px; y: 4px; width: parent.width; height: parent.height; }
-                                    CardBack {
-                                        y: draw.has-hover && root.deck-enabled ? -5px : 0;
-                                        width: parent.width;
-                                        height: parent.height;
-                                        border-color: draw.has-hover && root.deck-enabled ? Theme.ink : Theme.line;
-                                        animate y { duration: 140ms; easing: ease; }
-                                    }
-                                    // Always under the pointer, so the deck
-                                    // names itself on hover even while it
-                                    // can't be drawn; a press then does
-                                    // nothing.
-                                    draw := TouchArea {
-                                        mouse-cursor: root.deck-enabled ? pointer : default;
-                                        clicked => {
-                                            if root.deck-enabled {
-                                                root.deck-pressed();
-                                            }
-                                            keys.focus();
-                                        }
-                                    }
-                                    // Zyme Draw's `title`: what the deck will
-                                    // do, and its key.
-                                    if draw.has-hover && root.deck-action != "": HoverName {
-                                        text: root.deck-action + " — Enter";
-                                    }
-                                }
-                            }
-                            // Empty until a card is dealt; the columns are
-                            // fixed, so the deck stays put either way.
-                            VerticalLayout {
-                                width: root.card-width;
-                                alignment: end;
-                                Rectangle {
-                                    height: root.card-height;
-                                    if root.face-shown: FlipCard {
-                                        width: parent.width;
-                                        height: parent.height;
-                                        face: root.face;
-                                        name: root.face-name;
-                                        flip: root.flip;
-                                        lit: dealt-zoom.has-hover;
-                                        // The dealt card opens larger.
-                                        dealt-zoom := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.zoom-dealt(); keys.focus(); }
-                                        }
-                                        // Zyme Draw's "View larger", over
-                                        // the face's top.
-                                        if dealt-zoom.has-hover: HoverName {
-                                            x: 6px;
-                                            y: 6px;
-                                            text: "View larger";
-                                        }
-                                    }
-                                }
-                            }
-                            // The small form's count and standing line,
-                            // beside the cards rather than under them.
-                            // Its width set, so the line's height is taken
-                            // at the width it wraps to.
-                            if root.dock-small: VerticalLayout {
-                                width: root.panel-width - 2 * root.panel-padding - 2 * root.card-width - 24px;
-                                alignment: center;
-                                spacing: 6px;
-                                Text {
-                                    text: root.deck-count;
-                                    font-size: Theme.text-xs;
-                                    color: Theme.muted;
-                                }
-                                Text {
-                                    text: root.deck-hint;
-                                    font-size: Theme.text-xs;
-                                    color: Theme.muted;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                        if !root.dock-small: Text {
-                            text: root.deck-count;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                            horizontal-alignment: center;
-                        }
-                        if !root.dock-small: Text {
-                            text: root.deck-hint;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
                         }
                     }
                 }

@@ -287,9 +287,10 @@ fn paint_band(
 }
 
 /// Flattens `doc` into a PNG or JPEG, chosen by `path`'s extension. JPEG has
-/// no alpha, so it's flattened onto white, the paper.
+/// no alpha, so it's flattened onto white, the paper. Guides ([482]) are
+/// left out.
 pub fn export(doc: &Document, path: &Path) -> Result<(), Error> {
-    let flat = flatten(doc);
+    let flat = if doc.has_guides() { flatten(&doc.without_guides()) } else { flatten(doc) };
     match ImageFormat::from_path(path)? {
         ImageFormat::Png => flat.save(path)?,
         ImageFormat::Jpeg => onto_white(&flat).save(path)?,

@@ -189,7 +189,7 @@ fn a_running_window_follows_a_theme_change() {
     assert_eq!((ground(), painted.get()), (slint::Color::from_rgb_u8(0x00, 0x47, 0xab), 2));
     assert_eq!(shades(&hello)[2], "#003699ff", "the pasteboard with it");
     // Not before the watch looks again.
-    store(r##"{"theme": {"ground": "#8a3b2e", "custom": "#8a3b2e"}}"##);
+    store(r##"{"theme": {"ground": "#8a3b2e", "own_colour": "#8a3b2e"}}"##);
     i_slint_backend_testing::mock_elapsed_time(zyme_app::theme::EVERY / 5);
     slint::platform::update_timers_and_animations();
     assert_eq!(painted.get(), 2);

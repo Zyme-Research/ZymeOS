@@ -109,7 +109,7 @@ struct Watch<T> {
     read: fn(&Path) -> T,
 }
 
-impl<T: Copy + PartialEq> Watch<T> {
+impl<T: Clone + PartialEq> Watch<T> {
     /// Reads `file` now: with none (no config folder) it's `absent` for
     /// good.
     fn new(file: Option<PathBuf>, read: fn(&Path) -> T, absent: T) -> Watch<T> {
@@ -129,7 +129,7 @@ impl<T: Copy + PartialEq> Watch<T> {
         self.stamp = stamp;
         let value = (self.read)(file);
         (value != self.value).then(|| {
-            self.value = value;
+            self.value = value.clone();
             value
         })
     }
@@ -161,7 +161,9 @@ pub fn follow<C: ComponentHandle + 'static>(window: &C, paint: impl Fn(&C, Color
 /// ([`title_bar`](crate::title_bar)), once, before the window shows: every
 /// app calls this for its window, so every app gets the bar with no code of
 /// its own; and the look ([`look`](crate::look), [354]), now and whenever it
-/// changes, the same way, which the app needn't name either.
+/// changes, the same way, which the app needn't name either, with the custom theme's
+/// pictures ([`custom_theme`](crate::custom_theme), [479]) for its theme and ground, and
+/// their inks ([482]).
 pub fn follow_file<C: ComponentHandle + 'static>(
     window: &C,
     file: Option<PathBuf>,
@@ -170,6 +172,10 @@ pub fn follow_file<C: ComponentHandle + 'static>(
     crate::title_bar::fit(window, file.as_deref());
     follow_value(window, file.clone(), crate::look::stored, crate::look::Look::Original, |window, look| {
         crate::look::show(window, look);
+    });
+    follow_value(window, file.clone(), crate::custom_theme::wanted, None, |window, wanted| {
+        let pictures = wanted.map(|wanted| crate::custom_theme::wanted_pictures(&wanted));
+        crate::custom_theme::show(window, pictures.as_deref());
     });
     follow_value(window, file, ground_or_grey, GREY, paint);
 }
@@ -183,7 +189,7 @@ fn ground_or_grey(file: &Path) -> Color {
 /// shared tick whenever it changes, for as long as the window lives: what
 /// [`follow`] and [`transparency::follow`](crate::transparency::follow) are.
 /// `absent` is the value with no file to watch.
-pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Copy + PartialEq + 'static>(
+pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Clone + PartialEq + 'static>(
     window: &C,
     file: Option<PathBuf>,
     read: fn(&Path) -> T,
@@ -191,7 +197,7 @@ pub(crate) fn follow_value<C: ComponentHandle + 'static, T: Copy + PartialEq + '
     paint: impl Fn(&C, T) + 'static,
 ) {
     let mut watch = Watch::new(file, read, absent);
-    paint(window, watch.value);
+    paint(window, watch.value.clone());
     let weak = window.as_weak();
     let follower: Follower = Box::new(move || {
         let Some(window) = weak.upgrade() else { return false };
@@ -311,7 +317,7 @@ mod tests {
         assert_eq!(watch.changed(), None);
 
         // A new ground is seen once.
-        fs::write(&renamed, r##"{"theme": {"ground": "#8a3b2e", "custom": "#8a3b2e"}}"##).expect("write");
+        fs::write(&renamed, r##"{"theme": {"ground": "#8a3b2e", "own_colour": "#8a3b2e"}}"##).expect("write");
         fs::rename(&renamed, &file).expect("rename");
         let rust = Color::from_rgb_u8(0x8a, 0x3b, 0x2e);
         assert_eq!(watch.changed(), Some(rust));

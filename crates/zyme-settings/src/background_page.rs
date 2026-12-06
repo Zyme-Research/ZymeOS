@@ -1,20 +1,39 @@
-//! The Background page ([147], on every platform): the look first ([354]),
-//! Original or Tight bevel, how every Zyme window and the shell are drawn;
-//! then the theme ([219]), Grey, Research blue or Custom, a colour of the person's own from
-//! `@zyme`'s colour picker ([229]), the ground every Zyme window, the shell
-//! and the title bars take; then a plain colour from a swatch or the
-//! picker (the theme's ground until one is chosen), or a
-//! picture chosen through Zyme's file browser (`zyme_app::pick_file`,
-//! which starts in `~/Zyme`) and fitted as Fill, Fit, Centre or Tile; and
-//! the Logo switch, Zyme OS's logo centred over either ([217]), Small,
-//! Medium or Large ([221]), Light, Dark or Glass ([238]). The recent
-//! pictures show as thumbnails to pick again. Last, TRANSPARENCY: the
-//! shell's bars ([243]) and every Zyme app's window ([244]), each from
-//! solid down to half, over the wallpaper; under the bars' slider a Blur
-//! switch ([304]) that frosts the wallpaper behind them, and in the Linux
-//! session one under the windows' ([305]) that frosts what shows through
-//! them; and OWN TITLE BARS ([317]), Zyme's apps drawing their title bars
-//! themselves, which a window takes as it opens.
+//! The Background & Themes page ([147], [242], on every platform), three
+//! groups on one scrolling page ([488]):
+//!
+//! **THEME**: one gallery of every theme, each a thumbnail, the built-in
+//! looks first ([354], Original and Tight bevel, drawn small in the current
+//! colour) and then the custom themes ([479], [482], the person's own and
+//! the system's together) by name, each its sheet cut down to a mini
+//! desktop (`zyme_app::custom_theme::thumbnail`, made on the UI thread
+//! once for each sheet, ground and Tint, kept in memory, never stored),
+//! drawn tinted while its Tint is on ([489]); last, a **New theme** card,
+//! which opens Z on the template. No theme ships ([489]), so a fresh
+//! install shows Original, Tight bevel and New theme. Clicking one chooses
+//! it, how every Zyme window and the shell are drawn. Under it **Edit**,
+//! **Duplicate**, **Delete** (after a confirm, to the Trash) and **Show in
+//! Files**, the first three for the chosen custom theme only. Then the
+//! colour row ([219], [229]): Grey, Research blue or Custom, a colour of
+//! the person's own from `@zyme`'s colour picker, the ground every Zyme
+//! window, the shell and the title bars take; it reads COLOUR under a
+//! built-in look, and TINT under a custom theme, where an on/off switch
+//! (off by default) re-tints the theme by the colour from the ground
+//! recorded when it was switched on, a muted line under it saying what
+//! it does.
+//!
+//! **BACKGROUND**: a plain colour from a swatch or the picker (the theme's
+//! ground until one is chosen), or a picture chosen through Zyme's file
+//! browser (`zyme_app::pick_file`, which starts in `~/Zyme`) and fitted as
+//! Fill, Fit, Centre or Tile; the Logo switch, Zyme OS's logo centred over
+//! either ([217]), Small, Medium or Large ([221]), Light, Dark or Glass
+//! ([238]). The recent pictures show as thumbnails to pick again.
+//!
+//! **TRANSPARENCY**: the shell's bars ([243]) and every Zyme app's window
+//! ([244]), each from solid down to half, over the wallpaper; under the
+//! bars' slider a Blur switch ([304]) that frosts the wallpaper behind
+//! them, and in the Linux session one under the windows' ([305]) that
+//! frosts what shows through them; and OWN TITLE BARS ([317]), Zyme's apps
+//! drawing their title bars themselves, which a window takes as it opens.
 //!
 //! Each change is written to `settings.json`'s `"background"`, `"theme"`,
 //! `"transparency"` or `"title_bars"` area at once (`zyme_settings::background`,
@@ -24,8 +43,18 @@
 //! redraws, every app follows the look, the theme and the windows'
 //! opacity, and Settings' own window takes them at once. Choosing
 //! the theme's own ground as the colour leaves the colour unchosen, so it
-//! keeps following the theme. The thumbnails are made off
+//! keeps following the theme. The recent pictures' thumbnails are made off
 //! the UI thread by `zyme-thumbs`, the cache Files and the desktop share.
+//!
+//! A custom theme is one PNG sheet, `~/Themes/<name>.png` ([488],
+//! `zyme_app::custom_theme`), made in Z beside its `~/Themes/<name>.zyme`:
+//! **New** opens Z on a fresh copy of the template,
+//! `~/Themes/theme-<stamp>.zyme` (Paper under the guides, a layer Z never
+//! exports), and Z's Export as PNG offers the same folder. **Edit** opens
+//! the theme's own `.zyme` there, or, where there's none, makes it: the
+//! theme's PNG over the template's guides. The page looks once a second,
+//! so a sheet exported there shows in the gallery at once. Sharing a theme
+//! is sharing the PNG.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,14 +63,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use zyme_settings::Store;
 use zyme_settings::background::{AREA, Background, Fit, Kind, LogoLook, LogoSize, Rgb, hex, parse_hex};
 use zyme_settings::theme::{self, CUSTOM, CUSTOM_INDEX, Look, THEMES, Theme};
 use zyme_settings::title_bars::{self, TitleBars};
 use zyme_settings::transparency::{self, Transparency};
 
-use crate::{App, RecentPicture, Swatch, ThemeChoice};
+use crate::{App, RecentPicture, Swatch, ThemeCard, ThemeChoice};
 
 /// What the picker offers: the rasters the thumbnailer (and so the shell)
 /// decodes, and Zyme's own `.zyme`, flattened.
@@ -50,6 +79,56 @@ pub const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "webp", "gif", "tif", "ti
 /// Whether the Blur switch shows ([305]): the blur is Wayfire's, so only in
 /// the Linux session.
 pub const BLUR_HERE: bool = cfg!(target_os = "linux");
+
+/// How often the page looks at the file and the installed themes for a
+/// change made elsewhere: a sheet Z has just exported to the themes folder.
+pub const POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Opens Z on `piece`: the one beside this program if there is one (a
+/// `cargo run`), else the installed one. It runs on its own; a thread
+/// waits for it so it leaves nothing behind.
+fn launch_z(piece: &Path) -> io::Result<()> {
+    let beside =
+        std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("zyme-z"))).filter(|path| path.is_file());
+    let program = beside.unwrap_or_else(|| PathBuf::from("zyme-z"));
+    let mut child = std::process::Command::new(program).arg(piece).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// `zyme-files` on `folder`: the one beside this program if there is one,
+/// else the installed one, waited for on a thread, as [`launch_z`] does Z.
+fn open_in_files(folder: &Path) -> io::Result<()> {
+    let name = format!("zyme-files{}", std::env::consts::EXE_SUFFIX);
+    let beside =
+        std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(&name))).filter(|path| path.is_file());
+    let program = beside.unwrap_or_else(|| PathBuf::from(name));
+    let mut child = std::process::Command::new(program).arg(folder).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Moves `paths` to the platform's trash, as Files' Delete does.
+fn trash(paths: &[PathBuf]) -> Result<(), String> {
+    trash::delete_all(paths).map_err(|err| format!("couldn't move to the Trash: {err}"))
+}
+
+/// Every custom theme's name and its sheet's modified time: what the poll
+/// compares, so a sheet exported again over itself is seen too.
+fn sheets_seen() -> Vec<(String, Option<std::time::SystemTime>)> {
+    zyme_app::custom_theme::installed()
+        .into_iter()
+        .map(|name| {
+            let modified = zyme_app::custom_theme::find(&name)
+                .and_then(|file| std::fs::metadata(file).and_then(|meta| meta.modified()).ok());
+            (name, modified)
+        })
+        .collect()
+}
 
 /// What the page shows.
 #[derive(Debug)]
@@ -76,6 +155,17 @@ impl Page {
             title_bars: TitleBars::read(&settings),
             notice: String::new(),
         }
+    }
+
+    /// The theme area read afresh from the store: true if it changed
+    /// since the page last read or wrote it (another program, or a hand,
+    /// wrote it).
+    pub fn reread_theme(&mut self) -> bool {
+        let Some(settings) = self.store.as_ref().and_then(|store| store.read().ok()) else { return false };
+        let theme = Theme::read(&settings);
+        let changed = theme != self.theme;
+        self.theme = theme;
+        changed
     }
 
     /// The theme's ground: the colour until one is chosen.
@@ -142,18 +232,118 @@ impl Page {
         Ok(())
     }
 
-    /// The look ([354]), by its word (`"tight-bevel"`); any other word is
-    /// Original. Written beside the theme's colours, where every app, the
-    /// shell and the session's `wayfire.ini` follow it.
-    pub fn look(&mut self, key: &str) -> io::Result<()> {
-        let look = Look::ALL.into_iter().find(|look| look.key() == key).unwrap_or_default();
-        let choose = |theme: &mut Theme| theme.set_look(look);
+    /// Changes the stored theme area, read afresh, as [`Page::edit`] does
+    /// the background's.
+    fn edit_theme(&mut self, change: impl Fn(&mut Theme)) -> io::Result<()> {
         if self.store.is_none() {
-            choose(&mut self.theme);
-        } else if let Some(theme) = self.write(theme::AREA, "theme", choose)? {
+            change(&mut self.theme);
+        } else if let Some(theme) = self.write(theme::AREA, "theme", change)? {
             self.theme = theme;
         }
         Ok(())
+    }
+
+    /// The theme chosen in the gallery ([488]), by its card's id: a
+    /// built-in look's word (`"original"`, `"tight-bevel"`), else a custom
+    /// theme's name, which chooses it and the custom look. Written beside
+    /// the colours, where every app, the shell and the session's
+    /// `wayfire.ini` follow it. A name with no theme installed changes
+    /// nothing.
+    pub fn choose_theme(&mut self, id: &str) -> io::Result<()> {
+        if let Some(look) = [Look::Original, Look::TightBevel].into_iter().find(|look| look.key() == id) {
+            return self.edit_theme(|theme| theme.set_look(look));
+        }
+        if !zyme_app::custom_theme::installed().iter().any(|installed| installed == id) {
+            return Ok(());
+        }
+        self.edit_theme(|theme| {
+            theme.set_custom_theme(id);
+            theme.set_look(Look::Custom);
+        })
+    }
+
+    /// The custom theme's Tint ([488]): on records the ground in use, and
+    /// the theme is re-tinted from it; off shows it as made.
+    pub fn tint(&mut self, on: bool) -> io::Result<()> {
+        self.edit_theme(|theme| theme.set_tint(on))
+    }
+
+    /// The custom theme chosen now, if the look is one.
+    pub fn chosen_custom(&self) -> Option<String> {
+        self.theme.custom_theme().filter(|_| self.theme.look() == Look::Custom).map(str::to_owned)
+    }
+
+    /// **New**: opens Z on a fresh custom theme sheet in `themes`
+    /// (`~/Themes`), made from the template ([482]); the notice says why not.
+    pub fn new_theme(&mut self, themes: &Path, open: impl Fn(&Path) -> io::Result<()>) {
+        let made = crate::sheet::new_sheet(themes, &zyme_io::stamp_now());
+        self.notice = match made.and_then(|piece| open(&piece).map_err(|err| format!("can't open Z: {err}"))) {
+            Ok(()) => String::new(),
+            Err(why) => format!("Couldn't make a theme sheet: {why}"),
+        };
+    }
+
+    /// **Edit**: opens Z on the theme `name`'s sheet ([482]):
+    /// `<themes>/<name>.zyme` if it's there, else made there from its PNG
+    /// over the template's guides; the notice says why not.
+    pub fn edit_theme_sheet(&mut self, name: &str, themes: &Path, open: impl Fn(&Path) -> io::Result<()>) {
+        let Some(png) = zyme_app::custom_theme::find(name) else {
+            self.notice = format!("No theme called {name} is installed.");
+            return;
+        };
+        let sheet = crate::sheet::sheet_for(themes, name, &png);
+        self.notice = match sheet.and_then(|piece| open(&piece).map_err(|err| format!("can't open Z: {err}"))) {
+            Ok(()) => String::new(),
+            Err(why) => format!("Couldn't open {name} in Z: {why}"),
+        };
+    }
+
+    /// **Duplicate**: the theme `name` copied into `themes` as
+    /// "<name> copy" ([`crate::sheet::duplicate`]), and the copy chosen, so
+    /// Edit goes on to it; the notice says why not.
+    pub fn duplicate_theme(&mut self, name: &str, themes: &Path) -> io::Result<()> {
+        let Some(png) = zyme_app::custom_theme::find(name) else {
+            self.notice = format!("No theme called {name} is installed.");
+            return Ok(());
+        };
+        match crate::sheet::duplicate(themes, name, &png) {
+            Ok(copy) => {
+                self.notice.clear();
+                self.edit_theme(|theme| {
+                    theme.set_custom_theme(&copy);
+                    theme.set_look(Look::Custom);
+                })
+            }
+            Err(why) => {
+                self.notice = format!("Couldn't duplicate {name}: {why}");
+                Ok(())
+            }
+        }
+    }
+
+    /// **Delete**, once confirmed: the theme `name`'s PNG and its `.zyme`
+    /// in `themes` moved to the Trash by `trash`, and the theme forgotten
+    /// (Original in its place if it was the one, [490]). Only the
+    /// person's own themes, in `themes`, can go; the notice says why not.
+    pub fn delete_theme(
+        &mut self,
+        name: &str,
+        themes: &Path,
+        trash: impl Fn(&[PathBuf]) -> Result<(), String>,
+    ) -> io::Result<()> {
+        let png = themes.join(format!("{name}.png"));
+        if zyme_app::custom_theme::find_in(&[themes.to_owned()], name).is_none() {
+            self.notice = format!("{name} isn't one of yours, so it can't be deleted.");
+            return Ok(());
+        }
+        let piece = themes.join(format!("{name}.zyme"));
+        let gone: Vec<PathBuf> = [png, piece].into_iter().filter(|path| path.exists()).collect();
+        if let Err(why) = trash(&gone) {
+            self.notice = format!("Couldn't delete {name}: {why}");
+            return Ok(());
+        }
+        self.notice.clear();
+        self.edit_theme(|theme| theme.forget_custom_theme(name))
     }
 
     /// A colour of the person's own as the theme, Custom's from now on, as
@@ -307,7 +497,7 @@ pub fn themes(page: &Page) -> Vec<ThemeChoice> {
     let current = page.theme.current();
     let shipped = THEMES.iter().map(|scheme| (scheme.name, scheme.ground, false));
     shipped
-        .chain([(CUSTOM, page.theme.custom(), true)])
+        .chain([(CUSTOM, page.theme.own_colour(), true)])
         .enumerate()
         .map(|(index, (name, ground, custom))| ThemeChoice {
             name: name.into(),
@@ -316,6 +506,84 @@ pub fn themes(page: &Page) -> Vec<ThemeChoice> {
             custom,
         })
         .collect()
+}
+
+/// A custom theme's thumbnail as last made, by its sheet: the sheet's
+/// modified time, the ground it was made over, the ground its Tint was
+/// switched on with (none: as made), and the picture.
+type SheetThumb = (Option<std::time::SystemTime>, Rgb, Option<Rgb>, Image);
+
+thread_local! {
+    /// The custom themes' thumbnails ([488]), by sheet, kept for the
+    /// process: remade only when the sheet, the ground or the Tint changes.
+    static SHEET_THUMBS: RefCell<HashMap<PathBuf, SheetThumb>> = RefCell::new(HashMap::new());
+}
+
+/// The thumbnail of the sheet at `file` over `ground`, tinted from
+/// `made_with` while its Tint is on ([489]): from the cache, else made from
+/// the sheet ([`zyme_app::custom_theme::thumbnail`]) and kept. A sheet that
+/// won't read is an empty picture.
+fn sheet_thumbnail(file: &Path, ground: Rgb, made_with: Option<Rgb>) -> Image {
+    let modified = std::fs::metadata(file).and_then(|meta| meta.modified()).ok();
+    SHEET_THUMBS.with_borrow_mut(|cache| {
+        if let Some((seen, under, tint, image)) = cache.get(file)
+            && *seen == modified
+            && *under == ground
+            && *tint == made_with
+        {
+            return image.clone();
+        }
+        let image = image::open(file).map_or_else(
+            |_| Image::default(),
+            |sheet| {
+                let sheet = zyme_app::custom_theme::to_sheet(sheet.into_rgba8());
+                let thumb = zyme_app::custom_theme::thumbnail(&sheet, ground, made_with);
+                let (width, height) = thumb.dimensions();
+                Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(thumb.as_raw(), width, height))
+            },
+        );
+        cache.insert(file.to_owned(), (modified, ground, made_with, image.clone()));
+        image
+    })
+}
+
+/// The gallery's cards ([488]): Original and Tight bevel, then every custom
+/// theme installed by name, the chosen one marked, each drawn tinted while
+/// its Tint is on, and last the New theme card ([489]), whose id is empty.
+pub fn theme_cards(page: &Page) -> Vec<ThemeCard> {
+    let look = page.theme.look();
+    let ground = page.ground();
+    let builtin = [Look::Original, Look::TightBevel].map(|each| ThemeCard {
+        id: each.key().into(),
+        name: each.name().into(),
+        picture: Image::default(),
+        builtin: true,
+        chosen: look == each,
+        own: false,
+        new: false,
+    });
+    let chosen = page.chosen_custom();
+    let custom = zyme_app::custom_theme::installed().into_iter().map(|name| ThemeCard {
+        picture: zyme_app::custom_theme::find(&name)
+            .map(|file| sheet_thumbnail(&file, ground, page.theme.made_with(&name)))
+            .unwrap_or_default(),
+        builtin: false,
+        chosen: chosen.as_deref() == Some(name.as_str()),
+        own: zyme_app::custom_theme::is_users(&name),
+        new: false,
+        id: name.as_str().into(),
+        name: name.into(),
+    });
+    let new = ThemeCard {
+        id: "".into(),
+        name: "New theme".into(),
+        picture: Image::default(),
+        builtin: false,
+        chosen: false,
+        own: false,
+        new: true,
+    };
+    builtin.into_iter().chain(custom).chain([new]).collect()
 }
 
 /// A recent picture's thumbnail.
@@ -361,13 +629,22 @@ pub fn show(app: &App, page: &Page, thumbs: &Thumbs) {
     // Settings' own window takes the theme at once, and the look.
     app.global::<crate::Theme>().set_ground(colour(ground));
     let look = page.theme.look();
-    zyme_app::look::show(
-        app,
-        if look.bevel() { zyme_app::look::Look::TightBevel } else { zyme_app::look::Look::Original },
-    );
+    zyme_app::look::show(app, zyme_app::look::Look::from_key(Some(look.key())));
+    // And the custom theme's pictures ([479]), as made, or with its Tint
+    // on re-tinted for the ground from the one recorded then ([488]).
+    let pictures = page.theme.custom_theme().filter(|_| look == Look::Custom).map(|name| {
+        let made_with = page.theme.made_with(name).unwrap_or(ground);
+        zyme_app::custom_theme::pictures(name, colour(made_with), colour(ground))
+    });
+    zyme_app::custom_theme::show(app, pictures.as_deref());
     app.set_look(look.key().into());
+    let chosen = page.chosen_custom();
+    app.set_theme_custom_chosen(chosen.as_deref().unwrap_or_default().into());
+    app.set_theme_own(chosen.as_deref().is_some_and(zyme_app::custom_theme::is_users));
+    app.set_theme_tint(chosen.as_deref().is_some_and(|name| page.theme.tinted(name)));
+    app.set_theme_cards(ModelRc::new(VecModel::from(theme_cards(page))));
     app.set_themes(ModelRc::new(VecModel::from(themes(page))));
-    app.set_theme_custom(colour(page.theme.custom()));
+    app.set_theme_custom(colour(page.theme.own_colour()));
     let shown = page.background.hex(ground);
     let swatches = swatches(ground);
     app.set_background_own(swatches.iter().all(|swatch| swatch.hex != shown.as_str()));
@@ -463,9 +740,92 @@ pub fn attach(app: &App, page: Rc<RefCell<Page>>) {
         let change = Rc::clone(&change);
         move |index| change(&|page| page.theme(usize::try_from(index).unwrap_or(usize::MAX)))
     });
-    app.on_look_chosen({
+    app.on_theme_picked({
         let change = Rc::clone(&change);
-        move |key| change(&|page| page.look(&key))
+        move |id| change(&|page| page.choose_theme(&id))
+    });
+    app.on_theme_tint_set({
+        let change = Rc::clone(&change);
+        move |on| change(&|page| page.tint(on))
+    });
+    // A theme made in Z ([482]): a sheet exported to the themes folder (or
+    // exported again over itself), or a theme chosen in the file by hand;
+    // `poll` picks them up, so the page follows without being told.
+    let poll = Rc::new(Timer::default());
+    poll.start(TimerMode::Repeated, POLL, {
+        let weak = app.as_weak();
+        let (page, thumbs) = (Rc::clone(&page), Rc::clone(&thumbs));
+        let mut seen = sheets_seen();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let now = sheets_seen();
+            let reread = page.borrow_mut().reread_theme();
+            if reread || now != seen {
+                seen = now;
+                show(&app, &page.borrow(), &thumbs);
+            }
+        }
+    });
+    // Where the sheets go: `~/Themes` ([488]), made on first use.
+    let themes = zyme_app::custom_theme::user_folder();
+    let no_home = "there's no home folder.";
+    // Runs `act` on the page with the themes folder and, if `named`, the
+    // chosen custom theme's name; the notice says why not.
+    let with_themes = {
+        let change = Rc::clone(&change);
+        let poll = Rc::clone(&poll);
+        move |named: bool, act: &dyn Fn(&mut Page, &Path, &str) -> io::Result<()>| {
+            // The poll lives as long as these callbacks, the window's.
+            let _ = &poll;
+            change(&|page| {
+                let name = page.chosen_custom();
+                match (&themes, name) {
+                    (None, _) => page.notice = format!("Couldn't reach the themes folder: {no_home}"),
+                    (Some(_), None) if named => page.notice = "Choose a custom theme first.".to_owned(),
+                    (Some(themes), name) => act(page, themes, name.as_deref().unwrap_or_default())?,
+                }
+                Ok(())
+            });
+        }
+    };
+    let with_themes = Rc::new(with_themes);
+    app.on_theme_new({
+        let with_themes = Rc::clone(&with_themes);
+        move || {
+            with_themes(false, &|page, themes, _| {
+                page.new_theme(themes, launch_z);
+                Ok(())
+            });
+        }
+    });
+    app.on_theme_edit({
+        let with_themes = Rc::clone(&with_themes);
+        move || {
+            with_themes(true, &|page, themes, name| {
+                page.edit_theme_sheet(name, themes, launch_z);
+                Ok(())
+            });
+        }
+    });
+    app.on_theme_duplicate({
+        let with_themes = Rc::clone(&with_themes);
+        move || with_themes(true, &|page, themes, name| page.duplicate_theme(name, themes))
+    });
+    app.on_theme_delete({
+        let with_themes = Rc::clone(&with_themes);
+        move || with_themes(true, &|page, themes, name| page.delete_theme(name, themes, trash))
+    });
+    app.on_theme_show_folder({
+        let with_themes = Rc::clone(&with_themes);
+        move || {
+            with_themes(false, &|page, themes, _| {
+                page.notice = match std::fs::create_dir_all(themes).and_then(|()| open_in_files(themes)) {
+                    Ok(()) => String::new(),
+                    Err(err) => format!("Couldn't open the themes folder: {err}"),
+                };
+                Ok(())
+            });
+        }
     });
     app.on_theme_colour_chosen({
         let change = Rc::clone(&change);

@@ -1235,6 +1235,7 @@ mod background {
     use zyme_settings::background::{AREA, Background, Drawn, Fit, GROUND, Ground, LogoLook, LogoSize};
 
     use super::*;
+    use crate::ThemeCard;
     use crate::background_page::{Page, attach};
 
     /// Renders the window on Qt in each look ([354]), to compare Original with
@@ -1547,6 +1548,276 @@ mod background {
         fits_page(&app, "background");
     }
 
+    /// The THEME gallery ([488]): Original and Tight bevel first, then the
+    /// custom themes, then New theme last ([489]); clicking a custom one
+    /// chooses it and the custom look, live in Settings' own window, shown
+    /// as made until its Tint is on, when its thumbnail is tinted too.
+    #[test]
+    fn the_gallery_chooses_built_in_and_custom_themes_and_tint_is_off_until_on() {
+        use zyme_app::testing::FIXTURE_THEME;
+        use zyme_settings::theme::Look;
+        zyme_app::testing::fixture_themes();
+        let scratch = Scratch::new("custom-theme");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        let cards: Vec<ThemeCard> = app.get_theme_cards().iter().collect();
+        assert_eq!(cards[0].id, "original");
+        assert_eq!(cards[1].id, "tight-bevel");
+        assert!(cards[0].builtin && cards[1].builtin && cards[0].chosen, "Original until another is chosen");
+        let last = cards.last().expect("cards");
+        assert!(last.new && last.id.is_empty() && last.name == "New theme", "New theme, last");
+        assert_eq!(cards.iter().filter(|card| card.new).count(), 1);
+        let fixture = cards.iter().find(|card| card.id == FIXTURE_THEME).expect("in the test themes folder");
+        assert!(!fixture.builtin && !fixture.chosen && !fixture.new);
+        assert_eq!((fixture.picture.size().width, fixture.picture.size().height), (112, 70), "its mini desktop");
+        assert_eq!(app.get_theme_custom_chosen(), "", "nothing for Edit while a built-in is chosen");
+
+        app.invoke_theme_picked(FIXTURE_THEME.into());
+        assert_eq!(app.get_look(), "custom");
+        let theme: zyme_settings::theme::Theme = scratch.store().read().expect("read").area(zyme_settings::theme::AREA);
+        assert_eq!((theme.look(), theme.custom_theme()), (Look::Custom, Some(FIXTURE_THEME)));
+        assert_eq!(app.get_theme_custom_chosen(), FIXTURE_THEME);
+        assert!(app.get_theme_cards().iter().any(|card| card.id == FIXTURE_THEME && card.chosen), "outlined");
+        assert_eq!(zyme_app::look::stored(scratch.store().file()), zyme_app::look::Look::Custom, "what apps read");
+        assert_eq!(zyme_app::look::shown(&app), zyme_app::look::Look::Custom, "Settings' own window, at once");
+        assert!(zyme_app::custom_theme::shown(&app).iter().all(|shown| shown.width > 0), "with the pictures");
+        assert!(
+            app.get_title_bars_own(),
+            "a custom theme keeps its own title bars, for the title bar's picture ([490])"
+        );
+        // Tint: off, nothing recorded, the theme as made, and its line
+        // says so ([489]).
+        let says = |app: &App| {
+            i_slint_backend_testing::ElementHandle::find_by_element_id(app, "App::tint-says")
+                .next()
+                .and_then(|text| text.accessible_label())
+                .map(|label| label.to_string())
+                .expect("the Tint's line")
+        };
+        // The thumbnail's app ground, in the middle of its window: the
+        // sheet's paper, not the ground.
+        let thumb = |app: &App| {
+            let card = app.get_theme_cards().iter().find(|card| card.id == FIXTURE_THEME).expect("the card");
+            let pixels = card.picture.to_rgba8().expect("pixels");
+            let at = pixels.as_slice()[34 * pixels.width() as usize + 48];
+            [at.r, at.g, at.b]
+        };
+        assert!(!app.get_theme_tint() && theme.made_with(FIXTURE_THEME).is_none());
+        assert!(says(&app).starts_with("Shows your theme exactly as you made it."));
+        let as_made = thumb(&app);
+        // Another colour first, so the Tint has a turn to make.
+        app.invoke_theme_colour_chosen("#0047ab".into());
+        assert_eq!(thumb(&app), as_made, "Tint off: the thumbnail as made, whatever the colour");
+        app.invoke_theme_tint_set(true);
+        let theme: zyme_settings::theme::Theme = scratch.store().read().expect("read").area(zyme_settings::theme::AREA);
+        assert!(app.get_theme_tint());
+        assert_eq!(theme.made_with(FIXTURE_THEME), Some(theme.ground()), "the ground it was switched on with");
+        assert!(says(&app).starts_with("Recolours your theme's pictures"));
+        app.invoke_theme_colour_chosen("#8a3b2e".into());
+        assert_ne!(thumb(&app), as_made, "Tint on: the thumbnail tinted for the new colour");
+        app.invoke_theme_tint_set(false);
+        assert!(!app.get_theme_tint());
+        assert_eq!(thumb(&app), as_made, "off again: as made");
+        // A theme that isn't installed changes nothing.
+        app.invoke_theme_picked("nowhere".into());
+        assert_eq!(
+            scratch.store().read().expect("read").get(zyme_settings::theme::AREA, "custom"),
+            Some(&serde_json::json!(FIXTURE_THEME))
+        );
+        app.invoke_theme_picked("tight-bevel".into());
+        assert_eq!(app.get_look(), "tight-bevel");
+        assert!(zyme_app::custom_theme::shown(&app).iter().all(|shown| shown.width == 0), "no pictures");
+        app.invoke_theme_picked("original".into());
+        assert_eq!(app.get_look(), "original");
+        app.hide().expect("hide");
+    }
+
+    /// [489]: each gallery card's outline is one rectangle round the whole
+    /// card, chosen or not: its thumbnail (or the New card's "+") and its
+    /// name sit inside it, clear of its 2px border, and nothing in the card
+    /// reaches past it; the chosen card is the size of the others.
+    #[test]
+    fn each_card_s_outline_encloses_its_thumbnail_and_name() {
+        use i_slint_backend_testing::ElementHandle;
+        zyme_app::testing::fixture_themes();
+        let scratch = Scratch::new("theme-card-outline");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        for chosen in ["original", zyme_app::testing::FIXTURE_THEME] {
+            app.invoke_theme_picked(chosen.into());
+            let mut thumbs = 0;
+            let cards = ElementHandle::find_by_element_type_name(&app, "ThemeCardTile").collect::<Vec<_>>();
+            assert_eq!(cards.len(), app.get_theme_cards().row_count(), "a tile per card, New theme too");
+            let sizes: Vec<_> = cards.iter().map(|card| (card.size().width, card.size().height)).collect();
+            assert!(sizes.windows(2).all(|pair| pair[0] == pair[1]), "{chosen}: every card one size: {sizes:?}");
+            for card in &cards {
+                let (at, size) = (card.absolute_position(), card.size());
+                let label = card.accessible_label().unwrap_or_default();
+                let inside = |element: &ElementHandle, margin: f32| {
+                    let (from, extent) = (element.absolute_position(), element.size());
+                    from.x >= at.x + margin - 0.01
+                        && from.y >= at.y + margin - 0.01
+                        && from.x + extent.width <= at.x + size.width - margin + 0.01
+                        && from.y + extent.height <= at.y + size.height - margin + 0.01
+                };
+                let parts = card.query_descendants().match_predicate(|_| true).find_all();
+                let outline = parts
+                    .iter()
+                    .find(|part| part.id().as_deref() == Some("ThemeCardTile::outline"))
+                    .expect("the outline");
+                assert_eq!(
+                    (outline.absolute_position(), outline.size()),
+                    (at, size),
+                    "{chosen}: {label}'s outline is the whole card"
+                );
+                for part in &parts {
+                    assert!(inside(part, 0.0), "{chosen}: {label}: {:?} reaches past the outline", part.id());
+                }
+                let named = |id: &str| parts.iter().find(|part| part.id().as_deref() == Some(id));
+                let name = named("ThemeCardTile::name").expect("the name");
+                assert!(inside(name, 2.0), "{chosen}: {label}: the name under the outline's border");
+                if let Some(thumb) = named("ThemeCardTile::thumb") {
+                    thumbs += 1;
+                    assert!(inside(thumb, 2.0), "{chosen}: {label}: the thumbnail under the outline's border");
+                }
+            }
+            assert!(thumbs >= 1, "{chosen}: the fixture's thumbnail checked");
+        }
+        app.hide().expect("hide");
+    }
+
+    /// [488]: at the default window size, nothing on the Background &
+    /// Themes page reaches under its scroll bar or past its right edge, in
+    /// each look, with a custom theme chosen (TINT's row shown).
+    #[test]
+    fn background_and_themes_fits_the_default_size_clear_of_the_scroll_bar() {
+        use i_slint_backend_testing::ElementHandle;
+        let scratch = Scratch::new("background-default-size");
+        let app = opened();
+        let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
+        attach(&app, Rc::clone(&page));
+        let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
+        app.show().expect("show");
+        app.invoke_choose(i32::try_from(index).expect("few areas"));
+        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        zyme_app::testing::fixture_themes();
+        for id in ["original", "tight-bevel", zyme_app::testing::FIXTURE_THEME] {
+            app.invoke_theme_picked(id.into());
+            let scroll = ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
+            let edge = scroll.absolute_position().x + scroll.size().width - 8.0;
+            let page = ElementHandle::find_by_element_id(&app, "App::background-page").next().expect("its column");
+            let mut over = Vec::new();
+            for element in page.query_descendants().match_predicate(|_| true).find_all() {
+                let right = element.absolute_position().x + element.size().width;
+                if element.size().width > 0.0 && right > edge + 0.5 {
+                    over.push((element.type_name(), element.accessible_label(), right));
+                }
+            }
+            assert!(over.is_empty(), "{id}: past {edge}: {over:#?}");
+        }
+        app.hide().expect("hide");
+    }
+
+    /// A theme chosen in the file elsewhere (by hand) is picked up.
+    #[test]
+    fn a_theme_chosen_elsewhere_is_picked_up() {
+        let scratch = Scratch::new("custom-elsewhere");
+        let mut page = Page::new(Some(scratch.store()));
+        assert!(!page.reread_theme(), "nothing changed");
+        scratch
+            .store()
+            .change(|settings| {
+                let _ = settings.set_area(
+                    zyme_settings::theme::AREA,
+                    &serde_json::json!({"look": "custom", "custom": "rust-paper"}),
+                );
+            })
+            .expect("written by hand");
+        assert!(page.reread_theme());
+        assert_eq!(page.theme.custom_theme(), Some("rust-paper"));
+        assert_eq!(page.theme.look(), zyme_settings::theme::Look::Custom);
+    }
+
+    /// Making a theme in Z ([482], [488]): New opens Z on a fresh copy of
+    /// the template in ~/Themes, its guides on a guide layer; Edit opens a
+    /// theme's own `.zyme` there, made from its PNG over the guides the
+    /// first time; Duplicate copies it and chooses the copy; Delete takes
+    /// only one's own, to the Trash, and forgets it.
+    #[test]
+    fn new_edit_duplicate_and_delete_act_in_the_themes_folder() {
+        let scratch = Scratch::new("custom-sheets");
+        let themes = scratch.0.join("Themes");
+        let mut page = Page::new(Some(scratch.store()));
+        let opened = RefCell::new(Vec::new());
+        let open = |piece: &std::path::Path| {
+            opened.borrow_mut().push(piece.to_owned());
+            Ok(())
+        };
+        page.new_theme(&themes, open);
+        page.new_theme(&themes, open);
+        assert_eq!(page.notice, "");
+        let made = opened.borrow().clone();
+        assert_eq!(made.len(), 2);
+        assert_ne!(made[0], made[1], "a fresh copy each time");
+        assert_eq!(made[0].parent(), Some(themes.as_path()), "in ~/Themes, made on first use");
+        let name = made[0].file_name().and_then(|name| name.to_str()).expect("a name").to_owned();
+        assert!(name.starts_with("theme-") && name.ends_with(".zyme"), "{name}");
+        let doc = zyme_format::load(&made[0]).expect("the template");
+        assert_eq!((doc.width, doc.height), zyme_app::custom_theme::SHEET);
+        assert_eq!(doc.layers.len(), 2);
+        let paper = &doc.layers[0];
+        assert!(!paper.props.guide && paper.props.name == zyme_format::PAPER, "Z's Paper ([485])");
+        assert_eq!(paper.pixels().get_pixel(0, 0).0, zyme_format::PAPER_COLOUR);
+        assert!(doc.layers[1].props.guide, "the guides, never exported");
+        assert_eq!(zyme_format::flatten(&doc.without_guides()).get_pixel(300, 300).0, zyme_format::PAPER_COLOUR);
+
+        // Edit: the test theme (in the test themes folder, [489]).
+        zyme_app::testing::fixture_themes();
+        opened.borrow_mut().clear();
+        page.edit_theme_sheet("fixture", &themes, open);
+        let sheet = themes.join("fixture.zyme");
+        assert_eq!(*opened.borrow(), std::slice::from_ref(&sheet), "{}", page.notice);
+        let doc = zyme_format::load(&sheet).expect("the fixture's sheet");
+        assert_eq!(doc.layers[0].props.name, "fixture");
+        assert!(doc.has_guides());
+        // Again: the same piece, left as it is.
+        std::fs::write(sheet.join("touched"), b"").expect("mark");
+        page.edit_theme_sheet("fixture", &themes, open);
+        assert!(sheet.join("touched").exists());
+        page.edit_theme_sheet("nowhere", &themes, open);
+        assert_eq!(page.notice, "No theme called nowhere is installed.");
+
+        // Duplicate: the PNG and the piece, as "fixture copy", the copy
+        // chosen (it's in this scratch folder, not ~/Themes, so it isn't
+        // installed: choosing it is left to the gallery).
+        page.duplicate_theme("fixture", &themes).expect("written");
+        assert!(themes.join("fixture copy.png").is_file() && themes.join("fixture copy.zyme/touched").exists());
+
+        // Delete: not a theme elsewhere; one's own, both files, to the Trash.
+        let trashed = RefCell::new(Vec::new());
+        let trash = |paths: &[std::path::PathBuf]| {
+            trashed.borrow_mut().extend_from_slice(paths);
+            Ok(())
+        };
+        page.delete_theme("fixture", &scratch.0.join("elsewhere"), trash).expect("written");
+        assert!(trashed.borrow().is_empty(), "{}", page.notice);
+        page.theme.set_custom_theme("fixture copy");
+        page.theme.set_tint(true);
+        page.delete_theme("fixture copy", &themes, trash).expect("written");
+        assert_eq!(*trashed.borrow(), [themes.join("fixture copy.png"), themes.join("fixture copy.zyme")]);
+        assert_eq!(page.theme.custom_theme(), None, "forgotten");
+        assert_eq!(page.theme.look(), zyme_settings::theme::Look::Original, "Original in its place ([490])");
+        assert_eq!(page.theme.made_with("fixture copy"), None);
+    }
+
     #[test]
     fn the_own_title_bars_switch_is_on_until_switched_off_in_tight_bevel_and_tells_the_apps_and_wayfire() {
         use i_slint_backend_testing::ElementHandle;
@@ -1567,7 +1838,7 @@ mod background {
         assert!(!app.get_title_bars_own(), "nothing saved: Original, off");
         assert!(!scratch.store().file().exists(), "opening the page writes nothing");
         // Tight bevel chosen, the switch untouched: its default is on ([335]).
-        app.invoke_look_chosen("tight-bevel".into());
+        app.invoke_theme_picked("tight-bevel".into());
         assert_eq!(app.get_look(), "tight-bevel");
         let theme: zyme_settings::theme::Theme = scratch.store().read().expect("read").area(zyme_settings::theme::AREA);
         assert_eq!(theme.look(), Look::TightBevel, "written beside the theme's colours");
@@ -1675,25 +1946,12 @@ mod background {
         let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
         app.invoke_choose(i32::try_from(index).expect("few areas"));
 
-        // Until [221] the page had its preferred 120px, 24..144: THEME and
-        // the BACKGROUND heading, and SHOW onwards below its edge, with
-        // nothing to say it scrolled.
-        // APPEARANCE ([354]) first, which pushed the logo's LOOK row and
-        // the recent pictures below the edge, so they're checked scrolled.
-        let labels = [
-            "APPEARANCE",
-            "Tight bevel",
-            "THEME",
-            "BACKGROUND",
-            "SHOW",
-            "Picture…",
-            "PICTURE",
-            "FIT",
-            "COLOUR",
-            "LOGO",
-            "Large",
-        ];
-        // TRANSPARENCY ([243], [244]) sits last, below the edge until scrolled.
+        // THEME first ([488]): its gallery, what's done to the themes and
+        // the colour show as the page opens.
+        let labels = ["THEME", "Original theme", "Tight bevel theme", "New theme", "Show in Files", "COLOUR"];
+        // BACKGROUND's rows and then TRANSPARENCY ([243], [244]), below the
+        // edge until scrolled.
+        let middle = ["BACKGROUND", "SHOW", "Picture…", "PICTURE", "FIT", "LOGO", "Large"];
         let last = ["TRANSPARENCY", "BARS", "WINDOWS"];
         let scroll = || ElementHandle::find_by_element_id(&app, "App::background-scroll").next().expect("the page");
         let bar = || ElementHandle::find_by_element_id(&app, "PageScroll::bar").find(|bar| bar.size().height > 0.0);
@@ -1710,24 +1968,26 @@ mod background {
         for label in labels {
             assert!(inside(label), "{label} shows at the default size");
         }
-        // The LOOK row ([238]) pushed the recent pictures' tiles past the
-        // edge, and TRANSPARENCY ([243]) sits under them: the bar says so,
-        // and scrolling brings them in.
-        let tile = || ElementHandle::find_by_accessible_label(&app, "one.png").next().expect("the recent tile");
-        let bottom = || scroll().absolute_position().y + scroll().size().height;
         assert!(bar().is_some(), "the bar shows that it scrolls");
         assert!(!last.iter().all(|label| inside(label)), "TRANSPARENCY below the edge at first");
+        // A third of the way: BACKGROUND's rows.
+        scroll().scroll(0.0, -260.0);
+        for label in middle {
+            assert!(inside(label), "scrolled, {label} shows");
+        }
+        // To the end: the recent tile, the logo's look and TRANSPARENCY.
+        let tile = || ElementHandle::find_by_accessible_label(&app, "one.png").next().expect("the recent tile");
+        let bottom = || scroll().absolute_position().y + scroll().size().height;
         scroll().scroll(0.0, -1000.0);
         assert!(tile().absolute_position().y + tile().size().height <= bottom(), "scrolled, the tile shows");
         for label in last {
             assert!(inside(label), "scrolled, {label} shows");
         }
-        assert!(inside("LOOK") && inside("Glass") && inside("RECENT"), "and the logo's controls still do");
         assert!(inside("OWN TITLE BARS"), "and the page's last row: nothing past the end of the scroll");
         // Back at the top the page's first rows show again: the whole page,
-        // APPEARANCE included, is in reach.
+        // THEME included, is in reach.
         scroll().scroll(0.0, 1000.0);
-        assert!(inside("APPEARANCE") && inside("Tight bevel"), "the top again");
+        assert!(inside("THEME") && inside("Tight bevel theme"), "the top again");
         scroll().scroll(0.0, -1000.0);
         scroll().scroll(0.0, 1000.0);
 
@@ -1756,7 +2016,7 @@ mod background {
         let rust = slint::Color::from_rgb_u8(0x8a, 0x3b, 0x2e);
         let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
         assert_eq!(stored.ground.as_deref(), Some("#8a3b2e"), "the ground, as a shipped one is stored");
-        assert_eq!(stored.custom.as_deref(), Some("#8a3b2e"), "and kept as Custom's");
+        assert_eq!(stored.own_colour.as_deref(), Some("#8a3b2e"), "and kept as Custom's");
         assert_eq!(app.global::<crate::Theme>().get_ground(), rust, "Settings itself is that colour now");
         assert_eq!(app.get_theme_custom(), rust);
         assert!(custom(&app).current && custom(&app).colour == rust, "Custom lit, in its colour");
@@ -1794,15 +2054,21 @@ mod background {
 
     #[test]
     fn the_colour_picker_sets_a_colour_by_dragging_and_by_hex() {
-        use i_slint_backend_testing::ElementHandle;
+        use i_slint_backend_testing::{ElementHandle, ElementRoot};
         use slint::platform::{Key, PointerEventButton, WindowEvent};
         use zyme_settings::theme::{self, Theme};
 
+        // The fixture theme, once any test has asked for it, is in every
+        // later test's gallery: ask for it here too, so the page is the same
+        // whichever ran first.
+        zyme_app::testing::fixture_themes();
         let scratch = Scratch::new("picker");
         let app = opened();
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
-        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        // Tall enough for the background's swatches under a gallery with a
+        // custom theme in it: the search finds only what's in view.
+        app.window().set_size(slint::LogicalSize::new(760.0, 640.0));
         app.show().expect("show");
         let index = AREAS.iter().position(|(id, _)| *id == "background").expect("shown everywhere");
         app.invoke_choose(i32::try_from(index).expect("few areas"));
@@ -1817,7 +2083,20 @@ mod background {
             send(WindowEvent::PointerPressed { position, button });
             send(WindowEvent::PointerReleased { position, button });
         };
-        let find = |label: &str| ElementHandle::find_by_accessible_label(&app, label).next().expect(label);
+        // What isn't found says what is, and which page is open, so a
+        // failure on another machine explains itself.
+        let find = |label: &str| {
+            ElementHandle::find_by_accessible_label(&app, label).next().unwrap_or_else(|| {
+                let seen: Vec<String> = app
+                    .root_element()
+                    .query_descendants()
+                    .find_all()
+                    .iter()
+                    .filter_map(|element| element.accessible_label().map(|text| text.to_string()))
+                    .collect();
+                panic!("no {label:?} on page {}; labelled: {seen:?}", app.get_current())
+            })
+        };
         let ground = || {
             let stored: Theme = scratch.store().read().expect("read").area(theme::AREA);
             stored.ground
@@ -1828,7 +2107,7 @@ mod background {
         // Custom's swatch chooses Custom, at its first colour, and opens
         // the picker there.
         assert!(!open());
-        click(centre(&find("Custom theme")));
+        click(centre(&find("Custom colour")));
         assert!(open(), "the picker opened");
         assert_eq!(ground().as_deref(), Some("#2e5e3a"));
         assert_eq!(shown("Hue"), "135");

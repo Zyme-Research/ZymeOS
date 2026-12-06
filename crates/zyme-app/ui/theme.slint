@@ -13,9 +13,12 @@ import { CornerMark } from "corner-mark.slint";
 // language every Zyme window had first and still has by default, and Tight
 // bevel, the metal frame, raised keys, sunken channels and status rail
 // ([335]–[337]). Both draw the same Plain icons (4 December 2026). Settings
-// ▸ Background & Themes' LOOK, from
-// settings.json's "theme" area (`zyme_app::look`).
-export enum ThemeLook { original, tight-bevel }
+// ▸ Background & Themes' LOOK, from settings.json's "theme" area
+// (`zyme_app::look`). Custom theme ([479]) is Original with its chrome
+// drawn from a theme's baked pictures (`CustomTheme` below, [490]):
+// Original's layout and measures, and every element it has no picture for
+// is Original's.
+export enum ThemeLook { original, tight-bevel, custom }
 
 export global Theme {
     // The look ([354]): Original until Settings says Tight bevel. Every
@@ -24,7 +27,10 @@ export global Theme {
     // window gets it from `AppWindow` (which `zyme_app::look` tells), the
     // shell sets its own.
     in-out property <ThemeLook> look: ThemeLook.original;
+    // Tight bevel's measures and drawing: Tight bevel alone. A custom theme
+    // takes Original's, its pictures drawn over them ([490]).
     out property <bool> bevel: look == ThemeLook.tight-bevel;
+    out property <bool> custom: look == ThemeLook.custom;
 
     // One root, its derivations, one alarm. Only the ground, the two inks
     // and the alarm are literals: every other colour is bound to them, so a
@@ -61,8 +67,11 @@ export global Theme {
     out property <bool> light: (ground-luminance + 0.05) * (ground-luminance + 0.05) > 0.0525;
 
     // Ink: the light ink on a dark ground (Grey's, as it always was), a
-    // dark one, Grey's own ground, on a light ground.
-    out property <color> ink: light ? #1a1a1a : #e9e9e3;
+    // dark one, Grey's own ground, on a light ground. the custom theme's elements
+    // choose between the same two for their own pictures ([482]).
+    out property <color> dark-ink: #1a1a1a;
+    out property <color> light-ink: #e9e9e3;
+    out property <color> ink: light ? dark-ink : light-ink;
 
     // Ink, quieter: secondary text and marks. Ink's lightness moved 0.284
     // towards the ground (#8f8f8a on Grey), but never closer to it than
@@ -164,6 +173,209 @@ export global Theme {
     }
 }
 
+// A custom theme ([479], [482], `zyme_app::custom_theme`): one picture per element of
+// the chrome, cut from the theme's sheet, nine-sliced. `image` is the
+// picture, re-tinted by Rust for the ground (the file on disk is never
+// changed); the insets are the corners' sizes in the picture's own pixels,
+// which are drawn at twice the size shown, so on screen they're half. An
+// empty image is no picture: the element is drawn as Original draws it.
+// `light` is the ink its text takes, the light one or else the dark, and
+// `wash` whether a wash goes behind that text too: Rust reads both from
+// the picture where the text sits.
+export struct CustomThemeSlice { image: image, top: int, right: int, bottom: int, left: int, light: bool, wash: bool }
+
+// The pictures, one per element, the same for every control in a window:
+// loaded and tinted once per process (`zyme_app::custom_theme`), handed to each
+// window's `CustomTheme` through `AppWindow`'s hidden slots, or set by the shell
+// on its own. The app's own areas ([482]): `app-ground`, the window's
+// working ground (a page's body, the pasteboard round a canvas), drawn by
+// `AppWindow`, and the side panels, `side-left` and `side-right`, drawn by
+// `ZSidePanel`.
+export global CustomTheme {
+    in-out property <CustomThemeSlice> title-bar;
+    in-out property <CustomThemeSlice> frame;
+    in-out property <CustomThemeSlice> button;
+    in-out property <CustomThemeSlice> button-pressed;
+    in-out property <CustomThemeSlice> menu;
+    in-out property <CustomThemeSlice> panel;
+    in-out property <CustomThemeSlice> taskbar;
+    in-out property <CustomThemeSlice> start-key;
+    in-out property <CustomThemeSlice> task-cell;
+    in-out property <CustomThemeSlice> top-bar;
+    in-out property <CustomThemeSlice> app-ground;
+    in-out property <CustomThemeSlice> side-left;
+    in-out property <CustomThemeSlice> side-right;
+
+    // Whether `slice` is drawn: the look is a custom theme and it has a picture.
+    public pure function shown(slice: CustomThemeSlice) -> bool {
+        return Theme.custom && slice.image.width > 0;
+    }
+    // The ink for text on `slice`: its own while it's drawn, else `Theme.ink`,
+    // so text that takes it draws as it always did under the other looks.
+    public pure function ink(slice: CustomThemeSlice) -> color {
+        return shown(slice) ? (slice.light ? Theme.light-ink : Theme.dark-ink) : Theme.ink;
+    }
+    // Its quieter ink: the chosen ink at 70%, else `Theme.muted`.
+    public pure function muted(slice: CustomThemeSlice) -> color {
+        return shown(slice) ? ink(slice).with-alpha(0.7) : Theme.muted;
+    }
+    // Whether a wash goes behind the text on `slice`: the picture's band
+    // is too busy, or neither ink reaches 3:1 on it.
+    public pure function washed(slice: CustomThemeSlice) -> bool {
+        return shown(slice) && slice.wash;
+    }
+    // That wash: the other ink at 55% (`custom_theme::WASH`), against which the
+    // ink reads at 3:1 over any picture at all; clear where there's none.
+    public pure function wash(slice: CustomThemeSlice) -> color {
+        return washed(slice) ? (slice.light ? Theme.dark-ink : Theme.light-ink).with-alpha(0.55) : transparent;
+    }
+
+    // Each element's ink, muted ink and wash, for the text drawn on it.
+    out property <color> title-bar-ink: ink(title-bar);
+    out property <color> title-bar-muted: muted(title-bar);
+    out property <color> title-bar-wash: wash(title-bar);
+    out property <color> button-ink: ink(button);
+    out property <color> button-muted: muted(button);
+    out property <color> button-wash: wash(button);
+    out property <color> button-pressed-ink: ink(button-pressed);
+    out property <color> button-pressed-muted: muted(button-pressed);
+    out property <color> button-pressed-wash: wash(button-pressed);
+    out property <color> menu-ink: ink(menu);
+    out property <color> menu-muted: muted(menu);
+    out property <color> menu-wash: wash(menu);
+    out property <color> panel-ink: ink(panel);
+    out property <color> panel-muted: muted(panel);
+    out property <color> panel-wash: wash(panel);
+    out property <color> taskbar-ink: ink(taskbar);
+    out property <color> taskbar-muted: muted(taskbar);
+    out property <color> taskbar-wash: wash(taskbar);
+    out property <color> start-key-ink: ink(start-key);
+    out property <color> start-key-wash: wash(start-key);
+    out property <color> task-cell-ink: ink(task-cell);
+    out property <color> task-cell-muted: muted(task-cell);
+    out property <color> task-cell-wash: wash(task-cell);
+    out property <color> top-bar-ink: ink(top-bar);
+    out property <color> top-bar-muted: muted(top-bar);
+    out property <color> top-bar-wash: wash(top-bar);
+    out property <color> app-ground-ink: ink(app-ground);
+    out property <color> app-ground-muted: muted(app-ground);
+    out property <color> app-ground-wash: wash(app-ground);
+    out property <color> side-left-ink: ink(side-left);
+    out property <color> side-left-muted: muted(side-left);
+    out property <color> side-left-wash: wash(side-left);
+    out property <color> side-right-ink: ink(side-right);
+    out property <color> side-right-muted: muted(side-right);
+    out property <color> side-right-wash: wash(side-right);
+}
+
+component SlicePiece inherits Image {
+    image-fit: fill;
+    accessible-role: none;
+}
+
+// A picture drawn nine-sliced over the whole of its parent (Slint has no
+// border-image): the four corners at their own size, the edges stretched
+// along their length, the middle both ways. Corners are never more than
+// half the box.
+export component ZNineSlice inherits Rectangle {
+    in property <CustomThemeSlice> slice;
+
+    property <int> source-width: root.slice.image.width;
+    property <int> source-height: root.slice.image.height;
+    // The corners on screen: half the baked insets.
+    property <length> top: min(root.slice.top * 0.5px, root.height / 2);
+    property <length> bottom: min(root.slice.bottom * 0.5px, root.height / 2);
+    property <length> left: min(root.slice.left * 0.5px, root.width / 2);
+    property <length> right: min(root.slice.right * 0.5px, root.width / 2);
+    property <length> middle-width: max(0px, root.width - root.left - root.right);
+    property <length> middle-height: max(0px, root.height - root.top - root.bottom);
+    property <int> source-middle-width: max(0, root.source-width - root.slice.left - root.slice.right);
+    property <int> source-middle-height: max(0, root.source-height - root.slice.top - root.slice.bottom);
+    property <int> source-right: root.source-width - root.slice.right;
+    property <int> source-bottom: root.source-height - root.slice.bottom;
+    accessible-role: none;
+
+    // The top row.
+    SlicePiece {
+        x: 0; y: 0; width: root.left; height: root.top;
+        source: root.slice.image;
+        source-clip-x: 0; source-clip-y: 0; source-clip-width: root.slice.left; source-clip-height: root.slice.top;
+    }
+    SlicePiece {
+        x: root.left; y: 0; width: root.middle-width; height: root.top;
+        source: root.slice.image;
+        source-clip-x: root.slice.left; source-clip-y: 0; source-clip-width: root.source-middle-width; source-clip-height: root.slice.top;
+    }
+    SlicePiece {
+        x: root.width - root.right; y: 0; width: root.right; height: root.top;
+        source: root.slice.image;
+        source-clip-x: root.source-right; source-clip-y: 0; source-clip-width: root.slice.right; source-clip-height: root.slice.top;
+    }
+    // The middle row.
+    SlicePiece {
+        x: 0; y: root.top; width: root.left; height: root.middle-height;
+        source: root.slice.image;
+        source-clip-x: 0; source-clip-y: root.slice.top; source-clip-width: root.slice.left; source-clip-height: root.source-middle-height;
+    }
+    SlicePiece {
+        x: root.left; y: root.top; width: root.middle-width; height: root.middle-height;
+        source: root.slice.image;
+        source-clip-x: root.slice.left; source-clip-y: root.slice.top; source-clip-width: root.source-middle-width; source-clip-height: root.source-middle-height;
+    }
+    SlicePiece {
+        x: root.width - root.right; y: root.top; width: root.right; height: root.middle-height;
+        source: root.slice.image;
+        source-clip-x: root.source-right; source-clip-y: root.slice.top; source-clip-width: root.slice.right; source-clip-height: root.source-middle-height;
+    }
+    // The bottom row.
+    SlicePiece {
+        x: 0; y: root.height - root.bottom; width: root.left; height: root.bottom;
+        source: root.slice.image;
+        source-clip-x: 0; source-clip-y: root.source-bottom; source-clip-width: root.slice.left; source-clip-height: root.slice.bottom;
+    }
+    SlicePiece {
+        x: root.left; y: root.height - root.bottom; width: root.middle-width; height: root.bottom;
+        source: root.slice.image;
+        source-clip-x: root.slice.left; source-clip-y: root.source-bottom; source-clip-width: root.source-middle-width; source-clip-height: root.slice.bottom;
+    }
+    SlicePiece {
+        x: root.width - root.right; y: root.height - root.bottom; width: root.right; height: root.bottom;
+        source: root.slice.image;
+        source-clip-x: root.source-right; source-clip-y: root.source-bottom; source-clip-width: root.slice.right; source-clip-height: root.slice.bottom;
+    }
+}
+
+// One of `AppWindow`'s hidden slots for a picture: `zyme_app::custom_theme` sets
+// the image and puts the four insets in the four clip fields (top, right,
+// bottom, left), the light ink in the horizontal alignment (right) and the
+// wash in the vertical (bottom), as this crate can reach only Slint's items,
+// never an app's own globals. 0 × 0, so it draws nothing. The assignments
+// in `init` tell Slint the fields are set at run time, so it doesn't fold
+// them into constants.
+component CustomThemeSlot inherits Image {
+    width: 0;
+    height: 0;
+    accessible-role: none;
+    out property <CustomThemeSlice> slice: {
+        image: self.source,
+        top: self.source-clip-x,
+        right: self.source-clip-y,
+        bottom: self.source-clip-width,
+        left: self.source-clip-height,
+        light: self.horizontal-alignment == ImageHorizontalAlignment.right,
+        wash: self.vertical-alignment == ImageVerticalAlignment.bottom,
+    };
+    init => {
+        self.source = self.source;
+        self.horizontal-alignment = ImageHorizontalAlignment.center;
+        self.vertical-alignment = ImageVerticalAlignment.center;
+        self.source-clip-x = 0;
+        self.source-clip-y = 0;
+        self.source-clip-width = 0;
+        self.source-clip-height = 0;
+    }
+}
+
 // One of the title bar's three buttons ([317], restyled in [335]): a flat
 // glyph (SVG path commands in a 10 × 10 box), washed under the pointer,
 // never red, green or yellow. Original's glyph is ink; Tight bevel's is
@@ -174,7 +386,7 @@ component TitleButton inherits Rectangle {
     callback clicked();
 
     width: TitleBar.button;
-    background: touch.has-hover ? Theme.wash : transparent;
+    background: touch.has-hover ? CustomTheme.title-bar-ink.with-alpha(0.08) : transparent;
     accessible-role: button;
     accessible-label: root.name;
     accessible-action-default => { root.clicked(); }
@@ -187,7 +399,7 @@ component TitleButton inherits Rectangle {
         viewbox-width: 10;
         viewbox-height: 10;
         commands: root.glyph;
-        stroke: touch.has-hover || !Theme.bevel ? Theme.ink : Theme.muted;
+        stroke: touch.has-hover || !Theme.bevel ? CustomTheme.title-bar-ink : CustomTheme.title-bar-muted;
         stroke-width: 1px;
     }
     touch := TouchArea {
@@ -360,8 +572,25 @@ component TitleBarRow inherits Rectangle {
     background: root.active || Theme.bevel ? transparent : Theme.wash;
     accessible-role: none;
 
+    // The custom theme's ([479]): the title bar's picture, at the windows' opacity,
+    // its title in the bar's own ink ([482]), and a wash behind the title
+    // only where the picture is too busy for the ink alone.
+    property <bool> pictured: CustomTheme.shown(CustomTheme.title-bar);
+    if root.pictured: ZNineSlice {
+        slice: CustomTheme.title-bar;
+        opacity: Theme.windows-opacity;
+    }
+    if CustomTheme.washed(CustomTheme.title-bar): Rectangle {
+        x: title.x - 4px;
+        y: 3px;
+        width: min(title.width, title.preferred-width) + 8px;
+        height: max(0px, root.height - 6px);
+        border-radius: Theme.corner;
+        background: CustomTheme.title-bar-wash;
+    }
+
     // The window menu's place; a press on it does nothing yet.
-    if Theme.bevel: CornerMark {
+    if Theme.bevel && !root.pictured: CornerMark {
         x: 0;
         y: 0;
         etch: Theme.etch;
@@ -375,9 +604,9 @@ component TitleBarRow inherits Rectangle {
             padding-left: Theme.bevel ? TitleBar.title-x : 10px;
             // Tight bevel's last glyph ends 8px from the window's edge.
             padding-right: Theme.bevel ? 4px : 0;
-            Text {
+            title := Text {
                 text: root.title.to-uppercase();
-                color: root.active ? Theme.ink : Theme.muted;
+                color: root.active ? CustomTheme.title-bar-ink : CustomTheme.title-bar-muted;
                 font-family: Theme.mono;
                 font-size: Theme.bevel ? TitleBar.title-size : Theme.text-xs;
                 letter-spacing: Theme.bevel ? 0.08 * TitleBar.title-size : Theme.tracking-label;
@@ -444,6 +673,45 @@ component TitleBarRow inherits Rectangle {
 // (an `absolute-position`, as a hover tip is) takes off `bar-height` and
 // `frame-width` first. `ZMenu` and the other overlays in
 // `@zyme/controls.slint` already work from their own place.
+// The custom theme's app ground ([482]) as `AppWindow` draws it under the app: the
+// picture at the windows' opacity and, where the picture is too busy for
+// its ink alone, its wash over the whole of it, since the text on it is
+// anywhere. An app whose own working ground hides the window's (a canvas's
+// pasteboard) draws one too. Nothing without a picture.
+export component ZAppGround inherits Rectangle {
+    accessible-role: none;
+    if CustomTheme.shown(CustomTheme.app-ground): ZNineSlice {
+        slice: CustomTheme.app-ground;
+        opacity: Theme.windows-opacity;
+    }
+    if CustomTheme.washed(CustomTheme.app-ground): Rectangle { background: CustomTheme.app-ground-wash; }
+}
+
+export enum ZSide { left, right }
+
+// A side panel of an app ([482]): Settings' areas, Z's tools and its
+// inspector. Under Original and Tight bevel it's `background` (clear, as
+// most apps' panels are) and nothing else, so it draws as the app always
+// did. Under a custom theme it's `side-left`'s or `side-right`'s picture, washed
+// whole where the picture is too busy for its ink alone; text in it takes
+// `CustomTheme.side-left-ink` or `CustomTheme.side-right-ink`.
+export component ZSidePanel inherits Rectangle {
+    in property <ZSide> side: ZSide.left;
+    // What the panel is painted with where it has no picture.
+    in property <brush> plain: transparent;
+    property <CustomThemeSlice> slice: root.side == ZSide.left ? CustomTheme.side-left : CustomTheme.side-right;
+    property <bool> pictured: CustomTheme.shown(root.slice);
+    background: root.pictured ? transparent : root.plain;
+    accessible-role: none;
+
+    if root.pictured: ZNineSlice {
+        slice: root.slice;
+        opacity: Theme.windows-opacity;
+    }
+    if CustomTheme.washed(root.slice): Rectangle { background: CustomTheme.wash(root.slice); }
+    @children
+}
+
 export component AppWindow inherits Window {
     // Framed in Tight bevel, the outer corners show what's behind the
     // window; the ground is painted under the app instead.
@@ -488,9 +756,67 @@ export component AppWindow inherits Window {
         height: 0;
         enabled: false;
     }
+    // `has-hover` is a custom theme ([479]), which is Original's measures with
+    // pictures ([490]), so `pressed` is off with it.
     property <bool> bevel: look.pressed;
-    init => { Theme.look = root.bevel ? ThemeLook.tight-bevel : ThemeLook.original; }
-    changed bevel => { Theme.look = root.bevel ? ThemeLook.tight-bevel : ThemeLook.original; }
+    property <bool> custom-on: look.has-hover;
+    property <ThemeLook> custom-look-shown: root.custom-on ? ThemeLook.custom : root.bevel ? ThemeLook.tight-bevel : ThemeLook.original;
+    init => {
+        Theme.look = root.custom-look-shown;
+        root.custom-show();
+    }
+    changed custom-look-shown => { Theme.look = root.custom-look-shown; }
+
+    // The custom theme's pictures ([479]): `zyme_app::custom_theme` sets them on these
+    // slots, the window's only images, in this order (`custom_theme::WINDOW`),
+    // and the window hands them to its `CustomTheme`, where every control in it
+    // reads them.
+    frame-slot := CustomThemeSlot { }
+    title-bar-slot := CustomThemeSlot { }
+    button-slot := CustomThemeSlot { }
+    button-pressed-slot := CustomThemeSlot { }
+    menu-slot := CustomThemeSlot { }
+    panel-slot := CustomThemeSlot { }
+    app-ground-slot := CustomThemeSlot { }
+    side-left-slot := CustomThemeSlot { }
+    side-right-slot := CustomThemeSlot { }
+    property <CustomThemeSlice> custom-frame: frame-slot.slice;
+    property <CustomThemeSlice> custom-title-bar: title-bar-slot.slice;
+    property <CustomThemeSlice> custom-button: button-slot.slice;
+    property <CustomThemeSlice> custom-button-pressed: button-pressed-slot.slice;
+    property <CustomThemeSlice> custom-menu: menu-slot.slice;
+    property <CustomThemeSlice> custom-panel: panel-slot.slice;
+    property <CustomThemeSlice> custom-app-ground: app-ground-slot.slice;
+    property <CustomThemeSlice> custom-side-left: side-left-slot.slice;
+    property <CustomThemeSlice> custom-side-right: side-right-slot.slice;
+    // Whether the app lays its text out on the custom theme's app ground ([482]),
+    // in `CustomTheme.app-ground-ink`: an app that does says so, and its
+    // window draws the ground's picture under it (and a canvas its
+    // pasteboard). Every other app keeps Original's ground, so its text,
+    // in `Theme.ink`, reads as it always did.
+    in property <bool> custom-ground;
+    property <CustomThemeSlice> custom-none;
+    function custom-show() {
+        CustomTheme.frame = root.custom-frame;
+        CustomTheme.title-bar = root.custom-title-bar;
+        CustomTheme.button = root.custom-button;
+        CustomTheme.button-pressed = root.custom-button-pressed;
+        CustomTheme.menu = root.custom-menu;
+        CustomTheme.panel = root.custom-panel;
+        CustomTheme.app-ground = root.custom-ground ? root.custom-app-ground : root.custom-none;
+        CustomTheme.side-left = root.custom-side-left;
+        CustomTheme.side-right = root.custom-side-right;
+    }
+    changed custom-frame => { root.custom-show(); }
+    changed custom-title-bar => { root.custom-show(); }
+    changed custom-button => { root.custom-show(); }
+    changed custom-button-pressed => { root.custom-show(); }
+    changed custom-menu => { root.custom-show(); }
+    changed custom-panel => { root.custom-show(); }
+    changed custom-app-ground => { root.custom-show(); }
+    changed custom-ground => { root.custom-show(); }
+    changed custom-side-left => { root.custom-show(); }
+    changed custom-side-right => { root.custom-show(); }
 
     // Whether this window draws its own bar: on, and not full screen.
     property <bool> drawn: state.pressed && !root.full-screen;
@@ -509,9 +835,18 @@ export component AppWindow inherits Window {
         min-height: 160px;
     }
 
+    // The custom theme's frame picture ([479]), behind the whole window at
+    // the windows' opacity: Original has no frame but its 1px border
+    // ([490]), so it shows under a title bar with no picture of its own.
+    property <bool> custom-framed: root.drawn && CustomTheme.shown(CustomTheme.frame);
+    if root.custom-framed: ZNineSlice {
+        slice: CustomTheme.frame;
+        opacity: Theme.windows-opacity;
+    }
+
     // Tight bevel's metal: the bar's and the frame's, one gradient down the
     // window.
-    if root.drawn && Theme.bevel: Rectangle {
+    if root.drawn && Theme.bevel && !root.custom-framed: Rectangle {
         border-radius: root.framed ? TitleBar.radius : 0;
         background: @linear-gradient(180deg, root.metal-top 0%, Theme.metal-middle 50%, Theme.metal-bottom 100%);
     }
@@ -534,7 +869,11 @@ export component AppWindow inherits Window {
             padding-left: root.frame-width;
             padding-right: root.frame-width;
             Rectangle {
-                background: root.drawn && Theme.bevel ? Theme.window-ground : transparent;
+                background: root.drawn && (Theme.bevel || root.custom-framed) && !CustomTheme.shown(CustomTheme.app-ground) ? Theme.window-ground : transparent;
+                // The custom theme's app ground ([482]): the window's working
+                // ground, under the app, at the windows' opacity, washed
+                // whole where its text needs it.
+                if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
                 @children
             }
         }
@@ -557,7 +896,7 @@ export component AppWindow inherits Window {
     // Tight bevel's frame's edges, the same way: the body's dark inset
     // edge, the outline round the window, a lit edge along the top (focused
     // only) and a dark one along the bottom.
-    if root.framed && Theme.bevel: Rectangle {
+    if root.framed && Theme.bevel && !root.custom-framed: Rectangle {
         x: TitleBar.frame;
         y: TitleBar.height;
         width: root.width - 2 * TitleBar.frame;
@@ -565,21 +904,21 @@ export component AppWindow inherits Window {
         border-width: Theme.hairline;
         border-color: Theme.outline;
     }
-    if root.framed && Theme.bevel && root.active: Rectangle {
+    if root.framed && Theme.bevel && !root.custom-framed && root.active: Rectangle {
         x: TitleBar.title-x - 1px;
         y: Theme.hairline;
         width: root.width - self.x - TitleBar.radius;
         height: Theme.hairline;
         background: Theme.ink.with-alpha(0.2);
     }
-    if root.framed && Theme.bevel: Rectangle {
+    if root.framed && Theme.bevel && !root.custom-framed: Rectangle {
         x: TitleBar.radius;
         y: root.height - 2 * Theme.hairline;
         width: root.width - 2 * TitleBar.radius;
         height: Theme.hairline;
         background: Theme.outline.with-alpha(0.85);
     }
-    if root.framed && Theme.bevel: Rectangle {
+    if root.framed && Theme.bevel && !root.custom-framed: Rectangle {
         border-radius: TitleBar.radius;
         border-width: Theme.hairline;
         border-color: Theme.outline;

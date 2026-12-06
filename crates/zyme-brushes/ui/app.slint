@@ -1,7 +1,7 @@
 // Brushes: your brushes on the left, the mask in the middle, the
 // recipe's stack of steps on the right. Its Dynamics tab ([399]) puts the
 // test sheet in the middle and the brush's preset on the right.
-import { Theme, AppWindow, SaveState, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, SaveState, ZPicture, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZCloseSheet, ZSegmented, ZSlider, ZField, ZMenu } from "@zyme/controls.slint";
@@ -45,8 +45,17 @@ export struct Card {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
+}
+
+// Labels on the side panels ([486]).
+component LeftLabel inherits Label {
+    color: CustomTheme.side-left-muted;
+}
+
+component RightLabel inherits Label {
+    color: CustomTheme.side-right-muted;
 }
 
 component Rule inherits Rectangle {
@@ -60,6 +69,9 @@ component DynamicSlider inherits ZSlider {
     label-width: 84px;
     value-width: 36px;
     integer: true;
+    // On the right side panel ([486]).
+    ink: CustomTheme.side-right-ink;
+    muted: CustomTheme.side-right-muted;
 }
 
 component StepCard inherits Rectangle {
@@ -81,7 +93,7 @@ component StepCard inherits Rectangle {
 
         HorizontalLayout {
             spacing: 6px;
-            Label { text: root.card.title; horizontal-stretch: 1; }
+            RightLabel { text: root.card.title; horizontal-stretch: 1; }
             if root.card.removable: ZButton { text: "↑"; enabled: !root.card.first; clicked => { root.shift(-1); } }
             if root.card.removable: ZButton { text: "↓"; enabled: !root.card.last; clicked => { root.shift(1); } }
             if root.card.removable: ZButton { text: "×"; clicked => { root.remove(); } }
@@ -97,7 +109,7 @@ component StepCard inherits Rectangle {
             min-width: options.min-width;
             height: self.beside ? Theme.control : choice-label.preferred-height + 4px + Theme.control;
 
-            choice-label := Label {
+            choice-label := RightLabel {
                 x: 0;
                 y: 0;
                 width: 76px;
@@ -125,13 +137,13 @@ component StepCard inherits Rectangle {
         // card's width ([384]).
         if root.card.image: HorizontalLayout {
             spacing: 10px;
-            Label { width: 76px; text: "file"; letter-spacing: 0; }
+            RightLabel { width: 76px; text: "file"; letter-spacing: 0; }
             Text {
                 horizontal-stretch: 1;
                 text: root.card.file == "" ? "none yet" : root.card.file;
                 font-family: Theme.mono;
                 font-size: Theme.text-sm;
-                color: root.card.file == "" ? Theme.muted : Theme.ink;
+                color: root.card.file == "" ? CustomTheme.side-right-muted : CustomTheme.side-right-ink;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -153,6 +165,8 @@ component StepCard inherits Rectangle {
             minimum: param.minimum;
             maximum: param.maximum;
             integer: param.integer;
+            ink: CustomTheme.side-right-ink;
+            muted: CustomTheme.side-right-muted;
             changed(value) => { root.param-changed(index, value); }
         }
     }
@@ -239,6 +253,9 @@ export component App inherits AppWindow {
     title: "Brushes";
     preferred-width: 1180px;
     preferred-height: 760px;
+    // The brushes on the custom theme's left side panel, the mask on its
+    // app ground and the recipe on its right side panel ([486]).
+    custom-ground: true;
 
     // `I` draws a picture from the input folder, from anywhere in the window:
     // a key a focused control doesn't take (the name field takes every
@@ -266,69 +283,73 @@ export component App inherits AppWindow {
                     reject
                 }
 
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 8px;
+                // On the custom theme's left side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.left;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 8px;
 
-                    Label { text: "BRUSHES"; }
-                    Rule { }
-                    // The rows scroll when there are more brushes than the
-                    // column has room for, so the window's minimum isn't the
-                    // whole list's (`core/app-feel.md` §3.15). Three rows
-                    // are the least it keeps.
-                    Flickable {
-                        vertical-stretch: 1;
-                        min-height: 3 * 28px + 2 * 8px;
-                        VerticalLayout {
-                            alignment: start;
-                            spacing: 8px;
-                            for brush[index] in root.brushes: Rectangle {
-                                height: 28px;
-                                background: index == root.current ? Theme.wash : touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
-                                HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 6px;
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: brush.name;
-                                        font-family: Theme.mono;
-                                        font-size: Theme.text-sm;
-                                        color: Theme.ink;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                        LeftLabel { text: "BRUSHES"; }
+                        Rule { }
+                        // The rows scroll when there are more brushes than the
+                        // column has room for, so the window's minimum isn't the
+                        // whole list's (`core/app-feel.md` §3.15). Three rows
+                        // are the least it keeps.
+                        Flickable {
+                            vertical-stretch: 1;
+                            min-height: 3 * 28px + 2 * 8px;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                for brush[index] in root.brushes: Rectangle {
+                                    height: 28px;
+                                    background: index == root.current ? Theme.wash : touch.has-hover ? Theme.wash.with-alpha(0.5) : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: brush.name;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-sm;
+                                            color: CustomTheme.side-left-ink;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        // Shipped with the image: it opens, but doesn't delete.
+                                        if !brush.yours: Text {
+                                            text: "shipped";
+                                            font-family: Theme.mono;
+                                            font-size: Theme.text-xs;
+                                            color: CustomTheme.side-left-muted;
+                                            vertical-alignment: center;
+                                        }
                                     }
-                                    // Shipped with the image: it opens, but doesn't delete.
-                                    if !brush.yours: Text {
-                                        text: "shipped";
-                                        font-family: Theme.mono;
-                                        font-size: Theme.text-xs;
-                                        color: Theme.muted;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        library.focus();
-                                        root.open(index);
-                                    }
-                                    pointer-event(event) => {
-                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                                            root.menu-index = index;
-                                            brush-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            library.focus();
+                                            root.open(index);
+                                        }
+                                        pointer-event(event) => {
+                                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                                root.menu-index = index;
+                                                brush-menu.open(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if root.brushes.length == 0: Text {
-                                text: "Nothing saved yet.";
-                                font-size: Theme.text-sm;
-                                color: Theme.muted;
+                                if root.brushes.length == 0: Text {
+                                    text: "Nothing saved yet.";
+                                    font-size: Theme.text-sm;
+                                    color: CustomTheme.side-left-muted;
+                                }
                             }
                         }
+                        ZButton { text: "new brush"; clicked => { root.new-brush(); } }
                     }
-                    ZButton { text: "new brush"; clicked => { root.new-brush(); } }
                 }
             }
 
@@ -367,7 +388,7 @@ export component App inherits AppWindow {
                         // A picture held over the window: the mask it would
                         // become the source of is boxed in ink.
                         border-width: root.dropping ? 2 * Theme.hairline : Theme.hairline;
-                        border-color: root.dropping ? Theme.ink : Theme.line;
+                        border-color: root.dropping ? CustomTheme.app-ground-ink : Theme.line;
 
                         ZPicture {
                             x: Theme.hairline;
@@ -431,14 +452,14 @@ export component App inherits AppWindow {
                         text: root.status;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         overflow: elide;
                     }
                     Text {
                         text: root.size-label;
                         font-family: Theme.mono;
                         font-size: Theme.text-xs;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                     }
                 }
             }
@@ -451,161 +472,170 @@ export component App inherits AppWindow {
             //
             // Its head is the tabs ([399]): Mask, the stack as it always
             // was, and Dynamics, the brush's preset beside the test sheet.
-            recipe := VerticalLayout {
+            // On the custom theme's right side panel ([486]).
+            ZSidePanel {
+                side: ZSide.right;
+                // The recipe's own width and floor: a panel round a layout
+                // doesn't take them from it.
+                min-width: recipe.min-width;
                 preferred-width: 380px;
                 horizontal-stretch: 0;
-                padding: 20px;
-                spacing: 10px;
-
-                ZSegmented {
-                    options: ["Mask", "Dynamics"];
-                    current: root.tab;
-                    chosen(index) => { root.tab = index; }
-                }
-
-                if root.tab == 0: VerticalLayout {
-                    vertical-stretch: 1;
+                recipe := VerticalLayout {
+                    preferred-width: 380px;
+                    horizontal-stretch: 0;
+                    padding: 20px;
                     spacing: 10px;
 
-                    Label { text: "STACK"; }
+                    ZSegmented {
+                        options: ["Mask", "Dynamics"];
+                        current: root.tab;
+                        chosen(index) => { root.tab = index; }
+                    }
 
-                    // The stack scrolls down, never sideways: the cards are as
-                    // wide as the column, which is at least as wide as they need
-                    // and never less than its 380px, padding and all.
-                    Flickable {
+                    if root.tab == 0: VerticalLayout {
                         vertical-stretch: 1;
-                        min-width: max(340px, stack.min-width);
-                        content-width: self.width;
-                        content-height: stack.preferred-height;
+                        spacing: 10px;
 
-                        stack := VerticalLayout {
-                            width: parent.width;
-                            alignment: start;
-                            spacing: 10px;
+                        RightLabel { text: "STACK"; }
 
-                            for card[index] in root.cards: StepCard {
-                                card: card;
-                                param-changed(param, value) => { root.param-changed(index, param, value); }
-                                select(choice, option) => { root.select(index, choice, option); }
-                                reroll => { root.reroll(index); }
-                                remove => { root.remove(index); }
-                                shift(by) => { root.shift(index, by); }
-                                choose-image => { root.choose-image(index); }
-                                import => { root.import(); }
-                            }
-                        }
-                    }
+                        // The stack scrolls down, never sideways: the cards are as
+                        // wide as the column, which is at least as wide as they need
+                        // and never less than its 380px, padding and all.
+                        Flickable {
+                            vertical-stretch: 1;
+                            min-width: max(340px, stack.min-width);
+                            content-width: self.width;
+                            content-height: stack.preferred-height;
 
-                    Rule { }
-                    Label { text: "ADD A STEP"; }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        for kind in ["levels", "threshold", "blur"]: ZButton {
-                            horizontal-stretch: 1;
-                            text: kind;
-                            clicked => { root.add(kind); }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        for kind in ["invert", "warp", "combine"]: ZButton {
-                            horizontal-stretch: 1;
-                            text: kind;
-                            clicked => { root.add(kind); }
-                        }
-                    }
-                }
+                            stack := VerticalLayout {
+                                width: parent.width;
+                                alignment: start;
+                                spacing: 10px;
 
-                // The brush's dynamics ([399]): Z's and Promise's set, at
-                // their ranges (`ZBrushSettings` and the options bar's
-                // Spacing), saved into the brush with its mask. Then the
-                // test size, the sheet's alone. It scrolls in a short
-                // window, as the stack does, so the window's minimum isn't
-                // the panel's.
-                if root.tab == 1: Flickable {
-                    vertical-stretch: 1;
-                    // The column keeps the stack's width on either tab.
-                    min-width: 340px;
-                    content-width: self.width;
-                    content-height: dynamics-panel.preferred-height;
-
-                    dynamics-panel := VerticalLayout {
-                        width: parent.width;
-                        alignment: start;
-                        spacing: 8px;
-
-                        Label { text: "DYNAMICS"; }
-                        DynamicSlider {
-                            label: "Spacing";
-                            value <=> root.d-spacing;
-                            minimum: 1;
-                            maximum: 200;
-                            changed(value) => { root.dynamic-changed(0, value); }
-                        }
-                        DynamicSlider {
-                            label: "Flow";
-                            value <=> root.d-flow;
-                            minimum: 1;
-                            maximum: 100;
-                            changed(value) => { root.dynamic-changed(1, value); }
-                        }
-                        Rule { }
-                        DynamicSlider {
-                            label: "Size jitter";
-                            value <=> root.d-size-jitter;
-                            maximum: 100;
-                            changed(value) => { root.dynamic-changed(2, value); }
-                        }
-                        DynamicSlider {
-                            label: "Scatter";
-                            value <=> root.d-scatter;
-                            maximum: 500;
-                            changed(value) => { root.dynamic-changed(3, value); }
-                        }
-                        DynamicSlider {
-                            label: "Flow jitter";
-                            value <=> root.d-flow-jitter;
-                            maximum: 100;
-                            changed(value) => { root.dynamic-changed(4, value); }
-                        }
-                        Rule { }
-                        DynamicSlider {
-                            label: "Angle";
-                            value <=> root.d-angle;
-                            maximum: 359;
-                            changed(value) => { root.dynamic-changed(5, value); }
-                        }
-                        DynamicSlider {
-                            label: "Angle jitter";
-                            value <=> root.d-angle-jitter;
-                            maximum: 100;
-                            changed(value) => { root.dynamic-changed(6, value); }
-                        }
-                        HorizontalLayout {
-                            alignment: start;
-                            ZButton {
-                                text: "Follow stroke";
-                                active: root.d-follow;
-                                clicked => {
-                                    root.d-follow = !root.d-follow;
-                                    root.dynamic-changed(7, root.d-follow ? 1 : 0);
+                                for card[index] in root.cards: StepCard {
+                                    card: card;
+                                    param-changed(param, value) => { root.param-changed(index, param, value); }
+                                    select(choice, option) => { root.select(index, choice, option); }
+                                    reroll => { root.reroll(index); }
+                                    remove => { root.remove(index); }
+                                    shift(by) => { root.shift(index, by); }
+                                    choose-image => { root.choose-image(index); }
+                                    import => { root.import(); }
                                 }
                             }
                         }
+
                         Rule { }
-                        Label { text: "TEST SHEET"; }
-                        DynamicSlider {
-                            label: "Size";
-                            value <=> root.test-size;
-                            minimum: 6;
-                            maximum: 500;
-                            curve: 2;
+                        RightLabel { text: "ADD A STEP"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for kind in ["levels", "threshold", "blur"]: ZButton {
+                                horizontal-stretch: 1;
+                                text: kind;
+                                clicked => { root.add(kind); }
+                            }
                         }
-                        Text {
-                            text: "Draw on the sheet to try the brush; the stroke clears when you let go. The size is the sheet's only: a brush carries none.";
-                            wrap: word-wrap;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for kind in ["invert", "warp", "combine"]: ZButton {
+                                horizontal-stretch: 1;
+                                text: kind;
+                                clicked => { root.add(kind); }
+                            }
+                        }
+                    }
+
+                    // The brush's dynamics ([399]): Z's and Promise's set, at
+                    // their ranges (`ZBrushSettings` and the options bar's
+                    // Spacing), saved into the brush with its mask. Then the
+                    // test size, the sheet's alone. It scrolls in a short
+                    // window, as the stack does, so the window's minimum isn't
+                    // the panel's.
+                    if root.tab == 1: Flickable {
+                        vertical-stretch: 1;
+                        // The column keeps the stack's width on either tab.
+                        min-width: 340px;
+                        content-width: self.width;
+                        content-height: dynamics-panel.preferred-height;
+
+                        dynamics-panel := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            spacing: 8px;
+
+                            RightLabel { text: "DYNAMICS"; }
+                            DynamicSlider {
+                                label: "Spacing";
+                                value <=> root.d-spacing;
+                                minimum: 1;
+                                maximum: 200;
+                                changed(value) => { root.dynamic-changed(0, value); }
+                            }
+                            DynamicSlider {
+                                label: "Flow";
+                                value <=> root.d-flow;
+                                minimum: 1;
+                                maximum: 100;
+                                changed(value) => { root.dynamic-changed(1, value); }
+                            }
+                            Rule { }
+                            DynamicSlider {
+                                label: "Size jitter";
+                                value <=> root.d-size-jitter;
+                                maximum: 100;
+                                changed(value) => { root.dynamic-changed(2, value); }
+                            }
+                            DynamicSlider {
+                                label: "Scatter";
+                                value <=> root.d-scatter;
+                                maximum: 500;
+                                changed(value) => { root.dynamic-changed(3, value); }
+                            }
+                            DynamicSlider {
+                                label: "Flow jitter";
+                                value <=> root.d-flow-jitter;
+                                maximum: 100;
+                                changed(value) => { root.dynamic-changed(4, value); }
+                            }
+                            Rule { }
+                            DynamicSlider {
+                                label: "Angle";
+                                value <=> root.d-angle;
+                                maximum: 359;
+                                changed(value) => { root.dynamic-changed(5, value); }
+                            }
+                            DynamicSlider {
+                                label: "Angle jitter";
+                                value <=> root.d-angle-jitter;
+                                maximum: 100;
+                                changed(value) => { root.dynamic-changed(6, value); }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ZButton {
+                                    text: "Follow stroke";
+                                    active: root.d-follow;
+                                    clicked => {
+                                        root.d-follow = !root.d-follow;
+                                        root.dynamic-changed(7, root.d-follow ? 1 : 0);
+                                    }
+                                }
+                            }
+                            Rule { }
+                            RightLabel { text: "TEST SHEET"; }
+                            DynamicSlider {
+                                label: "Size";
+                                value <=> root.test-size;
+                                minimum: 6;
+                                maximum: 500;
+                                curve: 2;
+                            }
+                            Text {
+                                text: "Draw on the sheet to try the brush; the stroke clears when you let go. The size is the sheet's only: a brush carries none.";
+                                wrap: word-wrap;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }

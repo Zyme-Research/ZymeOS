@@ -939,8 +939,12 @@ mod tests {
             let dir = entry.expect("an entry").path();
             let Some(slug) = dir.file_name().and_then(|name| name.to_str()).map(str::to_owned) else { continue };
             let Ok(desktop) = std::fs::read_to_string(dir.join(format!("{slug}.desktop"))) else { continue };
-            // The start menu offers only entries with a glyph (zyme-shell's apps.rs).
-            if !desktop.lines().any(|line| line.starts_with("X-Zyme-Glyph=")) || slug == "zyme-hello" {
+            // The start menu offers only entries with a glyph and no
+            // `NoDisplay=true` (zyme-shell's apps.rs).
+            if !desktop.lines().any(|line| line.starts_with("X-Zyme-Glyph="))
+                || desktop.lines().any(|line| line.trim() == "NoDisplay=true")
+                || slug == "zyme-hello"
+            {
                 continue;
             }
             let exec = desktop.lines().find_map(|line| line.strip_prefix("Exec=")).expect("an Exec line");

@@ -7,7 +7,7 @@
 // canvas goes, and export `CanvasState` (and the structs) from their own
 // app.slint so Rust can reach them. Rust fills `CanvasState` and answers its
 // callbacks through `zyme_canvas::canvas_glue!`, so the apps can't drift.
-import { Theme } from "theme.slint";
+import { Theme, CustomTheme, ZAppGround } from "theme.slint";
 
 // A key-down as an app's dispatcher sees it. `command` is Mod: Slint reports
 // Cmd as Control on macOS. `typing`: a text field inside has the keys.
@@ -291,10 +291,13 @@ export component CanvasView inherits Rectangle {
         return dx * dx + dy * dy <= 14 * 14;
     }
 
-    background: Theme.bevel ? Theme.well : Theme.pasteboard;
+    // Under a custom theme the pasteboard is the app's ground ([482]).
+    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.bevel ? Theme.well : Theme.pasteboard;
     clip: true;
     changed width => { CanvasState.view-resized(self.width / 1px, self.height / 1px); }
     changed height => { CanvasState.view-resized(self.width / 1px, self.height / 1px); }
+
+    if CustomTheme.shown(CustomTheme.app-ground): ZAppGround { }
 
     // What hangs off the canvas, under it: the canvas covers the rest.
     for loose in CanvasState.overhang: Image {

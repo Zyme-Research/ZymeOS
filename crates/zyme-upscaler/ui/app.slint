@@ -14,7 +14,7 @@
 // does. A right-click on a finished tile opens its menu: Show in output
 // folder ([418]), which starts Files on the result, selected, and Show
 // documentation. Every key-down goes to Rust (`key` in src/window.rs).
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSlider, ZSegmented, ZMenu, ZDocs } from "@zyme/controls.slint";
@@ -39,7 +39,7 @@ export struct Tile {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -55,14 +55,32 @@ component VRule inherits Rectangle {
 
 component Hint inherits Text {
     font-size: Theme.text-sm;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     wrap: word-wrap;
+}
+
+// A label and a hint on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
+}
+
+component SideHint inherits Hint {
+    color: CustomTheme.side-right-muted;
+}
+
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
 }
 
 export component App inherits AppWindow {
     title: "Upscaler";
     preferred-width: 1180px;
     preferred-height: 800px;
+    // The bar and the void on the custom theme's app ground, the controls on
+    // its right side panel; the warning sheet stays solid, as Z's settings
+    // panel does ([486]).
+    custom-ground: true;
 
     in property <[Tile]> tiles;
     in property <int> count;
@@ -179,7 +197,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.status == "" ? root.engine : root.status + "  ·  " + root.engine;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -194,7 +212,9 @@ export component App inherits AppWindow {
                     // the hint to wrap in, at the window's minimum
                     // (`core/app-feel.md` §3.15).
                     min-width: 240px;
-                    background: Theme.pasteboard;
+                    // The pasteboard is the app ground: the custom theme's
+                    // picture shows here instead ([486]).
+                    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                     clip: true;
 
                     if root.count == 0: Hint {
@@ -218,7 +238,7 @@ export component App inherits AppWindow {
                             width: grid.cell-width - 12px;
                             height: grid.cell-height - 12px;
                             border-width: tile.running ? 2 * Theme.hairline : Theme.hairline;
-                            border-color: tile.running || (touch.has-hover && tile.waiting) ? Theme.ink : Theme.line;
+                            border-color: tile.running || (touch.has-hover && tile.waiting) ? CustomTheme.app-ground-ink : Theme.line;
 
                             VerticalLayout {
                                 padding: 8px;
@@ -238,7 +258,7 @@ export component App inherits AppWindow {
                                         text: tile.failed ? tile.note : "";
                                         font-size: Theme.text-xs;
                                         letter-spacing: Theme.tracking-label;
-                                        color: Theme.muted;
+                                        color: CustomTheme.app-ground-muted;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                         wrap: word-wrap;
@@ -249,14 +269,14 @@ export component App inherits AppWindow {
                                         text: "TAKE OUT";
                                         font-size: Theme.text-xs;
                                         letter-spacing: Theme.tracking-label;
-                                        color: Theme.ink;
+                                        color: CustomTheme.app-ground-ink;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
                                 }
                                 if !tile.failed || tile.has-picture: Label {
                                     text: tile.note;
-                                    color: tile.running ? Theme.ink : Theme.muted;
+                                    color: tile.running ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                     horizontal-alignment: center;
                                     overflow: elide;
                                 }
@@ -264,7 +284,7 @@ export component App inherits AppWindow {
                                     text: tile.name;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
-                                    color: tile.done ? Theme.ink : Theme.muted;
+                                    color: tile.done ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                     horizontal-alignment: center;
                                     overflow: elide;
                                 }
@@ -298,89 +318,95 @@ export component App inherits AppWindow {
                 // scroll where the window is shorter than the column, so
                 // the window's minimum height isn't the whole column's
                 // (`core/app-feel.md` §3.15).
-                Flickable {
+                // On the custom theme's right side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.right;
                     width: 300px;
                     min-height: 160px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        alignment: start;
+                    Flickable {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+                            alignment: start;
 
-                        Label {
-                            text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE" : " PICTURES") + (root.waiting > 0 ? " · " + root.waiting + " WAITING" : "") + (root.busy > 0 ? " · " + root.busy + " TO GO" : "");
-                            overflow: elide;
-                        }
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "UPSCALE";
-                        }
-                        HRule { }
-                        Label {
-                            text: "SCALE";
-                        }
-                        ZSegmented {
-                            options: ["2×", "4×"];
-                            current: root.scale;
-                            chosen(index) => { root.scale-chosen(index); keys.focus(); }
-                        }
-                        ZSlider {
-                            label: "Denoise";
-                            value <=> root.denoise;
-                            minimum: 0;
-                            maximum: 1;
-                            changed(value) => { root.denoise-changed(value); }
-                            released => { keys.focus(); }
-                        }
-                        Label {
-                            text: "TILE SIZE";
-                        }
-                        ZSegmented {
-                            options: [root.auto-tile, "128", "256", "512"];
-                            current: root.tile-size;
-                            chosen(index) => { root.tile-chosen(index); keys.focus(); }
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: "2× is the model's 4× halved, so it takes as long. Denoise 0 keeps the picture's grain; 1 removes the most. The tile size is how much of a picture is worked at once: smaller uses less memory, never changes the result. Auto follows this machine's memory. Each Upscale runs at the settings as they are when it's clicked.";
-                        }
+                            SideLabel {
+                                text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE" : " PICTURES") + (root.waiting > 0 ? " · " + root.waiting + " WAITING" : "") + (root.busy > 0 ? " · " + root.busy + " TO GO" : "");
+                                overflow: elide;
+                            }
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "UPSCALE";
+                            }
+                            HRule { }
+                            SideLabel {
+                                text: "SCALE";
+                            }
+                            ZSegmented {
+                                options: ["2×", "4×"];
+                                current: root.scale;
+                                chosen(index) => { root.scale-chosen(index); keys.focus(); }
+                            }
+                            ZSlider {
+                                label: "Denoise";
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                value <=> root.denoise;
+                                minimum: 0;
+                                maximum: 1;
+                                changed(value) => { root.denoise-changed(value); }
+                                released => { keys.focus(); }
+                            }
+                            SideLabel {
+                                text: "TILE SIZE";
+                            }
+                            ZSegmented {
+                                options: [root.auto-tile, "128", "256", "512"];
+                                current: root.tile-size;
+                                chosen(index) => { root.tile-chosen(index); keys.focus(); }
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: "2× is the model's 4× halved, so it takes as long. Denoise 0 keeps the picture's grain; 1 removes the most. The tile size is how much of a picture is worked at once: smaller uses less memory, never changes the result. Auto follows this machine's memory. Each Upscale runs at the settings as they are when it's clicked.";
+                            }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "ENGINE";
-                        }
-                        HRule { }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: root.engine-note;
-                        }
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "ENGINE";
+                            }
+                            HRule { }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: root.engine-note;
+                            }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "WRITES TO";
-                        }
-                        HRule { }
-                        Text {
-                            text: root.output-folder;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: root.output-alarm ? Theme.alarm : Theme.ink;
-                            overflow: elide;
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: root.output-note;
-                        }
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "WRITES TO";
+                            }
+                            HRule { }
+                            Text {
+                                text: root.output-folder;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: root.output-alarm ? Theme.alarm : CustomTheme.side-right-ink;
+                                overflow: elide;
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: root.output-note;
+                            }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "KEYS";
-                        }
-                        HRule { }
-                        Text {
-                            text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  upscale\nclick  take out\nright-click  show in folder";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "KEYS";
+                            }
+                            HRule { }
+                            Text {
+                                text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  upscale\nclick  take out\nright-click  show in folder";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }
@@ -411,7 +437,7 @@ export component App inherits AppWindow {
                         padding: 16px;
                         spacing: 8px;
 
-                        Label {
+                        SheetLabel {
                             text: "VERY LARGE";
                             color: Theme.alarm;
                         }

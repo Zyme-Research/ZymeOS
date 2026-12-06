@@ -6,7 +6,7 @@
 // paragraphs and lists (drawn by `StyledText`, which does bold, italic,
 // inline code and links), code blocks and pictures. A link names another
 // entry (`z/brush`); Rust opens it.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 import { ZField } from "@zyme/controls.slint";
 
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
@@ -35,7 +35,7 @@ export struct Block {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -55,7 +55,7 @@ component ListLine inherits Rectangle {
         text: root.line.heading ? root.line.title.to-uppercase() : root.line.title;
         font-size: root.line.heading ? Theme.text-xs : Theme.text-base;
         letter-spacing: root.line.heading ? Theme.tracking-label : 0;
-        color: root.line.heading && !root.current ? Theme.muted : Theme.ink;
+        color: root.line.heading && !root.current ? CustomTheme.side-left-muted : CustomTheme.side-left-ink;
         overflow: elide;
     }
 
@@ -85,6 +85,9 @@ export component App inherits AppWindow {
     title: root.page-title == "" ? "Docs" : root.page-title + " · Docs";
     preferred-width: 920px;
     preferred-height: 640px;
+    // The page on the custom theme's app ground, the list on its left
+    // side panel ([486]).
+    custom-ground: true;
 
     changed page-serial => { page.content-y = 0; }
 
@@ -101,7 +104,8 @@ export component App inherits AppWindow {
         // minimum is theirs (`core/app-feel.md` §3.15): the list's width
         // and the page's floor. Both scroll.
         HorizontalLayout {
-            list-pane := Rectangle {
+            list-pane := ZSidePanel {
+                side: ZSide.left;
                 width: 240px;
 
                 VerticalLayout {
@@ -115,6 +119,7 @@ export component App inherits AppWindow {
 
                         Label {
                             text: "FIND";
+                            color: CustomTheme.side-left-muted;
                             horizontal-stretch: 0;
                         }
 
@@ -148,6 +153,7 @@ export component App inherits AppWindow {
 
                     if root.lines.length == 0: Label {
                         x: 12px;
+                        color: CustomTheme.side-left-muted;
                         text: root.filter == "" ? "NO ENTRIES INSTALLED" : "NOTHING FOUND";
                     }
                 }
@@ -191,7 +197,7 @@ export component App inherits AppWindow {
                             Text {
                                 text: root.notice;
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 wrap: word-wrap;
                             }
                         }
@@ -204,15 +210,15 @@ export component App inherits AppWindow {
                                 text: block.text;
                                 default-font-family: Theme.sans;
                                 default-font-size: block.level == 1 ? 22px : block.level == 2 ? 16px : Theme.text-md;
-                                default-color: Theme.ink;
-                                link-color: Theme.ink;
+                                default-color: CustomTheme.app-ground-ink;
+                                link-color: CustomTheme.app-ground-ink;
                             }
 
                             if block.kind == "text": StyledText {
                                 text: block.text;
                                 default-font-family: Theme.sans;
                                 default-font-size: Theme.text-md;
-                                default-color: Theme.ink;
+                                default-color: CustomTheme.app-ground-ink;
                                 link-color: Theme.alarm;
                                 link-clicked(link) => { root.link(link); }
                             }

@@ -1724,6 +1724,7 @@ fn sized(size: (u32, u32)) -> Studio {
 
 /// The view as shown: its size and its pixels, on white.
 fn shown(studio: &mut Studio) -> (u32, u32, bool) {
+    studio.piece.set_ground(crate::view::Ground::White);
     let image = studio.piece.redraw().and_then(|shown| shown.image.to_rgb8()).expect("a frame");
     let flat = zyme_format::flatten(&studio.piece.doc);
     let white = |c: u8, a: u8| ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8;
@@ -5210,7 +5211,7 @@ fn a_drag_shown_as_an_overlay_ends_as_before() {
         assert!(shown.piece.flat() == flattened.piece.flat(), "{kind:?}: the same flatten");
         assert!(shows_the_flatten(&mut shown), "{kind:?}: the document's");
         let sight = shown.sight().expect("a view");
-        let fresh = crate::view::View::new().show(shown.piece.flat(), sight).expect("fresh");
+        let fresh = crate::view::View::new(shown.piece.ground()).show(shown.piece.flat(), sight).expect("fresh");
         let pixels = |shown: &Shown| shown.image.to_rgb8().expect("rgb").as_slice().to_vec();
         assert!(pixels(&view) == pixels(&fresh), "{kind:?}: the view is the flatten's");
         assert!(shown.undo() && flattened.undo(), "{kind:?}: one step");

@@ -72,7 +72,19 @@ pub struct Follower {
 /// placed, as their heights are the look's: Original with no store.
 #[cfg(target_os = "linux")]
 pub fn stored_look() -> Look {
-    Store::open().and_then(|store| store.read().ok()).map_or(Look::Original, |settings| Theme::read(&settings).look())
+    Store::open()
+        .and_then(|store| store.read().ok())
+        .map_or(Look::Original, |settings| shown_look(&Theme::read(&settings)))
+}
+
+/// The look the theme area asks for, as the apps read it
+/// (`zyme_app::look::stored`): a custom theme not installed is Original
+/// ([490]).
+fn shown_look(theme: &Theme) -> Look {
+    match theme.look() {
+        Look::Custom if theme.custom_theme().and_then(zyme_app::custom_theme::find).is_none() => Look::Original,
+        look => look,
+    }
 }
 
 impl Follower {
@@ -93,7 +105,16 @@ impl Follower {
 
     /// The look as stored now ([354]): Original with none.
     pub fn look(&self) -> Look {
-        self.follow.as_ref().map_or(Look::Original, |follow| Theme::read(follow.settings()).look())
+        self.follow.as_ref().map_or(Look::Original, |follow| shown_look(&Theme::read(follow.settings())))
+    }
+
+    /// The Custom theme as stored now ([479]), none while none is named
+    /// ([489]), and the ground its Tint was switched on with, if it was
+    /// ([482], [488]).
+    pub fn custom_theme(&self) -> Option<(String, Option<[u8; 3]>)> {
+        let theme = Theme::read(self.follow.as_ref()?.settings());
+        let name = theme.custom_theme()?;
+        Some((name.to_owned(), theme.made_with(name)))
     }
 
     /// The transparency as stored now: the defaults with none.

@@ -45,6 +45,7 @@ mod network;
 mod network_page;
 #[cfg(target_os = "linux")]
 mod pull_page;
+mod sheet;
 #[cfg(target_os = "linux")]
 mod sound;
 #[cfg(target_os = "linux")]

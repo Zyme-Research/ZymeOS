@@ -11,7 +11,7 @@
 // input and output folders, Matte's entry in the central io.json. Files
 // dropped on the window are taken in as the open does. Every key-down goes
 // to Rust (`Review::key` in src/window.rs).
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSlider, ZField } from "@zyme/controls.slint";
@@ -36,7 +36,7 @@ export struct Tile {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -52,12 +52,26 @@ component VRule inherits Rectangle {
 
 component Hint inherits Text {
     font-size: Theme.text-sm;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     wrap: word-wrap;
 }
 
 // One folder in the settings panel: its name, the path and Choose…, and a
 // line under them.
+// A label and a hint on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
+}
+
+component SideHint inherits Hint {
+    color: CustomTheme.side-right-muted;
+}
+
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
+}
+
 component FolderSetting inherits VerticalLayout {
     in property <string> label;
     in property <string> path;
@@ -66,7 +80,7 @@ component FolderSetting inherits VerticalLayout {
     callback choose();
 
     spacing: 6px;
-    Label {
+    SheetLabel {
         text: root.label;
     }
     HorizontalLayout {
@@ -99,6 +113,10 @@ export component App inherits AppWindow {
     title: "Matte";
     preferred-width: 1180px;
     preferred-height: 800px;
+    // The bar and the void on the custom theme's app ground, the options on
+    // its right side panel; the settings sheet stays solid, as Z's does
+    // ([486]).
+    custom-ground: true;
 
     in property <[Tile]> tiles;
     // How many tiles there are, and how many Export would write.
@@ -223,7 +241,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.status;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -246,7 +264,9 @@ export component App inherits AppWindow {
                     // the hint to wrap in, at the window's minimum
                     // (`core/app-feel.md` §3.15).
                     min-width: 240px;
-                    background: Theme.pasteboard;
+                    // The pasteboard is the app ground: the custom theme's
+                    // picture shows here instead ([486]).
+                    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                     clip: true;
 
                     if root.count == 0: Hint {
@@ -271,7 +291,7 @@ export component App inherits AppWindow {
                             height: grid.cell-height - 12px;
                             border-width: Theme.hairline;
                             property <bool> clickable: tile.waiting || (tile.has-picture && !tile.uncut);
-                            border-color: touch.has-hover && self.clickable ? Theme.ink : Theme.line;
+                            border-color: touch.has-hover && self.clickable ? CustomTheme.app-ground-ink : Theme.line;
 
                             VerticalLayout {
                                 padding: 8px;
@@ -291,7 +311,7 @@ export component App inherits AppWindow {
                                         text: tile.note;
                                         font-size: Theme.text-xs;
                                         letter-spacing: Theme.tracking-label;
-                                        color: Theme.muted;
+                                        color: CustomTheme.app-ground-muted;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                         wrap: word-wrap;
@@ -302,7 +322,7 @@ export component App inherits AppWindow {
                                         text: "TAKE OUT";
                                         font-size: Theme.text-xs;
                                         letter-spacing: Theme.tracking-label;
-                                        color: Theme.ink;
+                                        color: CustomTheme.app-ground-ink;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
@@ -312,7 +332,7 @@ export component App inherits AppWindow {
                                         text: "LEFT OUT";
                                         font-size: Theme.text-xs;
                                         letter-spacing: Theme.tracking-label;
-                                        color: Theme.ink;
+                                        color: CustomTheme.app-ground-ink;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
@@ -325,7 +345,7 @@ export component App inherits AppWindow {
                                     text: tile.name;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
-                                    color: tile.kept && tile.has-picture && !tile.uncut ? Theme.ink : Theme.muted;
+                                    color: tile.kept && tile.has-picture && !tile.uncut ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                     horizontal-alignment: center;
                                     overflow: elide;
                                 }
@@ -352,98 +372,104 @@ export component App inherits AppWindow {
                 // the window is shorter than the column, so the window's
                 // minimum height isn't the whole column's
                 // (`core/app-feel.md` §3.15).
-                Flickable {
+                // On the custom theme's right side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.right;
                     width: 300px;
                     min-height: 160px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        alignment: start;
-
-                        Label {
-                            text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE · " : " PICTURES · ") + (root.waiting > 0 ? root.waiting + " WAITING · " : "") + root.kept + " KEPT";
-                            overflow: elide;
-                        }
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "CUTOUT";
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 4px;
+                    Flickable {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
                             alignment: start;
-                            ZButton {
-                                text: "Trim";
-                                active: root.trim;
-                                clicked => { root.trim-chosen(!root.trim); keys.focus(); }
-                            }
-                            ZButton {
-                                text: "Write the mask";
-                                active: root.write-mask;
-                                clicked => { root.mask-chosen(!root.write-mask); keys.focus(); }
-                            }
-                        }
-                        ZSlider {
-                            label: "Edge";
-                            value <=> root.edge;
-                            minimum: 0;
-                            maximum: 254;
-                            integer: true;
-                            changed(value) => { root.edge-changed(value); }
-                            released => { keys.focus(); }
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: "Trim crops each cutout to its subject. The edge is the mask's level under which the picture is dropped: 0 keeps the mask as the model made it, as zyme-matte --run does; higher cuts tighter. Both redraw at once; the model doesn't run again.";
-                        }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "EXPORT TO";
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            ZButton {
-                                text: "Output folder";
-                                active: !root.to-library;
-                                clicked => { root.target-chosen(false); keys.focus(); }
+                            SideLabel {
+                                text: root.count == 0 ? "NO PICTURES" : root.count + (root.count == 1 ? " PICTURE · " : " PICTURES · ") + (root.waiting > 0 ? root.waiting + " WAITING · " : "") + root.kept + " KEPT";
+                                overflow: elide;
                             }
-                            ZButton {
-                                text: "Library";
-                                active: root.to-library;
-                                clicked => { root.target-chosen(true); keys.focus(); }
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "CUTOUT";
                             }
-                        }
-                        if root.to-library: ZField {
-                            text <=> root.library;
-                            placeholder: "the library's name";
-                            edited(text) => { root.library-edited(text); }
-                            accepted => { keys.focus(); }
-                        }
-                        Text {
-                            text: root.destination;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: root.destination-alarm ? Theme.alarm : Theme.ink;
-                            overflow: elide;
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: "Export writes every kept cutout here as a PNG with alpha, recording the picture it came from.";
-                        }
+                            HRule { }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Trim";
+                                    active: root.trim;
+                                    clicked => { root.trim-chosen(!root.trim); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Write the mask";
+                                    active: root.write-mask;
+                                    clicked => { root.mask-chosen(!root.write-mask); keys.focus(); }
+                                }
+                            }
+                            ZSlider {
+                                label: "Edge";
+                                value <=> root.edge;
+                                minimum: 0;
+                                maximum: 254;
+                                integer: true;
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                changed(value) => { root.edge-changed(value); }
+                                released => { keys.focus(); }
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: "Trim crops each cutout to its subject. The edge is the mask's level under which the picture is dropped: 0 keeps the mask as the model made it, as zyme-matte --run does; higher cuts tighter. Both redraw at once; the model doesn't run again.";
+                            }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "KEYS";
-                        }
-                        HRule { }
-                        Text {
-                            text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  cut\n" + root.mod-name + "+E  export\nclick  take out · leave out · keep";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "EXPORT TO";
+                            }
+                            HRule { }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                ZButton {
+                                    text: "Output folder";
+                                    active: !root.to-library;
+                                    clicked => { root.target-chosen(false); keys.focus(); }
+                                }
+                                ZButton {
+                                    text: "Library";
+                                    active: root.to-library;
+                                    clicked => { root.target-chosen(true); keys.focus(); }
+                                }
+                            }
+                            if root.to-library: ZField {
+                                text <=> root.library;
+                                placeholder: "the library's name";
+                                edited(text) => { root.library-edited(text); }
+                                accepted => { keys.focus(); }
+                            }
+                            Text {
+                                text: root.destination;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: root.destination-alarm ? Theme.alarm : CustomTheme.side-right-ink;
+                                overflow: elide;
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: "Export writes every kept cutout here as a PNG with alpha, recording the picture it came from.";
+                            }
+
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "KEYS";
+                            }
+                            HRule { }
+                            Text {
+                                text: "I  import at random\n" + root.mod-name + "+O  open image…\n" + root.mod-name + "+Shift+O  open folder…\n" + root.mod-name + "+Return  cut\n" + root.mod-name + "+E  export\nclick  take out · leave out · keep";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }
@@ -474,7 +500,7 @@ export component App inherits AppWindow {
                         padding: 16px;
                         spacing: 8px;
 
-                        Label {
+                        SheetLabel {
                             text: "SETTINGS";
                         }
                         HRule { }

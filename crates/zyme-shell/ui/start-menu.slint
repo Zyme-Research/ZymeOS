@@ -1,4 +1,4 @@
-import { Theme, Metrics, AppEntry } from "theme.slint";
+import { Theme, Metrics, AppEntry, CustomTheme, ZNineSlice } from "theme.slint";
 import { ZButton, ZChannel, ZKey, ZSectionHeader } from "@zyme/controls.slint";
 import { ZIcon, ZIcons } from "@zyme/icons.slint";
 
@@ -14,7 +14,7 @@ component GroupLabel inherits VerticalLayout {
         text: root.text;
         font-size: Theme.text-xs;
         letter-spacing: Theme.tracking-label;
-        color: Theme.muted;
+        color: CustomTheme.panel-muted;
     }
 }
 
@@ -34,7 +34,7 @@ component OriginalResultRow inherits Rectangle {
 
     height: Theme.control;
     border-width: Theme.hairline;
-    border-color: root.selected ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    border-color: root.selected ? CustomTheme.panel-ink : touch.has-hover ? Theme.line : transparent;
     animate border-color { duration: Theme.border-motion; }
 
     HorizontalLayout {
@@ -61,7 +61,7 @@ component OriginalResultRow inherits Rectangle {
             font-family: Theme.mono;
             font-size: Theme.text-sm;
             font-weight: 500;
-            color: root.selected ? Theme.ink : Theme.muted;
+            color: root.selected ? CustomTheme.panel-ink : CustomTheme.panel-muted;
             vertical-alignment: center;
         }
 
@@ -69,7 +69,7 @@ component OriginalResultRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.app.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.panel-ink;
             vertical-alignment: center;
         }
 
@@ -80,16 +80,19 @@ component OriginalResultRow inherits Rectangle {
             if root.selected: VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    border-width: Theme.hairline;
+                    border-width: CustomTheme.shown(CustomTheme.button) ? 0 : Theme.hairline;
                     border-color: Theme.line;
                     width: chip.preferred-width + 10px;
                     height: chip.preferred-height + 2px;
+
+                    // A custom theme's ([490]): the box is the button's picture.
+                    if CustomTheme.shown(CustomTheme.button): ZKey { }
 
                     chip := Text {
                         text: "Enter";
                         font-family: Theme.mono;
                         font-size: 10px;
-                        color: Theme.muted;
+                        color: CustomTheme.panel-muted;
                     }
                 }
             }
@@ -127,7 +130,7 @@ component PowerRow inherits Rectangle {
         Text {
             text: root.text;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.panel-ink;
             vertical-alignment: center;
         }
     }
@@ -157,14 +160,14 @@ component ResultRow inherits Rectangle {
 
     // What the icon's cut-outs sit on, and the icon's ink: 70% until
     // hovered or picked.
-    property <color> under: touch.has-hover ? Theme.ink.mix(Theme.ground, 0.08) : Theme.ground;
-    property <color> mark: root.selected || touch.has-hover ? Theme.ink : Theme.ink.mix(root.under, Metrics.row-ink);
+    property <color> under: touch.has-hover ? CustomTheme.panel-ink.mix(Theme.ground, 0.08) : Theme.ground;
+    property <color> mark: root.selected || touch.has-hover ? CustomTheme.panel-ink : CustomTheme.panel-ink.mix(root.under, Metrics.row-ink);
 
     height: Metrics.row;
     border-radius: Theme.corner;
     background: touch.has-hover ? Theme.wash : transparent;
     border-width: Theme.hairline;
-    border-color: root.selected ? Theme.ink : transparent;
+    border-color: root.selected ? CustomTheme.panel-ink : transparent;
     animate border-color { duration: Theme.border-motion; }
 
     HorizontalLayout {
@@ -197,7 +200,7 @@ component ResultRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.app.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.panel-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -217,7 +220,7 @@ component ResultRow inherits Rectangle {
                         font-family: Theme.mono;
                         font-size: 9px;
                         letter-spacing: 0.08 * 9px;
-                        color: Theme.ink;
+                        color: CustomTheme.panel-ink;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -445,9 +448,17 @@ export component StartMenu inherits Rectangle {
     width: Metrics.start-menu;
     height: min(column.preferred-height + root.edges, root.room);
     border-radius: Theme.corner;
-    background: Theme.bevel ? @linear-gradient(180deg, Theme.metal-top 0%, Theme.metal-middle 50%, Theme.metal-bottom 100%) : Theme.ground;
+    // The custom theme's ([479]): the panel's picture is the menu's ground, over
+    // the theme's, the body left clear over it.
+    property <bool> pictured: CustomTheme.shown(CustomTheme.panel);
+    background: root.pictured ? Theme.ground
+        : Theme.bevel ? @linear-gradient(180deg, Theme.metal-top 0%, Theme.metal-middle 50%, Theme.metal-bottom 100%) : Theme.ground;
     drop-shadow-blur: Theme.bevel ? 16px : 0;
     drop-shadow-color: Theme.bevel ? Theme.scrim : transparent;
+
+    if root.pictured: ZNineSlice { slice: CustomTheme.panel; }
+    // Washed whole where the picture is too busy for its ink alone ([482]).
+    if CustomTheme.washed(CustomTheme.panel): Rectangle { border-radius: Theme.corner; background: CustomTheme.panel-wash; }
 
     // Tight bevel's: presses on the frame and the body's padding stay here,
     // rather than closing the menu as a press outside it does.
@@ -460,7 +471,7 @@ export component StartMenu inherits Rectangle {
         y: root.frame;
         width: parent.width - 2 * root.frame;
         height: parent.height - 2 * root.frame;
-        background: Theme.bevel ? Theme.ground : transparent;
+        background: Theme.bevel && !root.pictured ? Theme.ground : transparent;
 
         column := VerticalLayout {
             padding: Theme.bevel ? Theme.hairline : 0;
@@ -487,7 +498,7 @@ export component StartMenu inherits Rectangle {
                             text: "›";
                             font-family: Theme.mono;
                             font-size: Theme.bevel ? Theme.text-sm : Theme.text-md;
-                            color: Theme.muted;
+                            color: CustomTheme.panel-muted;
                             vertical-alignment: center;
                         }
 
@@ -547,7 +558,7 @@ export component StartMenu inherits Rectangle {
                                 height: parent.height;
                                 vertical-alignment: center;
                                 font-size: Theme.bevel ? Theme.text-sm : Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.panel-ink;
                                 selection-background-color: Theme.line;
                                 edited => {
                                     root.selected = 0;
@@ -593,7 +604,7 @@ export component StartMenu inherits Rectangle {
                         height: Theme.control;
                         text: "Nothing matches";
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.panel-muted;
                         vertical-alignment: center;
                     }
                 }
@@ -627,7 +638,7 @@ export component StartMenu inherits Rectangle {
                         height: Metrics.row;
                         text: "Nothing matches";
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.panel-muted;
                         vertical-alignment: center;
                     }
                 }
@@ -700,7 +711,7 @@ export component StartMenu inherits Rectangle {
                     text: (root.asking == "reboot" ? "Restart?" : "Power off?") + " Open windows will close.";
                     wrap: word-wrap;
                     font-size: Theme.text-sm;
-                    color: Theme.ink;
+                    color: CustomTheme.panel-ink;
                 }
 
                 HorizontalLayout {

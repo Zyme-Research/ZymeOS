@@ -134,4 +134,4 @@ pub use region::{Quick, Wand};
 pub use selection::{Combine, Selection};
 pub use shapes::{Framing, Placement, Primitive, Stencil};
 pub use tool::{Budget, Kind, Tool, Unlimited};
-pub use view::{Shown, Sight};
+pub use view::{Ground, Shown, Sight};

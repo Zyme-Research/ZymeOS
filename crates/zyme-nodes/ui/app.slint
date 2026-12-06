@@ -19,7 +19,7 @@
 // containment line under the wires, broken and barred at the parent's end
 // when the parent's readers skip it; hovering it, or either folder, puts
 // what it does on the status line.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZField, ZMenu, ZMenuBar } from "@zyme/controls.slint";
@@ -286,6 +286,9 @@ export component App inherits AppWindow {
     title: "Nodes";
     preferred-width: 1040px;
     preferred-height: 600px;
+    // The bars and the graph's ground on the custom theme's app ground;
+    // the nodes keep their solid boxes ([486]).
+    custom-ground: true;
 
     in property <[NodeView]> nodes;
     in property <[WireView]> wires;
@@ -449,7 +452,7 @@ export component App inherits AppWindow {
                     text: "NODES";
                     font-size: Theme.text-xs;
                     letter-spacing: Theme.tracking-label;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                 }
                 Rectangle { width: 4px; }
@@ -492,13 +495,13 @@ export component App inherits AppWindow {
                         text: "NEW FOLDER";
                         font-size: Theme.text-xs;
                         letter-spacing: Theme.tracking-label;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                     Text {
                         text: root.naming-error != "" ? root.naming-error : "for " + root.naming + ", in Home";
                         font-size: Theme.text-base;
-                        color: root.naming-error != "" ? Theme.alarm : Theme.muted;
+                        color: root.naming-error != "" ? Theme.alarm : CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                     VerticalLayout {
@@ -639,7 +642,7 @@ export component App inherits AppWindow {
                         viewbox-height: wire.height / 1px;
                         fit: fill;
                         commands: wire.commands;
-                        stroke: wire.selected ? Theme.ink : wire.possible || wire.replaced ? Theme.line : Theme.muted;
+                        stroke: wire.selected ? CustomTheme.app-ground-ink : wire.possible || wire.replaced ? Theme.line : CustomTheme.app-ground-muted;
                         stroke-width: Theme.hairline;
                     }
 
@@ -691,7 +694,7 @@ export component App inherits AppWindow {
                         viewbox-height: wire.height / 1px;
                         fit: fill;
                         commands: wire.commands;
-                        stroke: Theme.ink;
+                        stroke: CustomTheme.app-ground-ink;
                         stroke-width: Theme.hairline;
                     }
 
@@ -719,7 +722,7 @@ export component App inherits AppWindow {
 
                     if root.nodes.length == 0: Text {
                         text: "No apps have declared their folders yet.";
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -742,7 +745,7 @@ export component App inherits AppWindow {
                         : root.line-says != "" ? root.line-says
                         : root.status;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }

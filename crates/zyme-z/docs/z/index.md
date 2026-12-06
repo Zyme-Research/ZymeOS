@@ -19,7 +19,7 @@ You see the tools down the left, the canvas in the middle, an options bar along 
 - **ADJUST** changes the current layer's hue, saturation, lightness, brightness and contrast. **Layer ▸ New adjustment layer** adds Blur, Dust or Hue/Saturation over everything below.
 - **Cut out subject** selects the main subject of the current layer.
 - **Image ▸ Deeper** lays a frame in the canvas's shape over it: move it, scale it by its corners, then press Enter. The picture is flattened, cropped to the frame and upscaled back to the canvas's size, as one layer; Esc drops the frame or cancels the wait, and Undo brings every layer back. Without the Upscaler installed the crop is enlarged plainly, and the status line says so.
-- **Save** writes a `.zyme` piece to your output folder; **Export as PNG** writes the whole canvas as a picture. Drag a layer row out of Z onto Files or the desktop to get it as a PNG.
+- **Save** writes a `.zyme` piece to your output folder; **Export as PNG** writes the whole canvas as a picture. On a custom theme sheet (opened from Settings) it leaves the guides out and asks where, offering `~/Themes`, where Settings finds themes. Drag a layer row out of Z onto Files or the desktop to get it as a PNG.
 - **Settings…** sets the input and output folders and which tools show on the bar.
 
 ## Keys

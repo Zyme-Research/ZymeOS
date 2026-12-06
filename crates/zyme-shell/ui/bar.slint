@@ -1,12 +1,17 @@
-import { Theme, Metrics } from "theme.slint";
+import { Theme, Metrics, CustomTheme } from "theme.slint";
 import { BarGround } from "bar-ground.slint";
 import { ZChannel, ZKey } from "@zyme/controls.slint";
 
 // ---- Original ([354]): origin/master's, unchanged but for the names. ----
+// A custom theme ([490]) is drawn on these: the top bar's picture under
+// them, its text in the picture's ink. With no picture (and under
+// Original) the ink is Theme's, as it always was.
 
 // One workspace number in a 22px micro cell: current is boxed in ink at
 // 100%, occupied is muted, empty fades to 40%. Hover boxes it in the line,
-// as interaction lives on the border; a click switches to it.
+// as interaction lives on the border; a click switches to it. Under a
+// custom theme an occupied cell is the button's picture, as Tight bevel's
+// is a key.
 component OriginalWorkspaceCell inherits Rectangle {
     in property <int> number;
     in property <bool> current;
@@ -15,6 +20,10 @@ component OriginalWorkspaceCell inherits Rectangle {
     // A right-click, at the pointer in window coordinates.
     callback right-clicked(length, length);
 
+    property <bool> keyed: root.occupied && CustomTheme.shown(CustomTheme.button);
+    property <color> ink: root.keyed ? CustomTheme.button-ink : CustomTheme.top-bar-ink;
+    property <color> muted: root.keyed ? CustomTheme.button-muted : CustomTheme.top-bar-muted;
+
     width: Metrics.micro-cell;
     height: Metrics.micro-cell;
     accessible-role: button;
@@ -22,13 +31,14 @@ component OriginalWorkspaceCell inherits Rectangle {
     border-width: Theme.hairline;
     // The line and the faded number laid on the solid ground, so they stay
     // opaque over a see-through bar ([243]).
-    border-color: root.current ? Theme.ink : touch.has-hover ? Theme.ink.mix(Theme.ground, 0.22) : transparent;
+    border-color: root.current ? root.ink : touch.has-hover ? root.ink.mix(Theme.ground, 0.22) : transparent;
 
+    if root.keyed: ZKey { down: root.current; }
     Text {
         text: root.number;
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: root.current ? Theme.ink : root.occupied ? Theme.muted : Theme.muted.mix(Theme.ground, 0.4);
+        color: root.current ? root.ink : root.occupied ? root.muted : root.muted.mix(Theme.ground, 0.4);
     }
 
     touch := TouchArea {
@@ -54,7 +64,7 @@ component OriginalBatteryCell inherits Text {
     text: (root.charging ? "↑" : "") + root.percent + "%";
     font-family: Theme.mono;
     font-size: Theme.text-sm;
-    color: root.low ? Theme.alarm : Theme.muted;
+    color: root.low ? Theme.alarm : CustomTheme.top-bar-muted;
     vertical-alignment: center;
 }
 
@@ -89,7 +99,10 @@ component OriginalTopBar inherits Rectangle {
     BarGround {
         ground-opacity: root.ground-opacity;
         frost: root.frost;
+        picture: CustomTheme.top-bar;
     }
+    // A custom theme's top bar too busy for its ink alone: washed whole.
+    if CustomTheme.washed(CustomTheme.top-bar): Rectangle { background: CustomTheme.top-bar-wash; }
 
     // `Theme.line` laid on the solid ground: opaque, as it reads on a
     // solid bar.
@@ -141,7 +154,7 @@ component OriginalTopBar inherits Rectangle {
             text: root.clock;
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.top-bar-muted;
             vertical-alignment: center;
         }
     }
@@ -185,7 +198,7 @@ component WorkspaceCell inherits Rectangle {
         font-family: Theme.mono;
         font-size: Metrics.bar-text;
         font-weight: root.current ? 700 : 400;
-        color: root.current ? Theme.channel : root.occupied ? Theme.ink : Theme.muted.mix(Theme.channel, 0.4);
+        color: root.current ? Theme.channel : root.occupied ? CustomTheme.button-ink : Theme.muted.mix(Theme.channel, 0.4);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -254,6 +267,7 @@ component BevelTopBar inherits Rectangle {
     BarGround {
         ground-opacity: root.ground-opacity;
         frost: root.frost;
+        picture: CustomTheme.top-bar;
     }
 
     // The edges: lit along the top, dark then the outline along the foot.

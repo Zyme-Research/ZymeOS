@@ -155,7 +155,11 @@ fn start_menu() -> Vec<String> {
     let mut slugs: Vec<String> = files
         .iter()
         .filter(|path| path.extension().is_some_and(|ext| ext == "desktop"))
-        .filter(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains("X-Zyme-Glyph=")))
+        // An app with `NoDisplay=true` isn't in the start menu.
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .is_ok_and(|text| text.contains("X-Zyme-Glyph=") && !text.contains("NoDisplay=true"))
+        })
         .filter_map(|path| path.file_stem()?.to_str()?.strip_prefix("zyme-").map(str::to_owned))
         .collect();
     slugs.sort();

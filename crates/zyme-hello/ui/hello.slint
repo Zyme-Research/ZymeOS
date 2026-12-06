@@ -3,7 +3,7 @@
 // scrolls where the list is longer than the window. On first boot the same
 // window shows the welcome first ([341], `src/welcome.rs`): one step at a
 // time, then this page.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme } from "@zyme/theme.slint";
 import { ZButton } from "@zyme/controls.slint";
 
 // So Rust can set the theme's ground (`zyme_app::theme`).
@@ -35,7 +35,7 @@ export struct WelcomeChoice {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
 }
 
 export component Hello inherits AppWindow {
@@ -79,6 +79,8 @@ export component Hello inherits AppWindow {
     title: "Hello";
     preferred-width: 760px;
     preferred-height: 560px;
+    // The page on the custom theme's app ground ([486]).
+    custom-ground: true;
 
     FocusScope {
         init => { self.focus(); }
@@ -116,13 +118,13 @@ export component Hello inherits AppWindow {
                             text: root.welcome-title;
                             font-size: Theme.text-md;
                             font-weight: 600;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             wrap: word-wrap;
                         }
                         Text {
                             text: root.welcome-body;
                             font-size: Theme.text-md;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             wrap: word-wrap;
                         }
 
@@ -136,7 +138,7 @@ export component Hello inherits AppWindow {
                             Text {
                                 text: choice.detail;
                                 font-size: Theme.text-md;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 wrap: word-wrap;
                                 vertical-alignment: center;
                             }
@@ -153,13 +155,13 @@ export component Hello inherits AppWindow {
                         if root.welcome-note != "": Text {
                             text: root.welcome-note;
                             font-size: Theme.text-sm;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             wrap: word-wrap;
                         }
                         if root.welcome-docs != "": Text {
                             text: root.welcome-docs;
                             font-size: Theme.text-md;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             wrap: word-wrap;
                         }
                         if root.welcome-docs != "": HorizontalLayout {
@@ -172,7 +174,7 @@ export component Hello inherits AppWindow {
                         if root.welcome-updates != "": Text {
                             text: root.welcome-updates;
                             font-size: Theme.text-sm;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             wrap: word-wrap;
                         }
 
@@ -218,13 +220,13 @@ export component Hello inherits AppWindow {
                                 width: 96px;
                                 text: fact.label;
                                 font-size: Theme.text-md;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                             }
                             Text {
                                 text: fact.value;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-sm;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 wrap: word-wrap;
                                 vertical-alignment: center;
                             }
@@ -239,7 +241,7 @@ export component Hello inherits AppWindow {
                         Text {
                             text: root.summary;
                             font-size: Theme.text-md;
-                            color: root.warned ? Theme.alarm : Theme.ink;
+                            color: root.warned ? Theme.alarm : CustomTheme.app-ground-ink;
                             wrap: word-wrap;
                         }
 
@@ -249,14 +251,14 @@ export component Hello inherits AppWindow {
                                 width: 160px;
                                 text: app.name;
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 overflow: elide;
                             }
                             Text {
                                 width: 96px;
                                 text: app.verdict;
                                 font-size: Theme.text-md;
-                                color: app.warns ? Theme.alarm : Theme.muted;
+                                color: app.warns ? Theme.alarm : CustomTheme.app-ground-muted;
                             }
                             if app.reason != "": Text {
                                 text: app.reason;
@@ -267,7 +269,7 @@ export component Hello inherits AppWindow {
                             if app.note != "": Text {
                                 text: app.note;
                                 font-size: Theme.text-md;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 wrap: word-wrap;
                             }
                             if app.reason == "" && app.note == "": Rectangle { }
@@ -282,7 +284,7 @@ export component Hello inherits AppWindow {
                                 text: root.version;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-xs;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                             }
                             Rectangle { horizontal-stretch: 1; }

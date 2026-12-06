@@ -37,7 +37,7 @@
 // opens the name and the input and output folders (Impress's entry in the
 // central io.json), as every app's panel has them. Rust keeps everything
 // (src/game.rs) and polls the table on a tick; this file only draws.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenuBar, ZMenuBarMenu, ZSlider } from "@zyme/controls.slint";
@@ -133,7 +133,7 @@ export struct SeatRow {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -154,8 +154,8 @@ component Star inherits Rectangle {
         viewbox-width: 100;
         viewbox-height: 100;
         commands: "M 50 2 L 61 36 L 97 36 L 68 57 L 79 92 L 50 71 L 21 92 L 32 57 L 3 36 L 39 36 Z";
-        fill: root.lit ? Theme.ink : touch.has-hover && root.enabled ? Theme.wash : transparent;
-        stroke: root.lit || (touch.has-hover && root.enabled) ? Theme.ink : Theme.line;
+        fill: root.lit ? CustomTheme.app-ground-ink : touch.has-hover && root.enabled ? Theme.wash : transparent;
+        stroke: root.lit || (touch.has-hover && root.enabled) ? CustomTheme.app-ground-ink : Theme.line;
         stroke-width: 1.5px;
     }
     touch := TouchArea {
@@ -183,6 +183,9 @@ component DialSlider inherits ZSlider {
     value-width: 34px;
     value: root.spec.value;
     changed spec => { self.value = root.spec.value; }
+    // On the custom theme's right side panel ([486]).
+    ink: CustomTheme.side-right-ink;
+    muted: CustomTheme.side-right-muted;
 }
 
 // A small switch on a layer's row: its eye, or its mask.
@@ -214,11 +217,14 @@ component ToolsetChooser inherits VerticalLayout {
     in property <[string]> names;
     in property <int> chosen;
     in property <string> line;
+    // Its quiet ink: the app ground's, or a sheet's own.
+    in property <color> muted: CustomTheme.app-ground-muted;
     callback choose(int);
 
     spacing: 6px;
     Label {
         text: "TOOLS";
+        color: root.muted;
     }
     HorizontalLayout {
         spacing: 6px;
@@ -232,14 +238,14 @@ component ToolsetChooser inherits VerticalLayout {
     Text {
         text: root.line;
         font-size: Theme.text-xs;
-        color: Theme.muted;
+        color: root.muted;
         wrap: word-wrap;
     }
 }
 
 component Hint inherits Text {
     font-size: Theme.text-sm;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     wrap: word-wrap;
 }
 
@@ -252,6 +258,20 @@ component Notice inherits Text {
 
 // One folder in the settings panel: its name, the path and Choose…, and a
 // line under them (Matte's, Shotgun's).
+// A label and a hint on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
+}
+
+component SideHint inherits Hint {
+    color: CustomTheme.side-right-muted;
+}
+
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
+}
+
 component FolderSetting inherits VerticalLayout {
     in property <string> label;
     in property <string> path;
@@ -260,7 +280,7 @@ component FolderSetting inherits VerticalLayout {
     callback choose();
 
     spacing: 6px;
-    Label {
+    SheetLabel {
         text: root.label;
     }
     HorizontalLayout {
@@ -303,6 +323,10 @@ export component App inherits AppWindow {
     // Room for the building: the tools, the canvas and the right panel.
     preferred-width: 1040px;
     preferred-height: 720px;
+    // Every screen on the custom theme's app ground; while building, the
+    // tools on its left side panel and the dials and layers on its right
+    // one. The settings sheet stays solid, as Z's does ([486]).
+    custom-ground: true;
 
     in property <Screen> screen: Screen.opening;
     in property <string> status;
@@ -480,7 +504,7 @@ export component App inherits AppWindow {
             Text {
                 text: root.hover-hint != "" && root.screen == Screen.building ? root.hover-hint : root.status;
                 font-size: Theme.text-sm;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -597,7 +621,7 @@ export component App inherits AppWindow {
                                 Text {
                                     text: round.host;
                                     font-size: Theme.text-md;
-                                    color: Theme.ink;
+                                    color: CustomTheme.app-ground-ink;
                                     vertical-alignment: center;
                                     overflow: elide;
                                     horizontal-stretch: 1;
@@ -605,21 +629,21 @@ export component App inherits AppWindow {
                                 Text {
                                     text: round.players + " in" + (round.open ? "" : " · a round is on");
                                     font-size: Theme.text-sm;
-                                    color: Theme.muted;
+                                    color: CustomTheme.app-ground-muted;
                                     vertical-alignment: center;
                                 }
                                 Text {
                                     text: round.address;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-xs;
-                                    color: Theme.muted;
+                                    color: CustomTheme.app-ground-muted;
                                     vertical-alignment: center;
                                 }
                                 Text {
                                     text: "Join";
                                     font-family: Theme.mono;
                                     font-size: Theme.text-sm;
-                                    color: row.has-hover && !root.joining ? Theme.ink : Theme.muted;
+                                    color: row.has-hover && !root.joining ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                     vertical-alignment: center;
                                 }
                             }
@@ -685,7 +709,7 @@ export component App inherits AppWindow {
                                 text: root.reachable;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                             }
                             Rectangle { height: 4px; }
                             Label {
@@ -697,13 +721,13 @@ export component App inherits AppWindow {
                                     text: root.deals-from;
                                     font-family: Theme.mono;
                                     font-size: Theme.text-sm;
-                                    color: Theme.ink;
+                                    color: CustomTheme.app-ground-ink;
                                     overflow: elide;
                                 }
                                 Text {
                                     text: root.pictures;
                                     font-size: Theme.text-sm;
-                                    color: root.pictures-alarm ? Theme.alarm : Theme.muted;
+                                    color: root.pictures-alarm ? Theme.alarm : CustomTheme.app-ground-muted;
                                     horizontal-alignment: right;
                                 }
                             }
@@ -731,7 +755,7 @@ export component App inherits AppWindow {
                             Text {
                                 text: seat.name;
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
@@ -739,13 +763,13 @@ export component App inherits AppWindow {
                             if root.played: Text {
                                 text: seat.wins == 1 ? "1 win" : seat.wins + " wins";
                                 font-size: Theme.text-sm;
-                                color: seat.wins > 0 ? Theme.ink : Theme.muted;
+                                color: seat.wins > 0 ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                             }
                             Text {
                                 text: (seat.host ? "host" : "") + (seat.host && seat.you ? " · " : "") + (seat.you ? "you" : "") + (seat.waiting ? (seat.host || seat.you ? " · " : "") + "plays the next round" : "");
                                 font-size: Theme.text-sm;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                             }
                         }
@@ -753,7 +777,7 @@ export component App inherits AppWindow {
                         if root.round-line != "": Text {
                             text: root.round-line;
                             font-size: Theme.text-sm;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             wrap: word-wrap;
                         }
 
@@ -805,7 +829,7 @@ export component App inherits AppWindow {
                         Text {
                             text: root.theme == "" ? "" : "“" + root.theme + "”";
                             font-size: Theme.text-md;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             vertical-alignment: center;
                             overflow: elide;
                             horizontal-stretch: 1;
@@ -828,7 +852,7 @@ export component App inherits AppWindow {
                                 width: list.width - 32px;
                                 height: list.row-height - 8px;
                                 border-width: Theme.hairline;
-                                border-color: result.winner ? Theme.ink : Theme.line;
+                                border-color: result.winner ? CustomTheme.app-ground-ink : Theme.line;
                                 background: result.winner ? Theme.wash : transparent;
 
                                 HorizontalLayout {
@@ -853,12 +877,12 @@ export component App inherits AppWindow {
                                         Text {
                                             text: result.name;
                                             font-size: Theme.text-md;
-                                            color: Theme.ink;
+                                            color: CustomTheme.app-ground-ink;
                                             overflow: elide;
                                         }
                                         Label {
                                             text: (result.winner ? "WINNER" : "") + (result.winner && result.yours ? " · " : "") + (result.yours ? "YOURS" : "");
-                                            color: result.winner ? Theme.ink : Theme.muted;
+                                            color: result.winner ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                         }
                                     }
                                     VerticalLayout {
@@ -868,13 +892,13 @@ export component App inherits AppWindow {
                                             text: result.mean;
                                             font-family: Theme.mono;
                                             font-size: Theme.text-md;
-                                            color: Theme.ink;
+                                            color: CustomTheme.app-ground-ink;
                                             horizontal-alignment: right;
                                         }
                                         Text {
                                             text: result.votes == 1 ? "1 vote" : result.votes + " votes";
                                             font-size: Theme.text-xs;
-                                            color: Theme.muted;
+                                            color: CustomTheme.app-ground-muted;
                                             horizontal-alignment: right;
                                         }
                                     }
@@ -913,7 +937,7 @@ export component App inherits AppWindow {
                                         Text {
                                             text: entry.name + (entry.you ? " (you)" : "");
                                             font-size: Theme.text-sm;
-                                            color: Theme.ink;
+                                            color: CustomTheme.app-ground-ink;
                                             vertical-alignment: center;
                                             overflow: elide;
                                             horizontal-stretch: 1;
@@ -922,7 +946,7 @@ export component App inherits AppWindow {
                                             text: entry.wins;
                                             font-family: Theme.mono;
                                             font-size: Theme.text-sm;
-                                            color: entry.wins > 0 ? Theme.ink : Theme.muted;
+                                            color: entry.wins > 0 ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                                             vertical-alignment: center;
                                         }
                                     }
@@ -989,7 +1013,7 @@ export component App inherits AppWindow {
                             Text {
                                 text: root.theme == "" ? "" : "“" + root.theme + "”";
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
@@ -1001,7 +1025,7 @@ export component App inherits AppWindow {
                                 text: root.show-left;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                             }
                         }
@@ -1009,7 +1033,9 @@ export component App inherits AppWindow {
 
                         Rectangle {
                             vertical-stretch: 1;
-                            background: Theme.pasteboard;
+                            // The pasteboard is the app ground: the custom
+                            // theme's picture shows here instead ([486]).
+                            background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                             ZPicture {
                                 x: 16px;
                                 y: 16px;
@@ -1034,7 +1060,7 @@ export component App inherits AppWindow {
                             if root.show-yours: Text {
                                 text: "Yours";
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 horizontal-alignment: center;
                             }
                             if root.show-yours: Hint {
@@ -1116,7 +1142,7 @@ export component App inherits AppWindow {
                             }
                             Label {
                                 text: root.round-toolset;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                             }
                             // Room for the menu bar's titles (`menubar`,
                             // last in the window so its menus draw over
@@ -1131,7 +1157,7 @@ export component App inherits AppWindow {
                             Text {
                                 text: root.theme == "" ? "" : "“" + root.theme + "”";
                                 font-size: Theme.text-md;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
@@ -1140,7 +1166,7 @@ export component App inherits AppWindow {
                                 text: root.clock;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-md;
-                                color: root.clock-alarm ? Theme.alarm : Theme.ink;
+                                color: root.clock-alarm ? Theme.alarm : CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                             }
                             VerticalLayout {
@@ -1190,27 +1216,32 @@ export component App inherits AppWindow {
                             vertical-stretch: 1;
 
                             // The tools, at the left as Z's bar is.
-                            VerticalLayout {
+                            // On the custom theme's left side panel ([486]).
+                            ZSidePanel {
+                                side: ZSide.left;
                                 width: 112px;
-                                padding: 12px;
-                                spacing: 6px;
-                                alignment: start;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    alignment: start;
 
-                                Label {
-                                    text: "TOOLS";
-                                }
-                                for button in root.tool-buttons: ZButton {
-                                    text: button.label;
-                                    active: button.active;
-                                    enabled: root.can-build;
-                                    clicked => {
-                                        root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                    Label {
+                                        text: "TOOLS";
+                                        color: CustomTheme.side-left-muted;
                                     }
-                                    changed hovered => {
-                                        if self.hovered {
-                                            root.hover-hint = button.hint;
-                                        } else if root.hover-hint == button.hint {
-                                            root.hover-hint = "";
+                                    for button in root.tool-buttons: ZButton {
+                                        text: button.label;
+                                        active: button.active;
+                                        enabled: root.can-build;
+                                        clicked => {
+                                            root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                        }
+                                        changed hovered => {
+                                            if self.hovered {
+                                                root.hover-hint = button.hint;
+                                            } else if root.hover-hint == button.hint {
+                                                root.hover-hint = "";
+                                            }
                                         }
                                     }
                                 }
@@ -1252,6 +1283,8 @@ export component App inherits AppWindow {
                                             Hint {
                                                 text: root.working == "" ? "Everyone's picture is in."
                                                     : "Still working: " + root.working;
+                                                // On the notice's own veil, not the theme's.
+                                                color: Theme.muted;
                                                 horizontal-alignment: center;
                                             }
                                         }
@@ -1270,7 +1303,7 @@ export component App inherits AppWindow {
                                     for tile[index] in root.pictures-dealt: Rectangle {
                                         width: 80px;
                                         border-width: Theme.hairline;
-                                        border-color: tile-touch.has-hover && root.can-build && tile.readable ? Theme.ink : Theme.line;
+                                        border-color: tile-touch.has-hover && root.can-build && tile.readable ? CustomTheme.app-ground-ink : Theme.line;
                                         background: tile-touch.has-hover && root.can-build && tile.readable ? Theme.wash : transparent;
                                         ZPicture {
                                             x: 4px;
@@ -1301,103 +1334,107 @@ export component App inherits AppWindow {
                             // The right side, as Z's panel is: the tool's
                             // dials, the current layer's, then LAYERS, top
                             // first. It scrolls when the window is short.
-                            Flickable {
+                            // On the custom theme's right side panel ([486]).
+                            ZSidePanel {
+                                side: ZSide.right;
                                 width: 264px;
-                                content-width: self.width;
-                                content-height: side.preferred-height;
-                                // The wheel scrolls it; a drag is a dial's.
-                                interactive: false;
-                                side := VerticalLayout {
-                                    width: parent.width;
-                                    padding: 12px;
-                                    spacing: 6px;
-                                    alignment: start;
+                                Flickable {
+                                    content-width: self.width;
+                                    content-height: side.preferred-height;
+                                    // The wheel scrolls it; a drag is a dial's.
+                                    interactive: false;
+                                    side := VerticalLayout {
+                                        width: parent.width;
+                                        padding: 12px;
+                                        spacing: 6px;
+                                        alignment: start;
 
-                                    if root.tool-dials.length > 0: Label {
-                                        text: "TOOL";
-                                    }
-                                    for dial in root.tool-dials: DialSlider {
-                                        spec: dial;
-                                        changed(value) => { root.dial(dial.id, value); }
-                                        released => { root.dial-released(dial.id); keys.focus(); }
-                                    }
-                                    if root.layer-dials.length > 0: Label {
-                                        text: root.layer-title;
-                                    }
-                                    for dial in root.layer-dials: Rectangle {
-                                        height: Theme.control;
-                                        if !dial.jog: DialSlider {
-                                            width: parent.width;
+                                        if root.tool-dials.length > 0: SideLabel {
+                                            text: "TOOL";
+                                        }
+                                        for dial in root.tool-dials: DialSlider {
                                             spec: dial;
                                             changed(value) => { root.dial(dial.id, value); }
                                             released => { root.dial-released(dial.id); keys.focus(); }
                                         }
-                                        if dial.jog: ZJogStrip {
-                                            width: parent.width;
-                                            label: dial.label;
-                                            limit: dial.high;
-                                            label-width: 72px;
-                                            value-width: 34px;
-                                            pushed(value) => { root.dial(dial.id, value); }
-                                            released => { root.dial-released(dial.id); keys.focus(); }
+                                        if root.layer-dials.length > 0: SideLabel {
+                                            text: root.layer-title;
                                         }
-                                    }
-
-                                    Label {
-                                        text: "LAYERS";
-                                    }
-                                    HRule { }
-                                    if root.layers.length == 0: Hint {
-                                        text: "Click a picture below to place it.";
-                                    }
-                                    for layer[index] in root.layers: Rectangle {
-                                        height: 28px;
-                                        background: layer.current || layer.selected || (row-touch.has-hover && root.can-build) ? Theme.wash : transparent;
-                                        border-width: layer.current ? Theme.hairline : 0;
-                                        border-color: Theme.ink;
-                                        HorizontalLayout {
-                                            padding-left: 8px;
-                                            padding-right: root.layer-chips ? 88px : 8px;
-                                            Text {
-                                                text: layer.name;
-                                                font-size: Theme.text-sm;
-                                                color: layer.visible ? Theme.ink : Theme.muted;
-                                                vertical-alignment: center;
-                                                overflow: elide;
+                                        for dial in root.layer-dials: Rectangle {
+                                            height: Theme.control;
+                                            if !dial.jog: DialSlider {
+                                                width: parent.width;
+                                                spec: dial;
+                                                changed(value) => { root.dial(dial.id, value); }
+                                                released => { root.dial-released(dial.id); keys.focus(); }
+                                            }
+                                            if dial.jog: ZJogStrip {
+                                                width: parent.width;
+                                                label: dial.label;
+                                                limit: dial.high;
+                                                label-width: 72px;
+                                                value-width: 34px;
+                                                pushed(value) => { root.dial(dial.id, value); }
+                                                released => { root.dial-released(dial.id); keys.focus(); }
                                             }
                                         }
-                                        row-touch := TouchArea {
-                                            enabled: root.can-build;
-                                            pointer-event(event) => {
-                                                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                                                    root.pick-layer(index, event.modifiers.control);
-                                                    keys.focus();
+
+                                        SideLabel {
+                                            text: "LAYERS";
+                                        }
+                                        HRule { }
+                                        if root.layers.length == 0: SideHint {
+                                            text: "Click a picture below to place it.";
+                                        }
+                                        for layer[index] in root.layers: Rectangle {
+                                            height: 28px;
+                                            background: layer.current || layer.selected || (row-touch.has-hover && root.can-build) ? Theme.wash : transparent;
+                                            border-width: layer.current ? Theme.hairline : 0;
+                                            border-color: CustomTheme.side-right-ink;
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: root.layer-chips ? 88px : 8px;
+                                                Text {
+                                                    text: layer.name;
+                                                    font-size: Theme.text-sm;
+                                                    color: layer.visible ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
                                                 }
                                             }
+                                            row-touch := TouchArea {
+                                                enabled: root.can-build;
+                                                pointer-event(event) => {
+                                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                                        root.pick-layer(index, event.modifiers.control);
+                                                        keys.focus();
+                                                    }
+                                                }
+                                            }
+                                            if root.layer-chips && layer.mask: Chip {
+                                                x: parent.width - 2 * self.width - 8px;
+                                                text: "mask";
+                                                lit: layer.on-mask;
+                                                clicked => { root.target-layer(index); keys.focus(); }
+                                            }
+                                            if root.layer-chips: Chip {
+                                                x: parent.width - self.width - 4px;
+                                                text: layer.visible ? "on" : "off";
+                                                lit: layer.visible;
+                                                clicked => { root.toggle-layer(index); keys.focus(); }
+                                            }
                                         }
-                                        if root.layer-chips && layer.mask: Chip {
-                                            x: parent.width - 2 * self.width - 8px;
-                                            text: "mask";
-                                            lit: layer.on-mask;
-                                            clicked => { root.target-layer(index); keys.focus(); }
-                                        }
-                                        if root.layer-chips: Chip {
-                                            x: parent.width - self.width - 4px;
-                                            text: layer.visible ? "on" : "off";
-                                            lit: layer.visible;
-                                            clicked => { root.toggle-layer(index); keys.focus(); }
-                                        }
-                                    }
-                                    Rectangle { height: 6px; }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        alignment: start;
-                                        for button in root.layer-buttons: ZButton {
-                                            text: button.label;
-                                            active: button.active;
-                                            enabled: root.can-build;
-                                            clicked => {
-                                                root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                        Rectangle { height: 6px; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            for button in root.layer-buttons: ZButton {
+                                                text: button.label;
+                                                active: button.active;
+                                                enabled: root.can-build;
+                                                clicked => {
+                                                    root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                                }
                                             }
                                         }
                                     }
@@ -1462,11 +1499,11 @@ export component App inherits AppWindow {
                     padding: 16px;
                     spacing: 8px;
 
-                    Label {
+                    SheetLabel {
                         text: "SETTINGS";
                     }
                     HRule { }
-                    Label {
+                    SheetLabel {
                         text: "YOUR NAME";
                     }
                     ZField {
@@ -1498,6 +1535,7 @@ export component App inherits AppWindow {
                     Rectangle { height: 4px; }
                     // The toolset ([290]): the host's choice, for the next deal.
                     ToolsetChooser {
+                        muted: Theme.muted;
                         names: root.toolsets;
                         chosen: root.toolset;
                         line: "A round you host is built with: " + root.toolset-line;
@@ -1506,7 +1544,7 @@ export component App inherits AppWindow {
                     Rectangle { height: 4px; }
                     // The theme prompt ([289]): the host's choice, and the file
                     // the themes are drawn from.
-                    Label {
+                    SheetLabel {
                         text: "THEME PROMPT";
                     }
                     HorizontalLayout {

@@ -3,7 +3,7 @@
 // corner and the right-click menu, both in the design system's type and
 // widgets. Everything the pointer and the keys do is decided in Rust
 // (`src/orb.rs`); this file only says what was done and shows the result.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZChannel, ZField, ZMenu, ZSectionHeader, ZSlider } from "@zyme/controls.slint";
@@ -19,7 +19,7 @@ export struct ControlRow {
 
 component Label inherits Text {
     font-size: Theme.text-xs;
-    color: Theme.muted;
+    color: CustomTheme.side-left-muted;
     vertical-alignment: center;
 }
 
@@ -30,12 +30,13 @@ component Chosen inherits Rectangle {
     border-radius: Theme.corner;
     background: root.chosen && !Theme.bevel ? Theme.wash : transparent;
     border-width: root.chosen && Theme.bevel ? Theme.hairline : 0;
-    border-color: Theme.ink;
+    border-color: CustomTheme.side-left-ink;
 }
 
 // The panel Tab opens: the eight controls as sliders, the Folder row as a
-// field, the presets as rows, and what the keys do.
-component Panel inherits Rectangle {
+// field, the presets as rows, and what the keys do. Under a custom theme
+// it's the left side panel's picture ([486]).
+component Panel inherits ZSidePanel {
     in-out property <[ControlRow]> controls;
     in property <[string]> presets;
     in property <int> selected;
@@ -70,7 +71,8 @@ component Panel inherits Rectangle {
     changed folder => { folder-field.text = root.folder; }
 
     width: 324px;
-    background: Theme.ground;
+    side: ZSide.left;
+    plain: Theme.ground;
     border-radius: Theme.corner;
     border-width: Theme.hairline;
     border-color: Theme.edge;
@@ -111,6 +113,8 @@ component Panel inherits Rectangle {
                 minimum: row.minimum;
                 maximum: row.maximum;
                 integer: row.integer;
+                ink: CustomTheme.side-left-ink;
+                muted: CustomTheme.side-left-muted;
                 changed(value) => { root.control-changed(index, value); }
                 released => { root.control-released(); }
             }
@@ -147,7 +151,7 @@ component Panel inherits Rectangle {
             Text {
                 text: "Not a readable folder";
                 font-size: Theme.text-xs;
-                color: Theme.ink;
+                color: CustomTheme.side-left-ink;
             }
         }
 
@@ -170,7 +174,7 @@ component Panel inherits Rectangle {
                 width: parent.width - 12px;
                 height: parent.height;
                 text: name;
-                color: Theme.ink;
+                color: CustomTheme.side-left-ink;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -222,6 +226,8 @@ export component App inherits AppWindow {
     title: "Orb";
     preferred-width: 1280px;
     preferred-height: 720px;
+    // The custom theme's app ground, under the wall ([486]).
+    custom-ground: true;
     forward-focus: keys;
 
     // The wall, as wgpu last drew it, at the wall's size in physical pixels.

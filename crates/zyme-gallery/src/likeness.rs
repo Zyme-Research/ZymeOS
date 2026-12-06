@@ -46,10 +46,7 @@ fn reference(look: Look) -> PathBuf {
 }
 
 fn look_key(look: Look) -> &'static str {
-    match look {
-        Look::Original => "original",
-        Look::TightBevel => "tight-bevel",
-    }
+    look.key()
 }
 
 /// The frame `AppWindow` draws in the references.

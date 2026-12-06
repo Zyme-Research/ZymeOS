@@ -108,7 +108,9 @@ use zyme_filing::clipboard::Clipboard;
 // Select's kinds ([166]), shared with Z ([208]).
 use zyme_canvas::select::{self, Member};
 use zyme_canvas::selection::{self, Selection};
-use zyme_canvas::{Canvas, Combine, Finish, Flip, Kind, Merge, Pressed, SelectKey, Tool as _, Trace, Unlimited};
+use zyme_canvas::{
+    Canvas, Combine, Finish, Flip, Ground, Kind, Merge, Pressed, SelectKey, Tool as _, Trace, Unlimited,
+};
 use zyme_canvas::{drag, export, piece};
 // New's sizes ([223]): Z's presets, limits and the size remembered.
 use zyme_canvas::size::{self, Remembered};
@@ -117,6 +119,7 @@ use zyme_canvas::tips as brushes;
 // The Shape tool's picker ([225]), Z's ([88]).
 use zyme_canvas::library as shapes;
 use zyme_format::{Adjust, Blend, Effect, Layer, RgbaImage};
+use zyme_io::recent::Recent;
 use zyme_io::{AppIo, Config, Draw, settings};
 // Cut out subject ([87]), shared with Z ([208]).
 use zyme_matte::subject;
@@ -200,6 +203,8 @@ struct Studio {
     /// The size New offers ([223]): the last one it made, kept in
     /// `promise.json`. A launch's first piece is this size.
     sizes: Remembered,
+    /// File ▸ Open recent's pieces, shared with Z ([484]).
+    recent: Recent,
     /// No picture has landed in this piece yet: the first starts it from a
     /// fit.
     blank: bool,
@@ -309,6 +314,11 @@ enum Then {
     /// Pictures copied in Files to read and land in hand at the canvas
     /// point ([250]), as dropped ones do.
     Paste(Vec<PathBuf>, (i32, i32)),
+    /// File ▸ Open recent's piece to land in hand, as `zyme-promise
+    /// PICTURE` lands one ([484]).
+    OpenRecent(PathBuf),
+    /// Open recent's list changed (Clear list, or a piece gone): shown again.
+    ShowRecent,
     Nothing,
 }
 
@@ -318,7 +328,10 @@ impl Studio {
     fn new(io: Option<AppIo>, sizes: Remembered) -> Studio {
         // No kept pose or lattice ([206]): every transform's release
         // resamples the pixels as they are, and a warp is one release.
-        let mut canvas = Canvas::new(&Tool::CANVAS, Unlimited, sizes.size()).keeping_poses(false);
+        // Promise's alpha is its own design (a picture in hand over a
+        // ground, [336]): the view keeps white where the canvas is clear.
+        let mut canvas =
+            Canvas::new(&Tool::CANVAS, Unlimited, sizes.size()).keeping_poses(false).on_ground(Ground::White);
         // With a selection the brushes reach only inside it ([208]).
         canvas.confined = true;
         lay_ground(&mut canvas);
@@ -328,8 +341,12 @@ impl Studio {
         if let Some(stencil) = shapes.stencil() {
             canvas.choose_stencil(stencil);
         }
+        // File ▸ Open recent's list, shared with Z in recent.json beside
+        // io.json ([484]).
+        let recent = Recent::open(io.as_ref().and_then(|io| Recent::shared(io.config().file())));
         Studio {
             canvas,
+            recent,
             io,
             draw: Draw::new(),
             importing: false,
@@ -1329,6 +1346,13 @@ impl Studio {
                 }
             }
             Some(Item::Settings) => Then::Settings,
+            Some(Item::Recent(index)) => self.open_recent(index),
+            Some(Item::ClearRecent) => {
+                if let Err(e) = self.recent.clear() {
+                    self.status = format!("Couldn't clear Open recent: {e}");
+                }
+                Then::ShowRecent
+            }
             Some(Item::PasteHere) => self.paste_at(Some(self.menu_point)),
             Some(Item::Effect(whole)) => {
                 let seed = std::time::SystemTime::now()
@@ -1337,6 +1361,23 @@ impl Studio {
                 if self.open_effect(whole, seed) { Then::EffectSheet } else { Then::Show }
             }
             None => Then::Nothing,
+        }
+    }
+
+    /// File ▸ Open recent's entry `index` ([484]): the piece lands in hand
+    /// flattened, as Promise opened on it would (`open_picture`), never
+    /// reopened as the piece. Not while a picture is being read; one that
+    /// has gone since the menu opened says so, and drops out.
+    fn open_recent(&mut self, index: usize) -> Then {
+        if self.importing {
+            return Then::Nothing;
+        }
+        match recent_file(self, index) {
+            Some(path) => Then::OpenRecent(path),
+            None => {
+                self.status = "That piece isn't there any more.".to_owned();
+                Then::ShowRecent
+            }
         }
     }
 
@@ -1739,6 +1780,12 @@ fn follow(app: &App, studio: &Rc<RefCell<Studio>>, then: Then) {
         Then::SizeSheet(false) => app.invoke_close_size_sheet(),
         Then::CutOut => cut_out(app, studio),
         Then::Paste(paths, at) => land_files(app, studio, paths, at, "pasted"),
+        Then::OpenRecent(path) => open_picture(app, studio, path),
+        Then::ShowRecent => {
+            let mut s = studio.borrow_mut();
+            show_recent(app, &mut s);
+            show(app, &s);
+        }
         Then::Show | Then::Nothing => {}
     }
 }
@@ -2397,6 +2444,8 @@ fn open_picture(app: &App, studio: &Rc<RefCell<Studio>>, path: PathBuf) {
     let size = {
         let mut s = studio.borrow_mut();
         s.importing = true;
+        // A `.zyme` goes to the top of Open recent ([484]).
+        remember_opened(app, &mut s, &path);
         show(app, &s);
         s.canvas.piece.size()
     };
@@ -2461,6 +2510,7 @@ fn main() -> Result<(), slint::PlatformError> {
         show(&app, &s);
         show_camera(&app, &mut s.canvas);
         show_toolbar(&app, &s.toolbar);
+        show_recent(&app, &mut s);
     }
 
     {
@@ -2529,6 +2579,14 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut s = studio.borrow_mut();
             s.paste_check();
             app.set_can_paste(s.files_pastable);
+        });
+    }
+    {
+        // And drops the gone pieces from Open recent ([484]).
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_recent_check(move || {
+            let Some(app) = weak.upgrade() else { return };
+            show_recent(&app, &mut studio.borrow_mut());
         });
     }
     {
@@ -2806,6 +2864,7 @@ fn main() -> Result<(), slint::PlatformError> {
 mod tests {
     use super::*;
     use image::RgbaImage;
+    use slint::Model as _;
     use zyme_canvas::piece::Piece;
     // A first run's size, 4:5, what these tests' pieces are.
     use zyme_canvas::size::DEFAULT as SIZE;
@@ -4905,5 +4964,36 @@ mod tests {
         app.set_commitment("Committed sunset to the ground.".into());
         eprintln!("status: {:?}", zyme_app::testing::minimum_size(&app));
         zyme_app::testing::assert_fits_at_minimum(&app);
+    }
+
+    /// File ▸ Open recent ([484]): a piece Z saved is offered here, its
+    /// entry lands it in hand as `zyme-promise PICTURE` would, and Promise's
+    /// own save goes to the top of the one list.
+    #[test]
+    fn open_recent_offers_the_pieces_z_saved() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let (config, dir) = scratch("recent");
+        let (io, _) = config.join(SLUG, true);
+        let from_z = dir.join("from-z.zyme");
+        let mut doc = zyme_format::Document::new(40, 50);
+        doc.layers.push(zyme_format::Layer::new("red", RgbaImage::from_pixel(40, 50, image::Rgba([255, 0, 0, 255]))));
+        zyme_format::save_as(&from_z, &mut doc).expect("save");
+        let mut z = Recent::open(Recent::shared(config.file()));
+        z.remember(&from_z).expect("Z saved it");
+
+        let mut studio = Studio::new(Some(io), Remembered::open(None));
+        show_recent(&app, &mut studio);
+        let labels: Vec<String> = app.get_recent_items().iter().map(|item| item.label.to_string()).collect();
+        assert_eq!(labels, ["from-z.zyme", "", "Clear list"]);
+        assert_eq!(studio.menu("file.recent.0"), Then::OpenRecent(from_z.clone()));
+        assert_eq!(studio.menu("file.recent.4"), Then::ShowRecent, "no such entry");
+
+        land(&mut studio, [0, 0, 255, 255], 20);
+        let mine = dir.join("mine.zyme");
+        let result = studio.canvas.piece.save(Some(&mine));
+        assert!(finish_save(&app, &mut studio, result));
+        assert_eq!(z.files(), [mine, from_z], "Z sees Promise's save at the top");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

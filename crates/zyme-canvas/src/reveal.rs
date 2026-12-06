@@ -1022,7 +1022,7 @@ pub(crate) mod tests {
     fn on_screen(image: &RgbaImage, zoom: f32) -> Vec<f32> {
         let size = image.dimensions();
         let sight = crate::view::Sight { origin: (0.0, 0.0), zoom, size };
-        let mut view = crate::view::View::new();
+        let mut view = crate::view::View::new(crate::view::Ground::White);
         let shown = view.show(image, sight).expect("a view");
         shown.image.to_rgb8().expect("rgb").as_slice().iter().map(|p| f32::from(p.r)).collect()
     }

@@ -39,15 +39,19 @@
 //!
 //! `studio_glue!(App, Studio, "Name", SLUG)` writes the scaffolding Z and
 //! Promise share around the canvas, against the same `App` and a `Studio`
-//! with `io: Option<AppIo>`, `asking_where`, `status` and the canvas, and the
-//! app's own `show(app, studio)`: `show_folders` (the settings panel's
+//! with `io: Option<AppIo>`, `asking_where`, `status`, `recent`
+//! (`zyme_io::recent::Recent`) and the canvas, and the app's own
+//! `show(app, studio)`, against an `App` with `recent-items`
+//! (`ZSubmenuItem`s): `show_folders` (the settings panel's
 //! folders and where Import draws from), `pretty` (a path with home as
 //! `~`), `save`, `save_then` and `finish_save` (Save in place, or ask where
 //! through Files; `save_then` follows a written save with more),
 //! `choose_folder` (the input or output, set in `io.json`, asked for as
 //! "Name draws from" or "Name saves to"), and `recall_clip`
 //! and `toggle_clip` (Clip to canvas read from, and written to, the app's
-//! own settings file, `<SLUG>.json`). `studio_glue!(App, Studio, "Name",
+//! own settings file, `<SLUG>.json`), and File ▸ Open recent's
+//! `show_recent`, `recent_file` and `remember_opened` ([484]; a save
+//! remembers the piece itself). `studio_glue!(App, Studio, "Name",
 //! SLUG, saved: Studio::saved)` also calls `Studio::saved(&mut studio,
 //! &path)` once a save is written (Promise's commitment line, [237]).
 //!
@@ -543,12 +547,55 @@ macro_rules! studio_glue {
             studio.status = match result {
                 Ok(path) => {
                     $($saved(studio, &path);)?
-                    format!("Saved {}", path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()))
+                    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    // To the top of File ▸ Open recent, both apps' ([484]).
+                    match studio.recent.remember(&path) {
+                        Ok(()) => format!("Saved {name}"),
+                        Err(e) => format!("Saved {name}, but couldn't remember it in Open recent: {e}"),
+                    }
                 }
                 Err(e) => format!("Couldn't save: {e}"),
             };
+            show_recent(app, studio);
             show(app, studio);
             saved
+        }
+
+        /// File ▸ Open recent ([484]): the pieces Z and Promise opened or
+        /// saved lately, those that have gone dropped, each named by its
+        /// file (and its folder where two names clash), then Clear list.
+        /// Empty, the item greys. At launch, after a save or an open, and
+        /// as the menu bar opens.
+        fn show_recent(app: &$app, studio: &mut $studio) {
+            let files = studio.recent.present().unwrap_or_else(|_| studio.recent.files());
+            let mut items: Vec<ZSubmenuItem> = ::zyme_io::recent::labels(&files)
+                .into_iter()
+                .enumerate()
+                .map(|(index, label)| ZSubmenuItem {
+                    id: format!("file.recent.{index}").into(),
+                    label: label.into(),
+                    enabled: true,
+                    ..ZSubmenuItem::default()
+                })
+                .collect();
+            if !items.is_empty() {
+                items.push(ZSubmenuItem { separator: true, ..ZSubmenuItem::default() });
+                items.push(ZSubmenuItem { id: "file.recent-clear".into(), label: "Clear list".into(), enabled: true, ..ZSubmenuItem::default() });
+            }
+            app.set_recent_items(::slint::ModelRc::new(::slint::VecModel::from(items)));
+        }
+
+        /// The piece Open recent's entry `index` names, if it's still there.
+        fn recent_file(studio: &$studio, index: usize) -> Option<::std::path::PathBuf> {
+            studio.recent.files().into_iter().nth(index).filter(|path| path.exists())
+        }
+
+        /// A piece opened at `path`: to the top of Open recent ([484]).
+        fn remember_opened(app: &$app, studio: &mut $studio, path: &::std::path::Path) {
+            if let Err(e) = studio.recent.remember(path) {
+                studio.status = format!("Couldn't remember it in Open recent: {e}");
+            }
+            show_recent(app, studio);
         }
 
         /// Asks for a folder and sets it as the input (`input`) or the

@@ -9,10 +9,19 @@ use zyme_canvas::scale::Handle;
 /// More gestures than any Promise budget allows (its largest is 16).
 const MANY: usize = 40;
 
+/// A studio on an empty canvas: New's Paper ([485]) taken away, so the
+/// tests of everything else count only their own layers. The Paper tests
+/// use `Studio::new` itself.
+fn bare(io: Option<AppIo>, sizes: Remembered) -> Studio {
+    let mut studio = Studio::new(io, sizes);
+    studio.canvas.clear(studio.canvas.piece.size());
+    studio
+}
+
 /// A studio with the camera at 1× on the canvas's middle, where layers
 /// land, and an opaque noisy 300 × 240 layer there.
 fn studio_with_a_layer() -> Studio {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let mut rng = fastrand_rng();
@@ -148,7 +157,7 @@ fn every_blend_mode_can_be_set() {
 
 #[test]
 fn no_layer_says_so() {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     for tool in tools::ALL.into_iter().filter(|tool| !tool.makes_selection()) {
         studio.choose_tool(tool);
         assert_eq!(studio.press(800.0, 1000.0), Pressed::NoLayer);
@@ -190,7 +199,7 @@ fn imports_both_ways_and_saves_with_lineage() {
     let piece_from = elsewhere.join("old.zyme");
     zyme_format::save_as(&piece_from, &mut old).expect("save");
 
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
 
     // At random: the folder has one picture.
@@ -262,7 +271,7 @@ fn an_unlinked_z_saves_from_home_and_draws_nothing() {
     assert!(error.is_none());
     let home = std::env::home_dir().expect("a home");
     assert_eq!(Piece::new(1600, 2000).suggested(Some(&io.output())), home.join("untitled.zyme"));
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     assert_eq!(studio.draw().err().as_deref(), Some("no input folder"));
     let entry = &config.read().expect("read")[SLUG];
     assert_eq!((entry.input.as_ref(), entry.output.as_ref()), (None, None));
@@ -296,7 +305,7 @@ fn undo_and_redo_every_gesture_through_the_keys() {
     let layers = |studio: &Studio| -> Vec<(zyme_format::LayerProps, RgbaImage)> {
         studio.canvas.piece.doc.layers.iter().map(|layer| (layer.props.clone(), layer.pixels().clone())).collect()
     };
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let mut states = vec![layers(&studio)];
@@ -360,7 +369,7 @@ fn new_asks_for_the_size_and_remembers_it() {
     let (config, dir) = scratch("new-size");
     let (io, _) = config.join(SLUG, true);
     let file = Remembered::shared(config.file()).expect("beside");
-    let mut studio = Studio::new(Some(io), Remembered::open(Some(file.clone())));
+    let mut studio = bare(Some(io), Remembered::open(Some(file.clone())));
     assert_eq!(studio.canvas.piece.size(), size::DEFAULT, "nothing remembered yet");
     assert!(studio.sizes.recent().is_empty(), "and no recent list");
     assert!(studio.new_piece(), "an empty piece asks for the size at once");
@@ -372,15 +381,74 @@ fn new_asks_for_the_size_and_remembers_it() {
     assert!(studio.new_piece(), "then the sheet");
     studio.make_new((777, 333));
     assert_eq!(studio.canvas.piece.size(), (777, 333));
-    assert!(studio.canvas.piece.doc.layers.is_empty());
+    assert_eq!(studio.canvas.piece.doc.layers.len(), 1, "Paper alone");
     assert_eq!(Remembered::open(Some(file.clone())).size(), (777, 333), "remembered in canvas.json");
     assert_eq!(studio.sizes.recent(), [(777, 333), (2560, 1440)], "newest first");
     let entries = std::fs::read_to_string(config.file()).expect("io.json");
     assert!(!entries.contains("777"), "io.json holds folders only");
     // The next start opens at it.
     let (io, _) = config.join(SLUG, true);
-    let studio = Studio::new(Some(io), Remembered::open(Some(file)));
+    let studio = bare(Some(io), Remembered::open(Some(file)));
     assert_eq!(studio.canvas.piece.size(), (777, 333));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// [485]: a new piece is one Paper layer, #F2F0EB, over a transparent
+/// canvas. Hidden, the view is the checkerboard; erased, the checkerboard
+/// shows there and Export as PNG writes clear pixels; and while Paper is
+/// untouched a `.zyme` still opens whole onto it.
+#[test]
+fn a_new_piece_is_paper_over_transparency() {
+    let (config, dir) = scratch("paper");
+    let (io, _) = config.join(SLUG, true);
+    let output = dir.join("Z");
+    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let size = studio.canvas.piece.size();
+    let paper = &studio.canvas.piece.doc.layers;
+    assert_eq!((paper.len(), paper[0].props.name.as_str()), (1, zyme_format::PAPER));
+    assert_eq!(paper[0].pixels().dimensions(), size, "the whole canvas");
+    assert!(paper[0].pixels().pixels().all(|p| p.0 == zyme_format::PAPER_COLOUR));
+    assert!(studio.blank() && !studio.canvas.piece.unsaved);
+    assert_eq!(studio.canvas.piece.ground(), zyme_canvas::Ground::Checker);
+
+    let saved = dir.join("piece.zyme");
+    zyme_format::save_as(&saved, &mut zyme_format::Document::on_paper(40, 30)).expect("saved");
+    assert!(studio.opens_whole(&saved), "untouched Paper opens a piece whole");
+
+    studio.canvas.camera.set_view(900.0, 800.0);
+    studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
+    let view = |studio: &mut Studio| {
+        studio.canvas.piece.touch(studio.canvas.piece.bounds());
+        let shown = studio.canvas.redraw().expect("a view").image.to_rgb8().expect("rgb");
+        shown.as_slice().iter().map(|p| [p.r, p.g, p.b]).collect::<Vec<_>>()
+    };
+    let [r, g, b, _] = zyme_format::PAPER_COLOUR;
+    assert!(view(&mut studio).iter().all(|&p| p == [r, g, b]), "Paper, edge to edge");
+    assert!(studio.canvas.piece.toggle_visible(0));
+    let mut greys: Vec<[u8; 3]> = view(&mut studio);
+    greys.sort_unstable();
+    greys.dedup();
+    assert_eq!(greys.len(), 2, "hidden, the checkerboard's two greys: {greys:?}");
+    assert!(greys.iter().all(|p| p[0] == p[1] && p[1] == p[2]), "neutral");
+    assert!(!studio.opens_whole(&saved), "a touched piece isn't replaced");
+    assert!(studio.canvas.piece.toggle_visible(0));
+
+    assert!(studio.choose_tool(Kind::Erase));
+    let (x, y) = (size.0 as f32 / 2.0, size.1 as f32 / 2.0);
+    assert_eq!(studio.press(x - 60.0, y), Pressed::Started);
+    studio.canvas.drag(x, y);
+    studio.canvas.drag(x + 60.0, y);
+    assert!(studio.canvas.release());
+    let (cx, cy) = (size.0 / 2, size.1 / 2);
+    assert_eq!(flat(&mut studio).get_pixel(cx, cy)[3], 0, "erased to the canvas's own alpha");
+    let shown = view(&mut studio);
+    assert!(shown.iter().any(|p| greys.contains(p)), "the checkerboard shows through");
+    let job = studio.export("20261203-120000".to_owned()).expect("a job");
+    studio.exported(job.run());
+    let name = studio.status.strip_prefix("Exported ").expect("confirmed").to_owned();
+    let written = image::open(output.join(&name)).expect("a png").to_rgba8();
+    assert_eq!(written.get_pixel(cx, cy)[3], 0, "exported clear");
+    assert_eq!(written.get_pixel(2, 2).0, zyme_format::PAPER_COLOUR, "and Paper where it's left");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -394,7 +462,7 @@ fn every_preset_and_a_typed_size_make_edit_and_save() {
     let typed = size::parse("1234", " 777").expect("typed");
     let sizes = size::PRESETS.iter().map(|&(_, size)| size).chain([typed]);
     for size in sizes {
-        let mut studio = Studio::new(None, Remembered::open(None));
+        let mut studio = bare(None, Remembered::open(None));
         studio.make_new(size);
         studio.canvas.camera.set_view(900.0, 800.0);
         let picture = piece::fit(RgbaImage::from_pixel(3000, 3000, image::Rgba([30, 160, 90, 255])), size);
@@ -697,6 +765,34 @@ fn the_selection_tools_keep_their_own_settings() {
     assert_eq!(studio.member(), None);
 }
 
+/// A Custom theme's sheet ([482], a piece with guides): Export as PNG
+/// leaves the guides out and offers `~/Themes/<piece>.png`; an
+/// ordinary export of it leaves them out too.
+#[test]
+fn a_theme_sheet_exports_without_its_guides() {
+    let (config, _dir) = scratch("export-sheet");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = bare(Some(io), Remembered::open(None));
+    assert!(studio.export_sheet().is_none());
+    assert_eq!(studio.status, "Import or open a picture first.");
+    let mut doc = zyme_format::Document::new(4, 2);
+    doc.layers.push(zyme_format::Layer::new("ground", RgbaImage::from_pixel(4, 2, image::Rgba([255; 4]))));
+    let mut guides = zyme_format::Layer::new("guides", RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 128, 255])));
+    guides.props.guide = true;
+    doc.layers.push(guides);
+    studio.canvas.open(doc, PathBuf::from("/z/theme-20261203-120000.zyme"));
+    let (plain, suggested) = studio.export_sheet().expect("a sheet");
+    assert!(studio.export_sheet().is_none(), "one at a time");
+    assert_eq!(plain.layers.len(), 1, "no guides");
+    assert_eq!(zyme_format::flatten(&plain).get_pixel(0, 0).0, [255; 4]);
+    let themes = zyme_app::custom_theme::user_folder().expect("a home");
+    assert_eq!(suggested, themes.join("theme-20261203-120000.png"));
+    studio.sheet_not_exported();
+    let job = studio.export("20261203-120001".to_owned()).expect("a job");
+    let zyme_canvas::export::What::Canvas(doc) = &job.what else { panic!("the canvas") };
+    assert!(!doc.has_guides(), "an export never carries guides");
+}
+
 /// Export layer as PNG ([91], its own item since [127]): the whole layer
 /// and then a selection's part, each trimmed with its alpha, straight into
 /// Z's output folder (made though it was missing), named for the layer and
@@ -709,7 +805,7 @@ fn export_layer_writes_the_layer_or_the_selection_trimmed() {
     let (io, _) = config.join(SLUG, true);
     let output = dir.join("Z");
     std::fs::remove_dir_all(&output).expect("output gone");
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     let key = |studio: &mut Studio| {
         let press = zyme_canvas::keys::KeyPress {
             text: "W".into(),
@@ -792,7 +888,7 @@ fn export_writes_the_whole_canvas_flattened() {
     let (config, dir) = scratch("export-canvas");
     let (io, _) = config.join(SLUG, true);
     let output = dir.join("Z");
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     let press = zyme_canvas::keys::KeyPress { text: "W".into(), command: true, shift: true, ..Default::default() };
     let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
     assert_eq!(studio.key(action), Then::Export(false));
@@ -1045,7 +1141,7 @@ fn quick_selection_and_the_wand_through_z() {
         let action = keys::dispatch(&press, studio.context(false, false, false)).expect("taken");
         studio.key(action)
     };
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let mut rng = fastrand_rng();
@@ -1177,7 +1273,7 @@ fn quick_selection_and_the_wand_through_z() {
 /// handles leave a layer: its pixels at its new size, its corner moved.
 /// The disc's centre and radius on the canvas.
 fn studio_with_a_moved_subject() -> (Studio, (f32, f32), f32) {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     let picture = RgbaImage::from_fn(400, 320, |x, y| {
         let inside = (x as f32 + 0.5 - 200.0).hypot(y as f32 + 0.5 - 160.0) < 100.0;
         image::Rgba(if inside { [220, 120, 60, 255] } else { [40, 70, 110, 255] })
@@ -1218,7 +1314,7 @@ fn orange(image: &RgbaImage) -> Result<image::GrayImage, String> {
 
 #[test]
 fn cut_out_subject_selects_it_on_a_moved_resized_layer() {
-    let mut empty = Studio::new(None, Remembered::open(None));
+    let mut empty = bare(None, Remembered::open(None));
     assert!(empty.cut_out().is_none());
     assert_eq!(empty.status, "Import or open a picture first.");
 
@@ -1311,7 +1407,7 @@ fn selected(studio: &Studio) -> usize {
 /// one. No layer is needed and nothing is an undo step.
 #[test]
 fn each_primitive_is_dragged_out_transformed_and_selected() {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     let press = zyme_canvas::keys::KeyPress { text: "u".into(), ..Default::default() };
@@ -1372,7 +1468,7 @@ fn each_primitive_is_dragged_out_transformed_and_selected() {
 fn shapes_from_a_layer_and_the_selection_are_saved_and_placed_again() {
     let (config, dir) = scratch("shapes");
     let (io, _) = config.join(SLUG, true);
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     let library = dir.join("Zyme").join(shapes::FOLDER);
     assert_eq!(studio.shapes.dir(), Some(library.as_path()));
     studio.canvas.camera.set_view(900.0, 800.0);
@@ -1437,7 +1533,7 @@ fn shapes_from_a_layer_and_the_selection_are_saved_and_placed_again() {
     // A fresh studio reads the library back; a broken bundle is left out.
     std::fs::create_dir_all(library.join("broken.zb")).expect("broken");
     let (io, _) = config.join(SLUG, true);
-    let mut again = Studio::new(Some(io), Remembered::open(None));
+    let mut again = bare(Some(io), Remembered::open(None));
     assert_eq!(again.shapes.len(), primitives + 3);
     let names: Vec<String> = again.shapes.entries().skip(primitives).map(|e| e.stencil.name.clone()).collect();
     assert_eq!(names, ["disc", "disc", "selection"]);
@@ -1846,7 +1942,7 @@ fn merges_through_z() {
 fn clip_to_canvas_is_one_toggle_and_is_kept() {
     let (config, dir) = scratch("clip");
     let (io, _) = config.join(SLUG, true);
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     recall_clip(&mut studio);
     assert!(studio.canvas.clip, "on by default");
     let press = |text: &str| zyme_canvas::keys::KeyPress { text: text.into(), ..Default::default() };
@@ -1869,7 +1965,7 @@ fn clip_to_canvas_is_one_toggle_and_is_kept() {
     // A restart reads it back from z.json.
     let file = settings::beside(config.file(), SLUG).expect("beside");
     assert_eq!(settings::read(&file).expect("z.json")["clip"], false);
-    let mut again = Studio::new(Some(config.join(SLUG, true).0), Remembered::open(None));
+    let mut again = bare(Some(config.join(SLUG, true).0), Remembered::open(None));
     recall_clip(&mut again);
     assert!(!again.canvas.clip, "kept across launches");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1883,7 +1979,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     use toolbar::default_order;
     let (config, dir) = scratch("toolbar");
     let file = settings::beside(config.file(), SLUG).expect("beside");
-    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..bare(None, Remembered::open(None)) };
     assert!(studio.toolbar.shown().eq(default_order()), "every slot, in the default order");
 
     // Blur (row 1) off the bar, Shape (the last row) to the top.
@@ -1916,7 +2012,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
     assert_eq!(studio.canvas.tool(), Kind::Blur);
 
     // A restart reads it back.
-    let again = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    let again = Studio { toolbar: Toolbar::open(Some(file.clone())), ..bare(None, Remembered::open(None)) };
     assert!(again.toolbar.shown().eq(shown.iter().copied()));
     assert!(!again.toolbar.is_shown(Slot::Tool(Kind::Blur)));
 
@@ -1934,7 +2030,7 @@ fn the_tool_bar_is_arranged_in_the_settings_and_kept() {
 fn select_is_one_tool_on_q_and_q_cycles_its_kinds() {
     let (config, dir) = scratch("select-slot");
     let file = settings::beside(config.file(), SLUG).expect("beside");
-    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..Studio::new(None, Remembered::open(None)) };
+    let mut studio = Studio { toolbar: Toolbar::open(Some(file.clone())), ..bare(None, Remembered::open(None)) };
     let key = |studio: &mut Studio, text: &str, shift: bool| {
         let press = zyme_canvas::keys::KeyPress { text: text.into(), shift, ..Default::default() };
         if let Some(action) = keys::dispatch(&press, studio.context(false, false, false)) {
@@ -1980,7 +2076,7 @@ fn select_is_one_tool_on_q_and_q_cycles_its_kinds() {
 
     // The kind outlives the launch, in z.json.
     assert_eq!(settings::read(&file).expect("z.json")["select"], "wand");
-    let mut again = Studio { toolbar: Toolbar::open(Some(file)), ..Studio::new(None, Remembered::open(None)) };
+    let mut again = Studio { toolbar: Toolbar::open(Some(file)), ..bare(None, Remembered::open(None)) };
     assert_eq!(again.toolbar.face(), Member::Wand);
     assert_eq!(key(&mut again, "q", false), Some(Member::Wand));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2125,7 +2221,7 @@ fn shift_and_alt_follow_the_windows_keys() {
     use slint::platform::{Key, WindowEvent};
     i_slint_backend_testing::init_no_event_loop();
     let app = App::new().expect("window");
-    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    let studio = Rc::new(RefCell::new(bare(None, Remembered::open(None))));
     wire_canvas(&app, &studio);
     let key = |key: Key, down: bool| {
         let text = SharedString::from(char::from(key).to_string());
@@ -2178,7 +2274,7 @@ fn frame_times_at_4096() {
     zyme_app::init("zyme-z").expect("platform");
     let app = App::new().expect("window");
     app.window().set_size(LogicalSize::new(1600.0, 1000.0));
-    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    let studio = Rc::new(RefCell::new(bare(None, Remembered::open(None))));
     {
         let mut s = studio.borrow_mut();
         s.make_new((4096, 4096));
@@ -2389,7 +2485,7 @@ fn a_dragged_row_and_a_lift_carry_what_export_writes() {
     use zyme_canvas::Combine;
     let (config, dir) = scratch("drag-out");
     let (io, _) = config.join(SLUG, true);
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 1.0);
     studio.canvas.piece.place(
@@ -2618,6 +2714,98 @@ fn a_row_dragged_in_the_window_reorders_and_lets_its_file_go() {
     assert!(none_offered(), "let go inside Z, the file goes");
 }
 
+/// A stack longer than the panel ([483]): a press and drag on the list
+/// never scrolls it, the wheel does, a scroll bar shows, and a layer
+/// carried from the bottom and held near the list's top scrolls it up,
+/// so it lands on top in one drag.
+#[test]
+fn a_long_stack_scrolls_by_wheel_and_a_held_drag_reaches_the_top() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    app.window().set_size(slint::LogicalSize::new(1600.0, 700.0));
+    let mut studio = studio_with_a_layer();
+    for n in 1..32 {
+        studio.canvas.piece.place(
+            format!("l{n}"),
+            RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])),
+            String::new(),
+        );
+    }
+    let studio = Rc::new(RefCell::new(studio));
+    wire_drags(&app, &studio);
+    {
+        let (weak, studio) = (app.as_weak(), Rc::clone(&studio));
+        app.on_layer_moved(move |from, to| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut s = studio.borrow_mut();
+            s.move_row(from as usize, to as usize);
+            show(&app, &mut s);
+        });
+    }
+    show(&app, &mut studio.borrow_mut());
+    let frame = ElementHandle::find_by_element_id(&app, "App::layers-frame").next().expect("the list");
+    let (top, height) = (frame.absolute_position(), frame.size().height);
+    let x = top.x + 60.0;
+    // Only the rows in sight are found, top first.
+    let rows = || -> Vec<_> { ElementHandle::find_by_element_id(&app, "App::row-touch").collect() };
+    assert!(rows().len() < 32, "the stack is longer than the list");
+    assert_eq!(ElementHandle::find_by_element_id(&app, "App::layers-bar").count(), 1, "a scroll bar shows");
+    let tick = || {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
+        slint::platform::update_timers_and_animations();
+    };
+    let window = app.window();
+
+    // A press and drag in the gap between two rows moves nothing.
+    let gap = LogicalPosition::new(x, rows()[1].absolute_position().y - 5.0);
+    let first_y = rows()[0].absolute_position().y;
+    window.dispatch_event(WindowEvent::PointerMoved { position: gap });
+    window.dispatch_event(WindowEvent::PointerPressed { position: gap, button: PointerEventButton::Left });
+    for step in 1..=10 {
+        let position = LogicalPosition::new(x, gap.y - 20.0 * step as f32);
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        tick();
+    }
+    window.dispatch_event(WindowEvent::PointerReleased { position: gap, button: PointerEventButton::Left });
+    tick();
+    assert_eq!(rows()[0].absolute_position().y, first_y, "a drag doesn't scroll");
+
+    // The wheel scrolls down to the bottom row.
+    let middle = LogicalPosition::new(x, top.y + height / 2.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position: middle });
+    for _ in 0..20 {
+        window.dispatch_event(WindowEvent::PointerScrolled { position: middle, delta_x: 0.0, delta_y: -500.0 });
+        tick();
+    }
+    let bottom = rows().last().expect("a row in sight").absolute_position();
+
+    // The bottom row carried up and held near the list's top.
+    let from = LogicalPosition::new(x, bottom.y + 18.0);
+    let to = LogicalPosition::new(x, top.y + 8.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position: from });
+    window.dispatch_event(WindowEvent::PointerPressed { position: from, button: PointerEventButton::Left });
+    for step in 1..=10 {
+        let y = from.y + (to.y - from.y) * step as f32 / 10.0;
+        window.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+        tick();
+    }
+    assert_eq!(app.get_drag_row(), 31, "the wheel brought the bottom row in, and it's being dragged");
+    for _ in 0..400 {
+        tick();
+    }
+    assert_eq!(app.get_drag_to(), 0, "held there, the list scrolled to the top");
+    window.dispatch_event(WindowEvent::PointerReleased { position: to, button: PointerEventButton::Left });
+    tick();
+    assert_eq!(
+        studio.borrow().canvas.piece.doc.layers.last().map(|layer| layer.props.name.as_str()),
+        Some("noisy"),
+        "the bottom layer is on top"
+    );
+}
+
 /// The menu bar in the window ([121], on the testing backend): a press on
 /// Layer opens its menu, and Flip horizontal there flips the layer through
 /// `menu-chosen`, as the key would; F10's `open-menus` opens File; a layer
@@ -2704,7 +2892,7 @@ fn the_menus_reach_the_studio_through_the_window() {
 /// again, the layer has its five values and the piece flattens the same.
 #[test]
 fn adjust_through_z() {
-    let mut empty = Studio::new(None, Remembered::open(None));
+    let mut empty = bare(None, Remembered::open(None));
     assert_eq!(empty.menu("layer.hsl"), Then::Nothing);
     assert_eq!(empty.status, "Import or open a picture first.");
 
@@ -2932,7 +3120,7 @@ fn a_piece_with_adjustment_layers_saves_and_reopens_whole() {
     assert!(shown == zyme_format::flatten(&studio.canvas.piece.doc));
     let path = studio.canvas.piece.save(Some(&dir.join("adjusted"))).expect("saved");
 
-    let mut fresh = Studio::new(None, Remembered::open(None));
+    let mut fresh = bare(None, Remembered::open(None));
     assert!(fresh.opens_whole(&path), "an empty canvas opens it whole");
     assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
     assert_eq!(fresh.canvas.piece.size(), studio.canvas.piece.size());
@@ -2974,7 +3162,7 @@ fn stroke_across(studio: &mut Studio) {
 #[test]
 fn stroke_across_lands_on_the_middle_at_any_zoom() {
     for zoom in [0.25, 2.0] {
-        let mut studio = Studio::new(None, Remembered::open(None));
+        let mut studio = bare(None, Remembered::open(None));
         studio.canvas.camera.set_view(900.0, 800.0);
         studio.canvas.camera.zoom_at((450.0, 400.0), zoom);
         let (width, height) = studio.canvas.piece.size();
@@ -3005,7 +3193,7 @@ fn a_new_adjustment_covers_the_whole_canvas() {
     let (_, dir) = scratch("whole-canvas");
     // One layer of stripes over the canvas, so a blur changes every pixel.
     let striped = || {
-        let mut studio = Studio::new(None, Remembered::open(None));
+        let mut studio = bare(None, Remembered::open(None));
         studio.canvas.camera.set_view(900.0, 800.0);
         studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
         let (width, height) = studio.canvas.piece.size();
@@ -3034,7 +3222,7 @@ fn a_new_adjustment_covers_the_whole_canvas() {
     let Some(zyme_format::ManifestEntry::Adjust(entry)) = manifest.layers.last() else { panic!("an adjustment") };
     let mask = entry.mask.as_ref().expect("an explicit mask");
     assert_eq!((mask.width, mask.height, mask.default), (1, 1, 255));
-    let mut fresh = Studio::new(None, Remembered::open(None));
+    let mut fresh = bare(None, Remembered::open(None));
     assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
     assert!(flat(&mut fresh) == blurred, "it opens blurring everything");
 
@@ -3081,7 +3269,7 @@ fn adjustment_layers_through_z() {
     use effects::Fresh;
     let (config, dir) = scratch("adjustment-layers");
     let (io, _) = config.join(SLUG, true);
-    let mut studio = Studio::new(Some(io), Remembered::open(None));
+    let mut studio = bare(Some(io), Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
     // A picture under them all: stripes of colour, so blur, noise and hue
@@ -3177,7 +3365,7 @@ fn adjustment_layers_through_z() {
 
     // Saved and opened again the same.
     let path = studio.canvas.piece.save(Some(&dir.join("adjusted"))).expect("saved");
-    let mut fresh = Studio::new(None, Remembered::open(None));
+    let mut fresh = bare(None, Remembered::open(None));
     assert!(fresh.open_piece(&chosen(path.clone()), piece::open(&path)));
     let effects_of = |studio: &Studio| -> Vec<Option<zyme_format::Effect>> {
         studio.canvas.piece.doc.layers.iter().map(|layer| layer.effect).collect()
@@ -3325,7 +3513,7 @@ fn closing_an_unsaved_piece_asks_first() {
 fn the_canvas_menu_carries_the_layer_commands() {
     i_slint_backend_testing::init_no_event_loop();
     let app = App::new().expect("window");
-    let studio = Rc::new(RefCell::new(Studio::new(None, Remembered::open(None))));
+    let studio = Rc::new(RefCell::new(bare(None, Remembered::open(None))));
     wire_menus(&app, &studio);
     show(&app, &mut studio.borrow_mut());
     let ids = |app: &App| app.get_canvas_items().iter().map(|item| item.id.to_string()).collect::<Vec<_>>();
@@ -3418,7 +3606,7 @@ fn the_canvas_menu_carries_the_layer_commands() {
 /// mask off.
 #[test]
 fn a_new_mask_puts_the_brush_in_hand() {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.canvas.camera.set_view(900.0, 800.0);
     studio.canvas.camera.zoom_at((450.0, 400.0), 0.25);
     let (width, height) = studio.canvas.piece.size();
@@ -3455,7 +3643,7 @@ fn a_new_mask_puts_the_brush_in_hand() {
 /// on a layer that has a mask, M adds nothing and says so.
 #[test]
 fn m_adds_a_mask_and_shift_m_a_hiding_one() {
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     let (width, height) = studio.canvas.piece.size();
     let white = RgbaImage::from_pixel(width, height, image::Rgba([255; 4]));
     studio.canvas.piece.place("white".to_owned(), white, String::new());
@@ -3984,7 +4172,7 @@ fn nothing_is_cut_off_at_the_minimum_size() {
     }
     show(&app, &mut studio);
     zyme_app::testing::assert_fits_at_minimum(&app);
-    let mut empty = Studio::new(None, Remembered::open(None));
+    let mut empty = bare(None, Remembered::open(None));
     show(&app, &mut empty);
     zyme_app::testing::assert_fits_at_minimum(&app);
 }
@@ -4002,7 +4190,7 @@ fn the_status_rail_says_the_tool_size_zoom_and_layers() {
     app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
     let shows =
         |label: &str| ElementHandle::find_by_accessible_label(&app, label).any(|element| element.size().width > 0.0);
-    let mut empty = Studio::new(None, Remembered::open(None));
+    let mut empty = bare(None, Remembered::open(None));
     show(&app, &mut empty);
     assert!(shows("MOVE"), "no picture: the tool alone");
     assert!(!shows("UNSAVED") && !shows("SAVED"), "and nothing to save");
@@ -4082,7 +4270,7 @@ fn the_window_rendered_in_each_look() {
 #[test]
 fn deeper_upscales_the_frame_in_place_and_undoes_in_one_step() {
     use zyme_canvas::shapes::Frame;
-    let mut studio = Studio::new(None, Remembered::open(None));
+    let mut studio = bare(None, Remembered::open(None));
     studio.upscaler = deeper::tests::nearest;
     assert!(studio.canvas.resize_canvas((80, 100), Anchor::CENTRE));
     studio.canvas.camera.set_view(900.0, 800.0);
@@ -4174,7 +4362,53 @@ fn deeper_cancels_and_stands_without_the_model() {
     assert!(studio.status.contains("isn't installed"), "{}", studio.status);
 
     // With nothing to work on, it says so.
-    let mut empty = Studio::new(None, Remembered::open(None));
+    let mut empty = bare(None, Remembered::open(None));
     assert!(!empty.deeper());
     assert_eq!(empty.status, "Import or open a picture first.");
+}
+
+/// File ▸ Open recent ([484]): a save puts the piece at the top of the
+/// one list Z and Promise share, an entry opens it, a piece gone drops out
+/// as the menu bar opens, and Clear list empties it, greying the item.
+#[test]
+fn open_recent_lists_the_pieces_saved_and_opens_them() {
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    let (config, dir) = scratch("recent");
+    let (io, _) = config.join(SLUG, true);
+    let mut studio = bare(Some(io), Remembered::open(None));
+    let fill = RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
+    studio.land(&chosen(dir.join("red.png")), Ok(fill));
+    let studio = Rc::new(RefCell::new(studio));
+    wire_menus(&app, &studio);
+    app.invoke_recent_check();
+    assert_eq!(app.get_recent_items().row_count(), 0, "nothing yet: the item greys");
+
+    let (first, second) = (dir.join("first.zyme"), dir.join("second.zyme"));
+    for path in [&first, &second] {
+        let mut s = studio.borrow_mut();
+        let result = s.canvas.piece.save(Some(path));
+        assert!(finish_save(&app, &mut s, result), "saved");
+    }
+    let labels: Vec<String> = app.get_recent_items().iter().map(|item| item.label.to_string()).collect();
+    assert_eq!(labels, ["second.zyme", "first.zyme", "", "Clear list"], "newest first, then Clear list");
+    let shared = zyme_io::recent::Recent::open(zyme_io::recent::Recent::shared(config.file()));
+    assert_eq!(shared.files(), [second.clone(), first.clone()], "in the file Promise reads");
+
+    // An entry opens the piece, as Open image… would.
+    assert_eq!(studio.borrow_mut().menu("file.recent.1"), Then::OpenRecent(first.clone()));
+
+    // A piece gone drops out as the menu bar opens.
+    std::fs::remove_dir_all(&second).expect("gone");
+    app.invoke_recent_check();
+    let ids: Vec<String> = app.get_recent_items().iter().map(|item| item.id.to_string()).collect();
+    assert_eq!(ids, ["file.recent.0", "", "file.recent-clear"]);
+    assert_eq!(shared.files(), [first], "and out of the file");
+
+    let then = studio.borrow_mut().menu("file.recent-clear");
+    assert_eq!(then, Then::ShowRecent);
+    follow(&app, &studio, then);
+    assert_eq!(app.get_recent_items().row_count(), 0, "cleared");
+    assert!(shared.files().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

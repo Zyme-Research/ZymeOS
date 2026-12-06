@@ -133,6 +133,7 @@ use std::process::{Command, Stdio};
 use futures_channel::oneshot;
 use slint::PlatformError;
 
+pub mod custom_theme;
 #[cfg(feature = "qt")]
 pub mod docs;
 pub mod icons;

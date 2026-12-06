@@ -13,7 +13,7 @@
 // find bar reach the page shown through `command` and `command-serial`. What
 // changes the text from outside (undo, redo, replace) the page asks Rust for
 // (`act`) and takes the text it hands back.
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme } from "@zyme/theme.slint";
 import { KeyRow } from "@zyme/canvas.slint";
 import { ZButton, ZField, ZMenuBar, ZCloseSheet, ZKeysSheet } from "@zyme/controls.slint";
 
@@ -47,7 +47,7 @@ export struct Change {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -300,7 +300,7 @@ component FindBar inherits FocusScope {
                 text: root.says;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
                 min-width: 88px;
                 horizontal-alignment: right;
@@ -434,6 +434,9 @@ export component App inherits AppWindow {
     title: (root.shown.changed ? "• " : "") + root.shown.name + " · Write";
     preferred-width: 760px;
     preferred-height: 560px;
+    // The bars on the custom theme's app ground; the text keeps a solid
+    // ground ([486]).
+    custom-ground: true;
 
     changed current => { tab-bar.reveal(); }
 
@@ -584,7 +587,7 @@ export component App inherits AppWindow {
             Text {
                 text: root.shown.name + (root.shown.changed ? " •" : "");
                 font-size: Theme.text-sm;
-                color: Theme.ink;
+                color: CustomTheme.app-ground-ink;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -639,7 +642,7 @@ export component App inherits AppWindow {
                     Text {
                         text: tab.name;
                         font-size: Theme.text-sm;
-                        color: index == root.current ? Theme.ink : Theme.muted;
+                        color: index == root.current ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
@@ -647,7 +650,7 @@ export component App inherits AppWindow {
                     if tab.changed: Text {
                         text: "•";
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                     }
                     Rectangle {
@@ -658,7 +661,7 @@ export component App inherits AppWindow {
                         Text {
                             text: "×";
                             font-size: Theme.text-md;
-                            color: close.has-hover ? Theme.ink : Theme.muted;
+                            color: close.has-hover ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -668,7 +671,7 @@ export component App inherits AppWindow {
                 Rectangle {
                     y: parent.height - self.height;
                     height: index == root.current ? Theme.rule : 0;
-                    background: Theme.ink;
+                    background: CustomTheme.app-ground-ink;
                 }
                 Rectangle {
                     x: parent.width - self.width;
@@ -684,6 +687,9 @@ export component App inherits AppWindow {
         Rectangle {
             vertical-stretch: 1;
             min-height: 96px;
+            // The text is content: solid as the window's ground always was
+            // under it, over the custom theme's picture ([486]).
+            background: CustomTheme.shown(CustomTheme.app-ground) ? Theme.window-ground : transparent;
             for tab[index] in root.tabs: Page {
                 tab: tab;
                 active: index == root.current;
@@ -719,7 +725,7 @@ export component App inherits AppWindow {
             Text {
                 text: root.status;
                 font-size: Theme.text-xs;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -728,7 +734,7 @@ export component App inherits AppWindow {
                 text: root.format;
                 font-family: Theme.mono;
                 font-size: Theme.text-xs;
-                color: Theme.muted;
+                color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
             }
         }

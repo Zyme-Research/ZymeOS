@@ -199,6 +199,56 @@ pub fn render_each_look(window: &(impl ComponentHandle + 'static), name: &str) {
     title_bar::show(window, false);
 }
 
+/// The custom theme [`fixture_themes`] installs ([489]: none ships, so
+/// tests draw their own).
+pub const FIXTURE_THEME: &str = "fixture";
+
+/// The ground [`fixture_sheet`] is made with: its paper's own, a little
+/// darker.
+pub const FIXTURE_GROUND: slint::Color = slint::Color::from_rgb_u8(0x2b, 0x24, 0x1c);
+
+/// A test sheet ([489]): every element dark paper, a shade lighter than
+/// [`FIXTURE_GROUND`] (the pressed button a shade darker, the app's ground
+/// deeper), with a 2px light line 4px in. Plain enough that every label
+/// takes the light ink unwashed.
+pub fn fixture_sheet() -> image::RgbaImage {
+    use crate::custom_theme::{ELEMENTS, SHEET};
+    let mut sheet = image::RgbaImage::new(SHEET.0, SHEET.1);
+    for element in ELEMENTS {
+        let paper = match element.id {
+            "button-pressed" => [0x2f, 0x27, 0x1f, 255],
+            "app-ground" => [0x26, 0x1f, 0x19, 255],
+            _ => [0x3a, 0x30, 0x26, 255],
+        };
+        for y in 0..element.height {
+            for x in 0..element.width {
+                let line = |at: u32, size: u32| (4..6).contains(&at) || (size - 6..size - 4).contains(&at);
+                let on_line = (line(x, element.width) && (4..element.height - 4).contains(&y))
+                    || (line(y, element.height) && (4..element.width - 4).contains(&x));
+                let pixel = if on_line { [0xa8, 0x94, 0x78, 255] } else { paper };
+                sheet.put_pixel(element.x + x, element.y + y, image::Rgba(pixel));
+            }
+        }
+    }
+    sheet
+}
+
+/// A themes folder holding [`FIXTURE_THEME`] (`fixture.png`, from
+/// [`fixture_sheet`]), written once per process to a temporary folder and
+/// looked in after the others, so `custom_theme::find` and `installed`
+/// see it.
+pub fn fixture_themes() -> &'static std::path::Path {
+    crate::custom_theme::TEST_FOLDER.get_or_init(|| {
+        let folder = std::env::temp_dir().join(format!("zyme-test-themes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("the fixture's themes folder");
+        let file = folder.join(format!("{FIXTURE_THEME}.png"));
+        let written = folder.join(format!(".{FIXTURE_THEME}.png.new"));
+        fixture_sheet().save_with_format(&written, image::ImageFormat::Png).expect("the fixture sheet");
+        std::fs::rename(&written, &file).expect("the fixture sheet");
+        folder
+    })
+}
+
 /// [`assert_fits_at_minimum`] as the window is now, with or without the bar.
 #[track_caller]
 fn assert_fits(app: &(impl ComponentHandle + 'static), bar: bool, look: Look) {
@@ -308,7 +358,7 @@ mod tests {
     use super::{assert_fits_at_minimum, minimum_size, outside_at_minimum};
 
     slint::slint! {
-        import { AppWindow, SaveState } from "../ui/theme.slint";
+        import { AppWindow, SaveState, CustomTheme } from "../ui/theme.slint";
 
         // Built from layouts, with everything a sound window may hold: rows
         // that scroll, a picture clipped to its frame, a hidden thing and a
@@ -398,6 +448,16 @@ mod tests {
             in property <string> state <=> root.rail-state;
             in property <string> place <=> root.rail-place;
             in property <SaveState> save <=> root.rail-save;
+            // Whether the window's `CustomTheme` draws the frame and a button
+            // from pictures ([479]), and the button's width there.
+            out property <bool> framed-by-picture: CustomTheme.shown(CustomTheme.frame);
+            out property <bool> button-by-picture: CustomTheme.shown(CustomTheme.button);
+            out property <int> button-picture-width: CustomTheme.button.image.width;
+            // And the app's ground's ([482]), and the ink its text takes:
+            // this app lays its text out on it.
+            custom-ground: true;
+            out property <bool> ground-by-picture: CustomTheme.shown(CustomTheme.app-ground);
+            out property <color> ground-ink: CustomTheme.app-ground-ink;
             VerticalLayout {
                 Rectangle { min-width: 300px; min-height: 200px; background: #333; }
             }
@@ -604,6 +664,57 @@ mod tests {
         crate::theme::tick();
         assert_eq!(look::shown(&app), Look::Original, "followed while open");
         assert!(crate::title_bar::shown(&app), "the bar it opened with stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A custom theme ([479]): a followed window takes the stored theme's
+    /// pictures into its `CustomTheme`, measures as Original ([490]), and drops
+    /// them again under another look.
+    #[test]
+    fn a_followed_window_takes_the_custom_theme_pictures() {
+        use crate::look::{self, Look};
+        let dir = std::env::temp_dir().join(format!("zyme-app-custom-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let file = dir.join("settings.json");
+        super::fixture_themes();
+        std::fs::write(&file, r##"{"theme": {"look": "custom", "custom": "fixture", "ground": "#0047ab"}}"##)
+            .expect("write");
+        let app = window(Railed::new);
+        crate::theme::follow_file(&app, Some(file.clone()), |_, _| {});
+        app.window().set_size(LogicalSize::new(400.0, 300.0));
+        assert_eq!(look::shown(&app), Look::Custom);
+        assert!(crate::title_bar::shown(&app), "its title bar's default: on, for the title bar's picture");
+        let minimum = minimum_size(&app);
+        assert_eq!((minimum.width, minimum.height), (300.0, 220.0), "Original's measures ([490])");
+        assert_eq!(texts(&app), [], "Original's: no rail");
+        let shown = crate::custom_theme::shown(&app);
+        assert_eq!(shown.iter().map(|shown| shown.element).collect::<Vec<_>>(), crate::custom_theme::WINDOW);
+        assert!(shown.iter().all(|shown| shown.width > 0), "every picture an app draws: {shown:?}");
+        assert!(app.get_framed_by_picture() && app.get_button_by_picture() && app.get_ground_by_picture());
+        assert_eq!(app.get_button_picture_width(), 240, "the window's CustomTheme holds the button's picture");
+        // The fixture's dark paper takes the light ink, unwashed.
+        assert!(shown.iter().filter(|shown| shown.element != "frame").all(|shown| shown.light && !shown.wash));
+        assert_eq!(app.get_ground_ink(), slint::Color::from_rgb_u8(0xe9, 0xe9, 0xe3));
+
+        // Tight bevel again: the pictures stay loaded but aren't drawn, and
+        // with no theme at all every slot is empty.
+        look::show(&app, Look::TightBevel);
+        assert!(!app.get_framed_by_picture());
+        crate::custom_theme::show(&app, None);
+        assert!(
+            crate::custom_theme::shown(&app)
+                .iter()
+                .all(|shown| shown.width == 0 && shown.insets == [0; 4] && !shown.light)
+        );
+        assert_eq!(app.get_button_picture_width(), 0);
+        // A custom theme with no pictures is Original exactly: no picture
+        // drawn, Original's measures.
+        look::show(&app, Look::Custom);
+        assert!(!app.get_framed_by_picture() && !app.get_button_by_picture() && !app.get_ground_by_picture());
+        let minimum = minimum_size(&app);
+        assert_eq!((minimum.width, minimum.height), (300.0, 220.0));
+        look::show(&app, Look::Original);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

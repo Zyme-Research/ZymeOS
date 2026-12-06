@@ -41,6 +41,10 @@ pub enum Item {
     /// The canvas's right-click Paste ([250]): Mod + V's, but the picture
     /// lands where the canvas was right-clicked.
     PasteHere,
+    /// File ▸ Open recent ▸ a piece, by its place in the list ([484]).
+    Recent(usize),
+    /// File ▸ Open recent ▸ Clear list.
+    ClearRecent,
 }
 
 /// The item with the id `id`, or `None` for one Promise doesn't have.
@@ -54,6 +58,8 @@ pub fn item(id: &str) -> Option<Item> {
         "file.export" => key(Action::Export),
         "file.export-picture" => key(Action::ExportPicture),
         "file.settings" => Some(Item::Settings),
+        "file.recent-clear" => Some(Item::ClearRecent),
+        _ if id.starts_with("file.recent.") => id["file.recent.".len()..].parse().ok().map(Item::Recent),
         "edit.commit" => key(Action::Commit),
         "edit.throw-away" => key(Action::ThrowAway),
         "edit.cut" => key(Action::Cut),
@@ -91,9 +97,13 @@ mod tests {
             .filter_map(|rest| rest.split('"').next())
             .chain(window.split("menu-chosen(\"").skip(1).filter_map(|rest| rest.split('"').next()))
             .collect();
+        // Open recent's own id opens its submenu, filled by the app ([484]).
         for id in &ids {
-            assert!(item(id).is_some(), "{id} is an item");
+            assert!(item(id).is_some() || *id == "file.recent", "{id} is an item");
         }
+        assert!(item("file.recent").is_none());
+        assert_eq!(item("file.recent.3"), Some(Item::Recent(3)));
+        assert_eq!(item("file.recent-clear"), Some(Item::ClearRecent));
         let reached: Vec<Item> = ids.iter().filter_map(|id| item(id)).collect();
         for expected in [
             Item::New,

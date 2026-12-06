@@ -4,7 +4,7 @@
 // Bluetooth, Date & Time, Sound, Input and Windows & keys (Linux only),
 // Background and About.
 
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZPicture, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZColourPicker, ZColourSwatch, ZField, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
@@ -95,6 +95,21 @@ export struct ThemeChoice {
     custom: bool,
 }
 
+// One theme in the Background & Themes gallery ([488]): its id (a
+// built-in look's word, or a custom theme's name), its name, its thumbnail
+// (a custom theme's mini desktop; a built-in's is drawn), and whether it's
+// built in, the theme now, the person's own (in ~/Themes), and the New
+// theme card at the end ([489]), which opens Z on the template.
+export struct ThemeCard {
+    id: string,
+    name: string,
+    picture: image,
+    builtin: bool,
+    chosen: bool,
+    own: bool,
+    new: bool,
+}
+
 // A picture chosen before, to pick again: its name, its thumbnail (empty
 // while it's made), whether it couldn't be read, and whether it's the
 // background now.
@@ -141,7 +156,7 @@ export struct BindRow {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -158,7 +173,7 @@ component AreaRow inherits Rectangle {
     accessible-item-selected: root.open;
     accessible-action-default => { root.clicked(); }
     border-width: Theme.hairline;
-    border-color: root.open ? Theme.ink : touch.has-hover ? Theme.line : transparent;
+    border-color: root.open ? CustomTheme.side-left-ink : touch.has-hover ? Theme.line : transparent;
     animate border-color { duration: Theme.border-motion; }
 
     HorizontalLayout {
@@ -167,7 +182,7 @@ component AreaRow inherits Rectangle {
         Text {
             text: root.name;
             font-size: Theme.text-sm;
-            color: Theme.ink;
+            color: CustomTheme.side-left-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -194,7 +209,7 @@ component FactRow inherits HorizontalLayout {
         single-line: true;
         font-family: Theme.mono;
         font-size: Theme.text-sm;
-        color: Theme.ink;
+        color: CustomTheme.app-ground-ink;
         vertical-alignment: center;
         accessible-label: root.label;
     }
@@ -226,7 +241,7 @@ component Bars inherits Rectangle {
         y: parent.height - self.height;
         width: 3px;
         height: (i + 1) * 3px;
-        background: i < root.bars ? Theme.ink : Theme.line;
+        background: i < root.bars ? CustomTheme.app-ground-ink : Theme.line;
     }
 }
 
@@ -242,7 +257,7 @@ component Lock inherits Rectangle {
         viewbox-width: 6;
         viewbox-height: 6;
         commands: "M 0.5 6 L 0.5 3 A 2.5 2.5 0 0 1 5.5 3 L 5.5 6";
-        stroke: Theme.muted;
+        stroke: CustomTheme.app-ground-muted;
         stroke-width: 1px;
     }
     Rectangle {
@@ -250,7 +265,7 @@ component Lock inherits Rectangle {
         y: 5px;
         width: 10px;
         height: 7px;
-        background: Theme.muted;
+        background: CustomTheme.app-ground-muted;
     }
 }
 
@@ -287,7 +302,7 @@ component NetworkLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.network.ssid;
             font-size: Theme.text-base;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -298,7 +313,7 @@ component NetworkLine inherits Rectangle {
         if root.network.connected: Text {
             text: "Connected";
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
         }
         if root.network.saved: VerticalLayout {
@@ -336,14 +351,14 @@ component BtLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.device.name;
             font-size: Theme.text-base;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.paired: Text {
             text: root.device.connected ? "Connected" : "Not connected";
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
         }
         if root.paired: VerticalLayout {
@@ -386,7 +401,7 @@ component DeviceLine inherits Rectangle {
     if root.device.default: Rectangle {
         x: 0;
         width: Theme.rule;
-        background: Theme.ink;
+        background: CustomTheme.app-ground-ink;
     }
     touch := TouchArea {
         enabled: !root.device.default;
@@ -401,14 +416,14 @@ component DeviceLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.device.name;
             font-size: Theme.text-base;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.device.default: Text {
             text: "Default";
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
         }
     }
@@ -429,7 +444,7 @@ component SoundSide inherits VerticalLayout {
     if root.devices.length == 0: Text {
         text: "None found.";
         font-size: Theme.text-base;
-        color: Theme.muted;
+        color: CustomTheme.app-ground-muted;
     }
     for device in root.devices: DeviceLine {
         device: device;
@@ -472,7 +487,7 @@ component ChoiceLine inherits Rectangle {
     if root.chosen: Rectangle {
         x: 0;
         width: Theme.rule;
-        background: Theme.ink;
+        background: CustomTheme.app-ground-ink;
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -486,7 +501,7 @@ component ChoiceLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.text;
             font-size: Theme.text-base;
-            color: Theme.ink;
+            color: CustomTheme.app-ground-ink;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -494,7 +509,7 @@ component ChoiceLine inherits Rectangle {
             text: root.hint;
             font-family: Theme.mono;
             font-size: Theme.text-sm;
-            color: Theme.muted;
+            color: CustomTheme.app-ground-muted;
             vertical-alignment: center;
         }
     }
@@ -549,7 +564,7 @@ component PageScroll inherits Rectangle {
             y: (root.height - bar.thumb) * clamp(-flick.content-y / bar.travel, 0, 1);
             width: 3px;
             height: bar.thumb;
-            background: drag.has-hover || drag.pressed ? Theme.ink : Theme.muted;
+            background: drag.has-hover || drag.pressed ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
         }
         drag := TouchArea {
             pointer-event(event) => {
@@ -577,13 +592,119 @@ component ThemeTile inherits HorizontalLayout {
         colour: root.theme.colour;
         current: root.theme.current;
         opens: root.theme.custom;
-        label: root.theme.name + " theme";
+        label: root.theme.name + " colour";
         clicked(x, y) => { root.clicked(x, y); }
     }
     ZButton {
         text: root.theme.name;
         active: root.theme.current;
         clicked => { root.clicked(swatch.absolute-position.x, swatch.absolute-position.y + swatch.height); }
+    }
+}
+
+// The size every gallery card takes ([488]): its thumbnail, 112 × 70 (a
+// mini desktop, 16:10 as the sheet), over its name, both inside the card's
+// outline with a 6px padding ([489]: the outline goes round the whole card,
+// the same size chosen or not, so the grid never shifts).
+global ThemeTileSize {
+    out property <length> picture-width: 112px;
+    out property <length> picture-height: 70px;
+    out property <length> padding: 6px;
+    out property <length> label-height: 20px;
+    out property <length> width: self.picture-width + 2 * self.padding;
+    out property <length> height: self.picture-height + self.label-height + 2 * self.padding;
+}
+
+// A built-in look drawn small in the current colour ([488]): the top bar,
+// a window (its title bar over its frame, in it the side panels and the
+// ground with a button) and the taskbar with its start key. Original in
+// hairlines on the ground; Tight bevel in raised keys over the well.
+component LookPreview inherits Rectangle {
+    in property <bool> bevel;
+    property <color> face: root.bevel ? Theme.key-top : Theme.ground;
+    property <color> edge: root.bevel ? Theme.outline : Theme.line;
+    clip: true;
+    background: root.bevel ? Theme.well : Theme.ground;
+    // The top bar and the taskbar.
+    Rectangle { x: 0; y: 0; width: root.width; height: 4px; background: root.face; border-width: Theme.hairline; border-color: root.edge; }
+    Rectangle { x: 0; y: root.height - 8px; width: 9px; height: 8px; background: root.bevel ? Theme.key-high : Theme.ground; border-width: Theme.hairline; border-color: root.edge; }
+    Rectangle { x: 10px; y: root.height - 8px; width: root.width - 10px; height: 8px; background: root.face; border-width: Theme.hairline; border-color: root.edge; }
+    // The window: its frame, title bar, side panels, ground and a button.
+    Rectangle { x: 14px; y: 8px; width: 70px; height: 46px; background: root.bevel ? Theme.key-bottom : Theme.ground; border-width: Theme.hairline; border-color: root.bevel ? Theme.outline : Theme.ink; }
+    Rectangle { x: 14px; y: 8px; width: 70px; height: 5px; background: root.bevel ? Theme.key-high : Theme.wash; border-width: Theme.hairline; border-color: root.edge; }
+    Rectangle { x: 16px; y: 15px; width: 13px; height: 37px; background: root.bevel ? Theme.well : Theme.wash; }
+    Rectangle { x: 31px; y: 15px; width: 36px; height: 37px; background: Theme.ground; border-width: Theme.hairline; border-color: root.edge; }
+    Rectangle { x: 69px; y: 15px; width: 13px; height: 37px; background: root.bevel ? Theme.well : Theme.wash; }
+    Rectangle { x: 36px; y: 43px; width: 17px; height: 6px; border-radius: Theme.corner; background: root.face; border-width: Theme.hairline; border-color: root.bevel ? Theme.outline : Theme.ink; }
+}
+
+// A theme in the gallery ([488]): its thumbnail (a built-in's drawn, a
+// custom theme's its sheet's mini desktop) over its name, or, for the New
+// theme card ([489]), a "+" over "New theme". One outline goes round the
+// whole card, inside it ([489]): a hairline in line, ringed in ink under
+// the pointer, 2px in ink when chosen. The card clips what's in it, and the
+// outline is drawn last, over the thumbnail, so nothing shows outside it.
+component ThemeCardTile inherits Rectangle {
+    in property <ThemeCard> card;
+    callback clicked();
+    width: ThemeTileSize.width;
+    height: ThemeTileSize.height;
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.card.new ? root.card.name : root.card.name + " theme";
+    accessible-item-selected: root.card.chosen;
+    accessible-action-default => { root.clicked(); }
+
+    if root.card.builtin: LookPreview {
+        x: ThemeTileSize.padding;
+        y: ThemeTileSize.padding;
+        width: ThemeTileSize.picture-width;
+        height: ThemeTileSize.picture-height;
+        bevel: root.card.id == "tight-bevel";
+    }
+    if !root.card.builtin && !root.card.new: thumb := Image {
+        x: ThemeTileSize.padding;
+        y: ThemeTileSize.padding;
+        width: ThemeTileSize.picture-width;
+        height: ThemeTileSize.picture-height;
+        source: root.card.picture;
+        image-fit: fill;
+    }
+    if root.card.new: Text {
+        x: ThemeTileSize.padding;
+        y: ThemeTileSize.padding;
+        width: ThemeTileSize.picture-width;
+        height: ThemeTileSize.picture-height;
+        text: "+";
+        font-size: 28px;
+        color: touch.has-hover ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    name := Text {
+        x: ThemeTileSize.padding;
+        y: ThemeTileSize.padding + ThemeTileSize.picture-height;
+        width: ThemeTileSize.picture-width;
+        height: ThemeTileSize.label-height;
+        text: root.card.name;
+        font-size: Theme.text-sm;
+        color: root.card.chosen ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    outline := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-radius: Theme.corner;
+        border-width: root.card.chosen ? 2px : Theme.hairline;
+        border-color: root.card.chosen || touch.has-hover ? CustomTheme.app-ground-ink : Theme.line;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -632,7 +753,7 @@ component RecentTile inherits Rectangle {
     width: 72px;
     height: 72px;
     border-width: root.picture.current ? 2px : Theme.hairline;
-    border-color: root.picture.current || touch.has-hover ? Theme.ink : Theme.line;
+    border-color: root.picture.current || touch.has-hover ? CustomTheme.app-ground-ink : Theme.line;
     accessible-role: button;
     accessible-label: root.picture.name;
     accessible-action-default => { root.clicked(); }
@@ -648,7 +769,7 @@ component RecentTile inherits Rectangle {
         text: "Gone";
         font-family: Theme.mono;
         font-size: Theme.text-xs;
-        color: Theme.muted;
+        color: CustomTheme.app-ground-muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -739,6 +860,9 @@ component OutputBox inherits Rectangle {
 
 export component App inherits AppWindow {
     title: "Settings";
+    // Under a custom theme its text is laid out on the app ground and its side
+    // panels ([482]).
+    custom-ground: true;
     preferred-width: 760px;
     preferred-height: 460px;
 
@@ -928,12 +1052,29 @@ export component App inherits AppWindow {
     in property <bool> transparency-blur;
     callback transparency-blur-set(on: bool);
     // And whether Zyme's apps draw their own title bars ([317]): until
-    // switched, the look's (off under Original, on under Tight bevel,
+    // switched, the look's (off under Original, on under Tight bevel and a custom theme,
     // [354]); a window takes it as it opens.
     in property <bool> title-bars-own;
-    // The look ([354]): "original" or "tight-bevel", and a choice of one.
+    // The look ([354]): "original", "tight-bevel" or "custom" ([479]).
     in property <string> look: "original";
-    callback look-chosen(name: string);
+    // The THEME gallery ([488]): every theme, built-in and custom, the
+    // chosen one marked; a card's id is handed back when it's clicked.
+    in property <[ThemeCard]> theme-cards;
+    callback theme-picked(id: string);
+    // The custom theme chosen, by name ("" under a built-in look); whether
+    // it's the person's own (in ~/Themes, so Delete can take it); and its
+    // Tint, off until switched on.
+    in property <string> theme-custom-chosen;
+    in property <bool> theme-own;
+    in property <bool> theme-tint;
+    callback theme-tint-set(on: bool);
+    // New, Edit, Duplicate, Delete (once confirmed) and Show in Files
+    // ([482], [488]): the sheets are in ~/Themes.
+    callback theme-new();
+    callback theme-edit();
+    callback theme-duplicate();
+    callback theme-delete();
+    callback theme-show-folder();
     callback title-bars-own-set(on: bool);
     // "fill", "fit", "centre" or "tile".
     callback background-fit-chosen(name: string);
@@ -1071,17 +1212,21 @@ export component App inherits AppWindow {
     }
 
     HorizontalLayout {
-        VerticalLayout {
+        // The areas, on a side panel ([482]): the custom theme's left one.
+        ZSidePanel {
+            side: ZSide.left;
             width: 200px;
-            padding: 12px;
-            spacing: 4px;
-            alignment: start;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                alignment: start;
 
-            Label { text: "SETTINGS"; height: 22px; }
-            for area[index] in root.areas: AreaRow {
-                name: area.name;
-                open: index == root.current;
-                clicked => { root.choose(index); }
+                Label { text: "SETTINGS"; height: 22px; color: CustomTheme.side-left-muted; }
+                for area[index] in root.areas: AreaRow {
+                    name: area.name;
+                    open: index == root.current;
+                    clicked => { root.choose(index); }
+                }
             }
         }
 
@@ -1111,7 +1256,7 @@ export component App inherits AppWindow {
                 if root.display-pending: Rectangle {
                     height: Theme.control + 16px;
                     border-width: Theme.hairline;
-                    border-color: Theme.ink;
+                    border-color: CustomTheme.app-ground-ink;
                     HorizontalLayout {
                         padding: 8px;
                         spacing: 8px;
@@ -1119,7 +1264,7 @@ export component App inherits AppWindow {
                             horizontal-stretch: 1;
                             text: "Keep these display settings? Reverting in " + root.display-countdown + " s.";
                             font-size: Theme.text-base;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             vertical-alignment: center;
                         }
                         ZButton { text: "Revert"; clicked => { root.display-revert(); } }
@@ -1130,14 +1275,14 @@ export component App inherits AppWindow {
                 if root.displays-notice != "": Text {
                     text: root.displays-notice;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
 
                 if root.displays-status != "": Text {
                     text: root.displays-status;
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: word-wrap;
                 }
 
@@ -1180,7 +1325,7 @@ export component App inherits AppWindow {
                         text: self.out-description;
                         property <string> out-description: parent.out.description == "" ? parent.out.name : parent.out.name + " · " + parent.out.description;
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -1228,7 +1373,7 @@ export component App inherits AppWindow {
                         if out.primary: Text {
                             text: "The shell's bars go on this display.";
                             font-size: Theme.text-base;
-                            color: Theme.ink;
+                            color: CustomTheme.app-ground-ink;
                             vertical-alignment: center;
                         }
                         if !out.primary: ZButton { text: "Make primary"; clicked => { root.display-choose("primary"); } }
@@ -1244,14 +1389,14 @@ export component App inherits AppWindow {
                 if root.network-notice != "": Text {
                     text: root.network-notice;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
 
                 if root.network-status != "": Text {
                     text: root.network-status;
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: word-wrap;
                 }
 
@@ -1279,13 +1424,13 @@ export component App inherits AppWindow {
                 if root.network-busy != "": Text {
                     text: root.network-busy;
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                 }
 
                 if root.network-status == "" && root.wifi-present && root.wifi-on && root.networks.length == 0: Text {
                     text: "No networks in range.";
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                 }
 
                 // The networks in range; a secured one clicked opens its
@@ -1317,7 +1462,7 @@ export component App inherits AppWindow {
                                             visible: password.text == "";
                                             text: "Password";
                                             font-size: Theme.text-base;
-                                            color: Theme.muted;
+                                            color: CustomTheme.app-ground-muted;
                                             height: parent.height;
                                             vertical-alignment: center;
                                         }
@@ -1329,8 +1474,8 @@ export component App inherits AppWindow {
                                             input-type: root.network-show-password ? InputType.text : InputType.password;
                                             font-family: Theme.mono;
                                             font-size: Theme.text-base;
-                                            color: Theme.ink;
-                                            selection-background-color: Theme.ink;
+                                            color: CustomTheme.app-ground-ink;
+                                            selection-background-color: CustomTheme.app-ground-ink;
                                             selection-foreground-color: Theme.ground;
                                             vertical-alignment: center;
                                             single-line: true;
@@ -1341,7 +1486,7 @@ export component App inherits AppWindow {
                                         Rectangle {
                                             y: parent.height - self.height;
                                             height: Theme.hairline;
-                                            background: password.has-focus ? Theme.ink : Theme.line;
+                                            background: password.has-focus ? CustomTheme.app-ground-ink : Theme.line;
                                         }
                                     }
                                     ZButton {
@@ -1355,7 +1500,7 @@ export component App inherits AppWindow {
                                     height: 22px;
                                     text: root.network-password-error;
                                     font-size: Theme.text-sm;
-                                    color: Theme.ink;
+                                    color: CustomTheme.app-ground-ink;
                                     vertical-alignment: center;
                                 }
                             }
@@ -1402,7 +1547,7 @@ export component App inherits AppWindow {
                         height: 22px;
                         text: root.pull-status;
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
@@ -1426,14 +1571,14 @@ export component App inherits AppWindow {
                     if root.bt-notice != "": Text {
                         text: root.bt-notice;
                         font-size: Theme.text-base;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         wrap: word-wrap;
                     }
 
                     if root.bt-status != "": Text {
                         text: root.bt-status;
                         font-size: Theme.text-base;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         wrap: word-wrap;
                     }
 
@@ -1449,7 +1594,7 @@ export component App inherits AppWindow {
                     if root.bt-status == "" && !root.bt-powered: Text {
                         text: root.bt-blocked ? "Bluetooth is turned off by a switch or airplane mode (rfkill)." : "Bluetooth is off.";
                         font-size: Theme.text-base;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         wrap: word-wrap;
                     }
 
@@ -1460,7 +1605,7 @@ export component App inherits AppWindow {
                             horizontal-stretch: 1;
                             text: root.bt-busy;
                             font-size: Theme.text-base;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             vertical-alignment: center;
                         }
                         if root.bt-pairing && root.bt-prompt == "": ZButton { text: "Cancel"; clicked => { root.bt-cancel(); } }
@@ -1470,7 +1615,7 @@ export component App inherits AppWindow {
                     // or passkey to type, or a code to type on the device.
                     if root.bt-prompt != "": Rectangle {
                         border-width: Theme.hairline;
-                        border-color: Theme.ink;
+                        border-color: CustomTheme.app-ground-ink;
                         height: prompt-box.preferred-height;
                         prompt-box := VerticalLayout {
                             padding: 8px;
@@ -1482,7 +1627,7 @@ export component App inherits AppWindow {
                                     horizontal-stretch: 1;
                                     text: root.bt-prompt;
                                     font-size: Theme.text-base;
-                                    color: Theme.ink;
+                                    color: CustomTheme.app-ground-ink;
                                     vertical-alignment: center;
                                     wrap: word-wrap;
                                 }
@@ -1500,7 +1645,7 @@ export component App inherits AppWindow {
                                         visible: answer.text == "";
                                         text: "PIN";
                                         font-size: Theme.text-base;
-                                        color: Theme.muted;
+                                        color: CustomTheme.app-ground-muted;
                                         height: parent.height;
                                         vertical-alignment: center;
                                     }
@@ -1511,8 +1656,8 @@ export component App inherits AppWindow {
                                         text <=> root.bt-answer-text;
                                         font-family: Theme.mono;
                                         font-size: Theme.text-base;
-                                        color: Theme.ink;
-                                        selection-background-color: Theme.ink;
+                                        color: CustomTheme.app-ground-ink;
+                                        selection-background-color: CustomTheme.app-ground-ink;
                                         selection-foreground-color: Theme.ground;
                                         vertical-alignment: center;
                                         single-line: true;
@@ -1523,7 +1668,7 @@ export component App inherits AppWindow {
                                     Rectangle {
                                         y: parent.height - self.height;
                                         height: Theme.hairline;
-                                        background: answer.has-focus ? Theme.ink : Theme.line;
+                                        background: answer.has-focus ? CustomTheme.app-ground-ink : Theme.line;
                                     }
                                 }
                                 ZButton { text: "Cancel"; clicked => { root.bt-cancel(); } }
@@ -1533,7 +1678,7 @@ export component App inherits AppWindow {
                                 height: 22px;
                                 text: root.bt-answer-error;
                                 font-size: Theme.text-sm;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                             }
                         }
@@ -1545,7 +1690,7 @@ export component App inherits AppWindow {
                         if root.bt-paired.length == 0: Text {
                             text: "No devices paired yet.";
                             font-size: Theme.text-base;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                         }
                         for device in root.bt-paired: BtLine {
                             device: device;
@@ -1563,7 +1708,7 @@ export component App inherits AppWindow {
                         if root.bt-nearby.length == 0: Text {
                             text: "Looking for devices… Put the device in pairing mode.";
                             font-size: Theme.text-base;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             wrap: word-wrap;
                         }
                         for device in root.bt-nearby: BtLine {
@@ -1586,14 +1731,14 @@ export component App inherits AppWindow {
                 if root.datetime-notice != "": Text {
                     text: root.datetime-notice;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
 
                 if root.datetime-status != "": Text {
                     text: root.datetime-status;
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: word-wrap;
                 }
 
@@ -1603,7 +1748,7 @@ export component App inherits AppWindow {
                         text: root.datetime-time;
                         font-family: Theme.mono;
                         font-size: Theme.text-md;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                     }
                 }
@@ -1612,7 +1757,7 @@ export component App inherits AppWindow {
                     Text {
                         text: root.datetime-date;
                         font-size: Theme.text-base;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                     }
                 }
@@ -1623,14 +1768,14 @@ export component App inherits AppWindow {
                         text: root.datetime-zone;
                         font-family: Theme.mono;
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                     }
                     Text {
                         text: root.datetime-offset;
                         font-family: Theme.mono;
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                 }
@@ -1643,7 +1788,7 @@ export component App inherits AppWindow {
                     Text {
                         text: root.datetime-sync;
                         font-size: Theme.text-base;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                 }
@@ -1670,7 +1815,7 @@ export component App inherits AppWindow {
                                 height: Theme.control;
                                 text: "No time zone matches.";
                                 font-size: Theme.text-base;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                             }
                             for zone in root.datetime-zones: ChoiceLine {
@@ -1691,75 +1836,135 @@ export component App inherits AppWindow {
                 content-height: background-page.preferred-height;
                 // As wide at least as its widest row, so the page never
                 // needs to scroll sideways (`core/app-feel.md` §3.15).
-                min-width: background-page.min-width;
+                min-width: background-page.min-width + 12px;
                 background-page := VerticalLayout {
-                    width: parent.width;
+                    // Clear of the scroll bar at the right edge ([488]).
+                    x: 0;
+                    width: parent.width - 12px;
                     spacing: 12px;
                     alignment: start;
-                    // Named for both since [242]: the theme, then the
-                    // desktop's background and the logo's looks.
-                    Label { text: "BACKGROUND & THEMES"; }
-                    Rectangle { height: Theme.hairline; background: Theme.line; }
 
-                    // The look ([354]), above the theme's colours: Original
-                    // or Tight bevel, for every Zyme window and the shell.
-                    // Open windows follow at once; only their title bar
-                    // waits for them to open again.
-                    // (Named APPEARANCE: the logo's own LOOK row is below.)
-                    ControlRow {
-                        label: "APPEARANCE";
-                        HorizontalLayout {
-                            spacing: 4px;
-                            ZButton { text: "Original"; active: root.look == "original"; clicked => { root.look-chosen("original"); } }
-                            ZButton { text: "Tight bevel"; active: root.look == "tight-bevel"; clicked => { root.look-chosen("tight-bevel"); } }
-                        }
-                    }
-                    Text {
-                        min-height: 22px;
-                        text: "Open windows change at once. Their title bars change when they're opened again.";
-                        font-size: Theme.text-sm;
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-
-                    // The theme ([219]): the ground of every Zyme window, the
-                    // shell and the title bars; a shipped one, or Custom, a
-                    // colour from the picker ([229]).
-                    HorizontalLayout {
-                        spacing: 12px;
-                        alignment: start;
-                        Label { text: "THEME"; }
-                        Label { text: "The apps, the shell and the title bars"; letter-spacing: 0; }
-                    }
+                    // THEME ([488]): every theme in one gallery, built-in
+                    // and custom, a thumbnail each; clicking one chooses it,
+                    // for every Zyme window and the shell. Open windows
+                    // follow at once; only their title bar waits for them
+                    // to open again.
+                    Label { text: "THEME"; }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
-                    HorizontalLayout {
-                        height: Theme.control;
-                        spacing: 16px;
-                        alignment: start;
-                        for theme[index] in root.themes: ThemeTile {
-                            theme: theme;
-                            clicked(x, y) => {
-                                root.theme-chosen(index);
-                                if theme.custom {
-                                    colour-picker.open("theme", x, y);
+                    gallery := Rectangle {
+                        property <length> gap: 8px;
+                        property <int> columns: max(1, floor((self.width + self.gap) / (ThemeTileSize.width + self.gap)));
+                        min-width: ThemeTileSize.width;
+                        height: ceil(root.theme-cards.length / self.columns) * (ThemeTileSize.height + self.gap) - self.gap;
+                        for card[index] in root.theme-cards: ThemeCardTile {
+                            x: mod(index, gallery.columns) * (ThemeTileSize.width + gallery.gap);
+                            y: floor(index / gallery.columns) * (ThemeTileSize.height + gallery.gap);
+                            card: card;
+                            clicked => {
+                                if card.new {
+                                    root.theme-new();
+                                } else {
+                                    root.theme-picked(card.id);
                                 }
                             }
                         }
                     }
-
-                    HorizontalLayout {
-                        spacing: 12px;
+                    // What's done to the themes (New is the gallery's last
+                    // card, [489]): Edit, Duplicate and Delete take the
+                    // chosen custom theme (Delete only one's own, in
+                    // ~/Themes, and after a confirm); Show in Files opens
+                    // ~/Themes.
+                    if !theme-actions.confirming: HorizontalLayout {
+                        spacing: 4px;
                         alignment: start;
-                        Label { text: "BACKGROUND"; }
-                        Label { text: "What the desktop shows"; letter-spacing: 0; }
+                        ZButton { text: "Edit"; enabled: root.theme-custom-chosen != ""; clicked => { root.theme-edit(); } }
+                        ZButton { text: "Duplicate"; enabled: root.theme-custom-chosen != ""; clicked => { root.theme-duplicate(); } }
+                        ZButton { text: "Delete"; enabled: root.theme-own; clicked => { theme-actions.confirming = true; } }
+                        ZButton { text: "Show in Files"; clicked => { root.theme-show-folder(); } }
                     }
+                    theme-actions := HorizontalLayout {
+                        in-out property <bool> confirming;
+                        height: self.confirming ? Theme.control : 0;
+                        visible: self.confirming;
+                        spacing: 4px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Move " + root.theme-custom-chosen + " to the Trash?";
+                            font-size: Theme.text-sm;
+                            color: CustomTheme.app-ground-ink;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        ZButton {
+                            text: "Move to Trash";
+                            primary: true;
+                            clicked => {
+                                theme-actions.confirming = false;
+                                root.theme-delete();
+                            }
+                        }
+                        ZButton { text: "Cancel"; clicked => { theme-actions.confirming = false; } }
+                    }
+                    // The colour ([219], [229]): the ground of every Zyme
+                    // window, the shell and the title bars, a shipped one or
+                    // Custom, a colour from the picker. Under a custom theme
+                    // it's TINT, with a switch, off until switched on:
+                    // off shows the theme as made; on re-tints it by the
+                    // colour. Either way the colour is the fields' and the
+                    // content's ground.
+                    VerticalLayout {
+                        spacing: 4px;
+                        if root.look == "custom": ControlRow {
+                            label: "TINT";
+                            OnOff { on: root.theme-tint; toggled(on) => { root.theme-tint-set(on); } }
+                        }
+                        // What the switch does, in one muted line ([489]).
+                        if root.look == "custom": HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle { width: 120px; }
+                            tint-says := Text {
+                                horizontal-stretch: 1;
+                                text: root.theme-tint
+                                    ? "Recolours your theme's pictures toward the colour below."
+                                    : "Shows your theme exactly as you made it. The colour only changes fields and lists.";
+                                font-size: Theme.text-sm;
+                                color: CustomTheme.app-ground-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                        ControlRow {
+                            label: root.look == "custom" ? "" : "COLOUR";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                for theme[index] in root.themes: ThemeTile {
+                                    theme: theme;
+                                    clicked(x, y) => {
+                                        root.theme-chosen(index);
+                                        if theme.custom {
+                                            colour-picker.open("theme", x, y);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Open windows change at once. Their title bars change when they're opened again.";
+                        font-size: Theme.text-sm;
+                        color: CustomTheme.app-ground-muted;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    // BACKGROUND: what the desktop shows.
+                    Label { text: "BACKGROUND"; }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
 
                     if root.background-notice != "": Text {
                         text: root.background-notice;
                         font-size: Theme.text-base;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         wrap: word-wrap;
                     }
 
@@ -1776,11 +1981,11 @@ export component App inherits AppWindow {
                         if root.background-mode == "picture": ControlRow {
                             label: "PICTURE";
                             Text {
-                                width: 360px;
+                                horizontal-stretch: 1;
                                 text: root.background-picture;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-sm;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -1861,13 +2066,14 @@ export component App inherits AppWindow {
                     // bars ([243]) and every Zyme window ([244]): their
                     // ground, from solid down to half, their text, lines
                     // and pictures staying opaque. A slider a row.
-                    HorizontalLayout {
-                        spacing: 12px;
-                        alignment: start;
-                        Label { text: "TRANSPARENCY"; }
-                        Label { text: "What shows through the bars and windows, from solid to half"; letter-spacing: 0; }
-                    }
+                    Label { text: "TRANSPARENCY"; }
                     Rectangle { height: Theme.hairline; background: Theme.line; }
+                    Text {
+                        text: "What shows through the bars and windows, from solid to half.";
+                        font-size: Theme.text-sm;
+                        color: CustomTheme.app-ground-muted;
+                        wrap: word-wrap;
+                    }
                     VerticalLayout {
                         spacing: 4px;
                         ZSlider {
@@ -1903,7 +2109,7 @@ export component App inherits AppWindow {
                         }
                         // Zyme's apps draw their own title bars ([317]),
                         // beside the blur switches; until switched, off
-                        // under Original and on under Tight bevel ([354]).
+                        // under Original and on under Tight bevel and a custom theme ([354], [490]).
                         ControlRow {
                             label: "OWN TITLE BARS";
                             OnOff { on: root.title-bars-own; toggled(on) => { root.title-bars-own-set(on); } }
@@ -1912,7 +2118,7 @@ export component App inherits AppWindow {
                             min-height: 22px;
                             text: "Zyme's apps draw their title bars themselves, in the theme. A window keeps the bar it opened with until it's opened again.";
                             font-size: Theme.text-sm;
-                            color: Theme.muted;
+                            color: CustomTheme.app-ground-muted;
                             vertical-alignment: center;
                             wrap: word-wrap;
                         }
@@ -1928,14 +2134,14 @@ export component App inherits AppWindow {
                 if root.sound-notice != "": Text {
                     text: root.sound-notice;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
 
                 if root.sound-status != "": Text {
                     text: root.sound-status;
                     font-size: Theme.text-base;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: word-wrap;
                 }
 
@@ -1977,7 +2183,7 @@ export component App inherits AppWindow {
                     if root.input-notice != "": Text {
                         text: root.input-notice;
                         font-size: Theme.text-base;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         wrap: word-wrap;
                     }
 
@@ -1990,7 +2196,7 @@ export component App inherits AppWindow {
                                 width: 340px;
                                 text: root.input-layout;
                                 font-size: Theme.text-base;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -2014,7 +2220,7 @@ export component App inherits AppWindow {
                                         height: Theme.control;
                                         text: "No layout matches.";
                                         font-size: Theme.text-base;
-                                        color: Theme.muted;
+                                        color: CustomTheme.app-ground-muted;
                                         vertical-alignment: center;
                                     }
                                     for layout in root.input-layouts: ChoiceLine {
@@ -2146,7 +2352,7 @@ export component App inherits AppWindow {
                                     if bind.changed && root.capturing != bind.id: Text {
                                         text: "Changed";
                                         font-size: Theme.text-sm;
-                                        color: Theme.muted;
+                                        color: CustomTheme.app-ground-muted;
                                         vertical-alignment: center;
                                     }
                                 }
@@ -2156,7 +2362,7 @@ export component App inherits AppWindow {
                             min-height: 22px;
                             text: root.capturing != "" ? "Hold Super, Ctrl or Alt and press a key. Esc to stop." : root.keys-notice;
                             font-size: Theme.text-sm;
-                            color: root.capturing != "" ? Theme.muted : Theme.ink;
+                            color: root.capturing != "" ? CustomTheme.app-ground-muted : CustomTheme.app-ground-ink;
                             vertical-alignment: center;
                             wrap: word-wrap;
                         }
@@ -2217,7 +2423,7 @@ export component App inherits AppWindow {
                         min-height: 22px;
                         text: root.gallery-folder-status != "" ? root.gallery-folder-status : "The folder Gallery piles its pictures from. Empty leaves it with none. An open Gallery follows the change.";
                         font-size: Theme.text-sm;
-                        color: root.gallery-folder-status != "" ? Theme.ink : Theme.muted;
+                        color: root.gallery-folder-status != "" ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
@@ -2228,7 +2434,7 @@ export component App inherits AppWindow {
                         height: 22px;
                         text: "How much detail Gallery draws its room with";
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                     }
                     ControlRow {
@@ -2245,7 +2451,7 @@ export component App inherits AppWindow {
                         min-height: 22px;
                         text: root.gallery-status != "" ? root.gallery-status : root.gallery-auto;
                         font-size: Theme.text-sm;
-                        color: root.gallery-status != "" ? Theme.ink : Theme.muted;
+                        color: root.gallery-status != "" ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
@@ -2253,7 +2459,7 @@ export component App inherits AppWindow {
                         min-height: 22px;
                         text: "Lower levels draw the room smaller and softer, for a slower computer. An open Gallery follows the change.";
                         font-size: Theme.text-sm;
-                        color: Theme.muted;
+                        color: CustomTheme.app-ground-muted;
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
@@ -2276,7 +2482,7 @@ export component App inherits AppWindow {
                         text: root.updates-version;
                         font-family: Theme.mono;
                         font-size: Theme.text-sm;
-                        color: Theme.ink;
+                        color: CustomTheme.app-ground-ink;
                         vertical-alignment: center;
                         overflow: elide;
                         min-width: 80px;
@@ -2303,7 +2509,7 @@ export component App inherits AppWindow {
                     min-height: 22px;
                     text: root.updates-headline;
                     font-size: Theme.text-base;
-                    color: root.updates-busy ? Theme.muted : Theme.ink;
+                    color: root.updates-busy ? CustomTheme.app-ground-muted : CustomTheme.app-ground-ink;
                     vertical-alignment: center;
                     wrap: word-wrap;
                 }
@@ -2313,14 +2519,14 @@ export component App inherits AppWindow {
                     Rectangle {
                         x: 0;
                         width: parent.width * clamp(root.updates-percent, 0, 1);
-                        background: Theme.ink;
+                        background: CustomTheme.app-ground-ink;
                     }
                 }
                 if root.updates-updating && root.updates-log != "": Text {
                     text: root.updates-log;
                     font-family: Theme.mono;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     overflow: elide;
                     min-width: 80px;
                 }
@@ -2328,21 +2534,21 @@ export component App inherits AppWindow {
                 if root.updates-failure != "": Text {
                     text: root.updates-failure;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
                 if root.updates-detail != "": Text {
                     text: root.updates-detail;
                     font-family: Theme.mono;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: char-wrap;
                 }
 
                 if root.updates-restart != "": Text {
                     text: root.updates-restart;
                     font-size: Theme.text-base;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     wrap: word-wrap;
                 }
                 if root.updates-restart != "" && !root.updates-confirming-restart: HorizontalLayout {
@@ -2356,7 +2562,7 @@ export component App inherits AppWindow {
                 if root.updates-confirming-restart: Text {
                     text: "Open apps close without asking to save their work. Restart now?";
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     wrap: word-wrap;
                 }
                 if root.updates-confirming-restart: HorizontalLayout {
@@ -2390,7 +2596,7 @@ export component App inherits AppWindow {
                                 text: change.package;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-sm;
-                                color: Theme.ink;
+                                color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -2400,7 +2606,7 @@ export component App inherits AppWindow {
                                 text: change.versions;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-sm;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -2408,7 +2614,7 @@ export component App inherits AppWindow {
                                 width: 72px;
                                 text: change.size;
                                 font-size: Theme.text-sm;
-                                color: Theme.muted;
+                                color: CustomTheme.app-ground-muted;
                                 horizontal-alignment: right;
                                 vertical-alignment: center;
                             }

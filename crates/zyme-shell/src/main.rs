@@ -128,7 +128,48 @@ fn shell_look(look: zyme_settings::theme::Look) -> ThemeLook {
     match look {
         zyme_settings::theme::Look::Original => ThemeLook::Original,
         zyme_settings::theme::Look::TightBevel => ThemeLook::TightBevel,
+        zyme_settings::theme::Look::Custom => ThemeLook::Custom,
     }
+}
+
+/// A Custom theme's name, the ground it was made with (if recorded) and
+/// the ground its pictures are tinted for.
+type CustomWanted = (String, Option<[u8; 3]>, [u8; 3]);
+
+/// One element's Custom theme picture ([479]) as the shell's `CustomTheme` holds
+/// it: an empty image where the theme has none, so the element is drawn as
+/// Original draws it ([490]), and the ink and wash its text takes ([482]).
+fn custom_slice(pictures: Option<&zyme_app::custom_theme::Pictures>, element: &str) -> CustomThemeSlice {
+    let picture = pictures.and_then(|pictures| pictures.get(element));
+    let [top, right, bottom, left] =
+        picture.map_or([0; 4], |picture| picture.insets.map(|inset| i32::try_from(inset).unwrap_or(i32::MAX)));
+    CustomThemeSlice {
+        image: picture.map(|picture| picture.image.clone()).unwrap_or_default(),
+        top,
+        right,
+        bottom,
+        left,
+        light: picture.is_some_and(|picture| picture.light),
+        wash: picture.is_some_and(|picture| picture.wash),
+    }
+}
+
+/// Gives one surface's `CustomTheme` every picture the theme has.
+fn show_custom_theme(custom_theme: &CustomTheme<'_>, pictures: Option<&zyme_app::custom_theme::Pictures>) {
+    let slice = |element| custom_slice(pictures, element);
+    custom_theme.set_title_bar(slice("title-bar"));
+    custom_theme.set_frame(slice("frame"));
+    custom_theme.set_button(slice("button"));
+    custom_theme.set_button_pressed(slice("button-pressed"));
+    custom_theme.set_menu(slice("menu"));
+    custom_theme.set_panel(slice("panel"));
+    custom_theme.set_taskbar(slice("taskbar"));
+    custom_theme.set_start_key(slice("start-key"));
+    custom_theme.set_task_cell(slice("task-cell"));
+    custom_theme.set_top_bar(slice("top-bar"));
+    custom_theme.set_app_ground(slice("app-ground"));
+    custom_theme.set_side_left(slice("side-left"));
+    custom_theme.set_side_right(slice("side-right"));
 }
 
 fn entry(app: &AppInfo, pinned: bool) -> AppEntry {
@@ -329,6 +370,19 @@ impl Surfaces {
         }
     }
 
+    fn each_custom_theme(&self, apply: impl Fn(CustomTheme<'_>)) {
+        match self {
+            Self::Window(desktop) => apply(desktop.global()),
+            #[cfg(target_os = "linux")]
+            Self::Panels { wallpaper, bar, taskbar, menu, .. } => {
+                apply(wallpaper.global());
+                apply(bar.global());
+                apply(taskbar.global());
+                apply(menu.global());
+            }
+        }
+    }
+
     fn each(&self, apply: impl Fn(ShellState<'_>)) {
         match self {
             Self::Window(desktop) => apply(desktop.global()),
@@ -456,6 +510,9 @@ struct Shell {
     ground: Cell<Option<[u8; 3]>>,
     /// The look the surfaces were last given ([354]).
     look: Cell<Option<zyme_settings::theme::Look>>,
+    /// The Custom theme and ground the surfaces' pictures were last
+    /// tinted for ([479]); none while the look isn't a custom theme.
+    custom_theme: RefCell<Option<Option<CustomWanted>>>,
     /// The bars' opacity in percent they were last given ([243]).
     bars: Cell<Option<u8>>,
     wallpaper_worker: mpsc::Sender<wallpaper::Request>,
@@ -997,6 +1054,20 @@ impl Shell {
             self.surfaces.each_theme(|theme| theme.set_look(shell_look(look)));
             self.surfaces.place_bars();
         }
+        // The custom theme's pictures ([479]), tinted once for the theme and the
+        // ground, shared by every surface.
+        let custom_theme = (look == zyme_settings::theme::Look::Custom)
+            .then(|| self.wallpaper.borrow().custom_theme())
+            .flatten()
+            .map(|(name, made_with)| (name, made_with, ground));
+        if self.custom_theme.borrow().as_ref() != Some(&custom_theme) {
+            let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+            let pictures = custom_theme.as_ref().map(|(name, made_with, ground)| {
+                zyme_app::custom_theme::pictures(name, colour(made_with.unwrap_or(*ground)), colour(*ground))
+            });
+            self.surfaces.each_custom_theme(|global| show_custom_theme(&global, pictures.as_deref()));
+            *self.custom_theme.borrow_mut() = Some(custom_theme);
+        }
         // The primary display ([372]): the panels go on it while it's
         // present, else on the first output present.
         let primary = self.wallpaper.borrow().primary();
@@ -1359,6 +1430,7 @@ fn main() -> Result<(), PlatformError> {
         wallpaper_wanted: Cell::new(0),
         ground: Cell::new(None),
         look: Cell::new(None),
+        custom_theme: RefCell::new(None),
         bars: Cell::new(None),
         wallpaper_worker,
         ending: Timer::default(),

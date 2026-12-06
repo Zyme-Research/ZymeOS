@@ -8,7 +8,7 @@
 // Reroll, Export, the status line and Settings, which opens the input and
 // output folders, Shotgun's entry in the central io.json. Every key-down
 // goes to Rust (`key` in src/main.rs).
-import { Theme, AppWindow } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
 import { ZButton, ZSlider } from "@zyme/controls.slint";
@@ -24,8 +24,13 @@ export struct HoleBox {
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
+}
+
+// A label on the right side panel ([486]).
+component SideLabel inherits Label {
+    color: CustomTheme.side-right-muted;
 }
 
 component HRule inherits Rectangle {
@@ -40,12 +45,21 @@ component VRule inherits Rectangle {
 
 component Hint inherits Text {
     font-size: Theme.text-sm;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     wrap: word-wrap;
+}
+
+component SideHint inherits Hint {
+    color: CustomTheme.side-right-muted;
 }
 
 // One folder in the settings panel: its name, the path and Choose…, and a
 // line under them.
+// A label on a solid sheet, in every look as it always was.
+component SheetLabel inherits Label {
+    color: Theme.muted;
+}
+
 component FolderSetting inherits VerticalLayout {
     in property <string> label;
     in property <string> path;
@@ -54,7 +68,7 @@ component FolderSetting inherits VerticalLayout {
     callback choose();
 
     spacing: 6px;
-    Label {
+    SheetLabel {
         text: root.label;
     }
     HorizontalLayout {
@@ -87,6 +101,10 @@ export component App inherits AppWindow {
     title: "Shotgun";
     preferred-width: 1180px;
     preferred-height: 800px;
+    // The bar and the void on the custom theme's app ground, the blast's
+    // settings on its right side panel; the settings sheet stays solid, as
+    // Z's does ([486]).
+    custom-ground: true;
 
     // The picture being shot, and its size in pixels.
     in property <image> picture;
@@ -205,7 +223,7 @@ export component App inherits AppWindow {
                 Text {
                     text: root.status;
                     font-size: Theme.text-sm;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -226,7 +244,9 @@ export component App inherits AppWindow {
                     // A floor, so the hint has a line to wrap in at the
                     // window's minimum (`core/app-feel.md` §3.15).
                     min-width: 240px;
-                    background: Theme.pasteboard;
+                    // The pasteboard is the app ground: the custom theme's
+                    // picture shows here instead ([486]).
+                    background: CustomTheme.shown(CustomTheme.app-ground) ? transparent : Theme.pasteboard;
                     clip: true;
 
                     property <length> pad: 24px;
@@ -313,112 +333,124 @@ export component App inherits AppWindow {
                 // The blast's settings. They scroll where the window is
                 // shorter than the column, so the window's minimum height
                 // isn't the whole column's (`core/app-feel.md` §3.15).
-                Flickable {
+                // On the custom theme's right side panel ([486]).
+                ZSidePanel {
+                    side: ZSide.right;
                     width: 300px;
                     min-height: 160px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        alignment: start;
-
-                        Label {
-                            text: root.has-picture ? root.source-name.to-uppercase() : "NO PICTURE";
-                            overflow: elide;
-                        }
-                        if root.has-picture: Text {
-                            text: root.picture-width + " × " + root.picture-height;
-                            font-family: Theme.mono;
-                            font-size: Theme.text-sm;
-                            color: Theme.muted;
-                        }
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "BLAST";
-                        }
-                        HRule { }
-                        ZSlider {
-                            label: "Count";
-                            value <=> root.count;
-                            minimum: 1;
-                            maximum: 64;
-                            integer: true;
-                            changed => { root.settings-changed(); }
-                        }
-                        ZSlider {
-                            label: "Min size %";
-                            value <=> root.min-size;
-                            minimum: 2;
-                            maximum: 100;
-                            integer: true;
-                            changed => { root.settings-changed(); }
-                        }
-                        ZSlider {
-                            label: "Max size %";
-                            value <=> root.max-size;
-                            minimum: 2;
-                            maximum: 100;
-                            integer: true;
-                            changed => { root.settings-changed(); }
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: "Each hole's side, as a share of the picture's short side.";
-                        }
-
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: root.aimed ? "SPREAD · AIMED" : "SPREAD · WHOLE PICTURE";
-                        }
-                        HRule { }
-                        ZSlider {
-                            label: "Choke";
-                            value <=> root.choke;
-                            changed => { root.settings-changed(); }
-                        }
-                        HorizontalLayout {
+                    Flickable {
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
                             alignment: start;
-                            ZButton {
-                                text: "Whole picture";
-                                enabled: root.aimed;
-                                clicked => { root.scatter(); keys.focus(); }
-                            }
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: root.aimed
-                                ? "The holes cluster around the cross; choke tightens them. Esc scatters them over the whole picture again."
-                                : "Click the picture to aim a blast there; choke sets how tight it is.";
-                        }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "EXPORT SIZE";
-                        }
-                        HRule { }
-                        HorizontalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            for size[index] in root.sizes: ZButton {
-                                text: size + "²";
-                                active: index == root.size-index;
-                                clicked => { root.size-chosen(index); keys.focus(); }
+                            SideLabel {
+                                text: root.has-picture ? root.source-name.to-uppercase() : "NO PICTURE";
+                                overflow: elide;
                             }
-                        }
-                        Hint {
-                            font-size: Theme.text-xs;
-                            text: "Every crop is resampled to this and written as a PNG into " + root.output-folder + ".";
-                        }
+                            if root.has-picture: Text {
+                                text: root.picture-width + " × " + root.picture-height;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-sm;
+                                color: CustomTheme.side-right-muted;
+                            }
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "BLAST";
+                            }
+                            HRule { }
+                            ZSlider {
+                                label: "Count";
+                                value <=> root.count;
+                                minimum: 1;
+                                maximum: 64;
+                                integer: true;
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                changed => { root.settings-changed(); }
+                            }
+                            ZSlider {
+                                label: "Min size %";
+                                value <=> root.min-size;
+                                minimum: 2;
+                                maximum: 100;
+                                integer: true;
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                changed => { root.settings-changed(); }
+                            }
+                            ZSlider {
+                                label: "Max size %";
+                                value <=> root.max-size;
+                                minimum: 2;
+                                maximum: 100;
+                                integer: true;
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                changed => { root.settings-changed(); }
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: "Each hole's side, as a share of the picture's short side.";
+                            }
 
-                        Rectangle { height: 6px; }
-                        Label {
-                            text: "KEYS";
-                        }
-                        HRule { }
-                        Text {
-                            text: "I  import at random\n" + root.mod-name + "+O  open image…\nF  fire\nR  reroll\nEsc  whole picture\n" + root.mod-name + "+E  export";
-                            font-family: Theme.mono;
-                            font-size: Theme.text-xs;
-                            color: Theme.muted;
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: root.aimed ? "SPREAD · AIMED" : "SPREAD · WHOLE PICTURE";
+                            }
+                            HRule { }
+                            ZSlider {
+                                label: "Choke";
+                                value <=> root.choke;
+                                ink: CustomTheme.side-right-ink;
+                                muted: CustomTheme.side-right-muted;
+                                changed => { root.settings-changed(); }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                ZButton {
+                                    text: "Whole picture";
+                                    enabled: root.aimed;
+                                    clicked => { root.scatter(); keys.focus(); }
+                                }
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: root.aimed
+                                    ? "The holes cluster around the cross; choke tightens them. Esc scatters them over the whole picture again."
+                                    : "Click the picture to aim a blast there; choke sets how tight it is.";
+                            }
+
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "EXPORT SIZE";
+                            }
+                            HRule { }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                alignment: start;
+                                for size[index] in root.sizes: ZButton {
+                                    text: size + "²";
+                                    active: index == root.size-index;
+                                    clicked => { root.size-chosen(index); keys.focus(); }
+                                }
+                            }
+                            SideHint {
+                                font-size: Theme.text-xs;
+                                text: "Every crop is resampled to this and written as a PNG into " + root.output-folder + ".";
+                            }
+
+                            Rectangle { height: 6px; }
+                            SideLabel {
+                                text: "KEYS";
+                            }
+                            HRule { }
+                            Text {
+                                text: "I  import at random\n" + root.mod-name + "+O  open image…\nF  fire\nR  reroll\nEsc  whole picture\n" + root.mod-name + "+E  export";
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                color: CustomTheme.side-right-muted;
+                            }
                         }
                     }
                 }
@@ -449,7 +481,7 @@ export component App inherits AppWindow {
                         padding: 16px;
                         spacing: 8px;
 
-                        Label {
+                        SheetLabel {
                             text: "SETTINGS";
                         }
                         HRule { }

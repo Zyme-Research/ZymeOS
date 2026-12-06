@@ -55,7 +55,7 @@ use crate::shapes::{Frame, Framing, Grab, Placement, Stencil};
 use crate::smudge::Smudge;
 use crate::tool::{Budget, Kind, Tool, Unlimited};
 use crate::transform::{self, Grab as Take, Pose, Quad};
-use crate::view::{Shown, Sight};
+use crate::view::{Ground, Shown, Sight};
 use crate::warp::{self, Bend, Lattice};
 
 mod outlines;
@@ -512,6 +512,24 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         self
     }
 
+    /// What the view shows where the canvas is clear ([485]): the
+    /// checkerboard (`Ground::Checker`, the default and Z's), or white for
+    /// an app whose pieces lie on a ground of their own and keep the look
+    /// they had (Deck, Promise). The switch an app throws when it builds
+    /// its canvas; a new piece keeps it.
+    pub fn on_ground(mut self, ground: Ground) -> Canvas<T, B> {
+        self.piece.set_ground(ground);
+        self
+    }
+
+    /// Starts a new piece from `doc` (`clear`, then `doc`'s layers, the top
+    /// one current): Z's New on Paper ([485]). Unsaved changes none, tied
+    /// to no file, with no history.
+    pub fn start(&mut self, doc: Document) {
+        self.clear((doc.width, doc.height));
+        self.piece.open(doc, None);
+    }
+
     /// Keeps a copy of the current layer's pixels as they are now, for Blur
     /// and Noise to make their effect from until `drop_source` (or a new
     /// piece, `clear` and `open`) ([434], Deck's at each Blur and Dust card,
@@ -549,10 +567,12 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     /// (undo stays on or off, and so does keeping poses). The tools keep their settings; the budget is
     /// the app's to reset.
     pub fn clear(&mut self, size: (u32, u32)) {
-        let (undo, mirror, keeps) = (self.piece.undo_cap(), self.piece.mirror, self.piece.keeps());
+        let (undo, mirror, keeps, ground) =
+            (self.piece.undo_cap(), self.piece.mirror, self.piece.keeps(), self.piece.ground());
         self.piece = Piece::new(size.0, size.1);
         self.piece.set_undo(undo);
         self.piece.set_keeps(keeps);
+        self.piece.set_ground(ground);
         // Mirror's switch and axis stay; the links were the old piece's.
         self.piece.mirror = mirror;
         self.stroke = None;

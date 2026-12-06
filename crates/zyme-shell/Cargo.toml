@@ -1,6 +1,6 @@
 [package]
 name = "zyme-shell"
-version = "0.35.0"
+version = "0.36.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
@@ -53,6 +53,8 @@ signal-hook = "0.4"
 # without a window. Pinned to the exact Slint it tests.
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
+# The custom-theme test sheet (`zyme_app::testing::fixture_sheet`, [489]).
+zyme-app = { workspace = true, features = ["testing"] }
 
 [build-dependencies]
 slint-build.workspace = true

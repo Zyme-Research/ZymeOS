@@ -20,7 +20,7 @@ use crate::reveal::{premultiply, unpremultiply};
 use crate::selection::{self, Selection};
 use crate::tiles::Grid;
 use crate::transform::Pose;
-use crate::view::{Shown, Sight, View};
+use crate::view::{Ground, Shown, Sight, View};
 use crate::warp::{self, Bend};
 
 /// An import lands this large, at most, on each side of the canvas.
@@ -418,7 +418,7 @@ impl Piece {
             saved_to: None,
             unsaved: false,
             flat: RgbaImage::new(width, height),
-            view: View::new(),
+            view: View::new(Ground::default()),
             sight: None,
             dirty: Rect::sized(0, 0, width, height),
             exact: Rect::sized(0, 0, 0, 0),
@@ -1390,6 +1390,18 @@ impl Piece {
     /// Poses and warps are kept (`set_keeps`).
     pub fn keeps(&self) -> bool {
         self.keeps
+    }
+
+    /// What the view shows where the canvas is clear ([485]).
+    pub fn ground(&self) -> Ground {
+        self.view.ground()
+    }
+
+    /// The view lays the canvas on `ground` from now on: the app's switch
+    /// (`Canvas::on_ground`). Only the view changes: the pieces and what
+    /// they export keep their alpha.
+    pub(crate) fn set_ground(&mut self, ground: Ground) {
+        self.view.set_ground(ground);
     }
 
     /// Turns undo on, keeping as much as `cap`, or off (`None`); either way
@@ -3653,6 +3665,7 @@ mod tests {
     #[test]
     fn each_view_shows_the_whole_flatten() {
         let mut piece = Piece::new(1600, 2000);
+        piece.set_ground(Ground::White);
         let mut rng = fastrand::Rng::with_seed(58);
         let pixels = RgbaImage::from_fn(300, 200, |_, _| image::Rgba([rng.u8(..), rng.u8(..), rng.u8(..), rng.u8(..)]));
         piece.place("one".to_owned(), pixels, String::new());

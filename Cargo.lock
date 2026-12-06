@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.47.0"
+version = "0.48.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -7089,7 +7089,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-format"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "blake3",
  "image",
@@ -7178,7 +7178,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-io"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7337,25 +7337,28 @@ dependencies = [
 
 [[package]]
 name = "zyme-settings"
-version = "0.40.0"
+version = "0.42.0"
 dependencies = [
  "chrono",
  "dirs",
  "i-slint-backend-testing",
+ "image",
  "pollster 1.0.1",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
+ "trash",
  "wgpu",
  "zyme-app",
+ "zyme-format",
  "zyme-io",
  "zyme-thumbs",
 ]
 
 [[package]]
 name = "zyme-shell"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -7479,7 +7482,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-z"
-version = "0.58.0"
+version = "0.59.0"
 dependencies = [
  "dirs",
  "fastrand",

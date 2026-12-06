@@ -26,6 +26,9 @@
 //! Which apps are installed, and the folders each declares in its
 //! `.desktop` file, is [`installed`]: the start menu and Nodes read it.
 //!
+//! The `.zyme` pieces Z and Promise opened or saved lately, File ▸ Open
+//! recent's one shared list, are [`recent`].
+//!
 //! Behind the `pull` feature, `pull` reads a pull server's list of pictures,
 //! for Files' Pull and Settings' Test; it's the one part that links an HTTP
 //! client.
@@ -43,6 +46,7 @@ mod derived;
 pub mod installed;
 #[cfg(feature = "pull")]
 pub mod pull;
+pub mod recent;
 pub mod settings;
 mod stamp;
 pub mod uri;

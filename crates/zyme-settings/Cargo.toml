@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.40.0"
+version = "0.42.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true
@@ -31,11 +31,18 @@ chrono = { workspace = true, optional = true }
 # The Network page's Pull server Test reads the server's list as Files' Pull
 # does (zyme-io's `pull`, which links ureq): the app's alone, so zyme-session
 # and Files, which link the library, get no HTTP client from here.
+# Custom theme sheets ([482]): the template, and a theme's PNG over its
+# guides, written as `.zyme` pieces for Z to open.
+zyme-format = { workspace = true, optional = true }
+image = { workspace = true, optional = true, features = ["png"] }
+# A custom theme's Delete moves it to the trash ([488]), as Files' Delete
+# does (zyme-filing's `trash`).
+trash = { version = "5", optional = true }
 
 [features]
 # The Settings app; off for zyme-session, which needs only the library.
 default = ["app"]
-app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:chrono", "dep:slint-build", "zyme-io/pull"]
+app = ["dep:slint", "dep:zyme-app", "dep:wgpu", "dep:pollster", "dep:zyme-thumbs", "dep:chrono", "dep:slint-build", "zyme-io/pull", "dep:zyme-format", "dep:image", "dep:trash"]
 
 [[bin]]
 name = "zyme-settings"

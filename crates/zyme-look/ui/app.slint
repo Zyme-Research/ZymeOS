@@ -1,4 +1,4 @@
-import { Theme, AppWindow, ZPicture } from "@zyme/theme.slint";
+import { Theme, AppWindow, CustomTheme, ZPicture } from "@zyme/theme.slint";
 // So Rust can set the theme's ground and the windows' opacity before the
 // window shows (`zyme_app::theme`, `zyme_app::transparency`).
 export { Theme }
@@ -6,7 +6,7 @@ export { Theme }
 component Label inherits Text {
     font-size: Theme.text-xs;
     letter-spacing: Theme.tracking-label;
-    color: Theme.muted;
+    color: CustomTheme.app-ground-muted;
     vertical-alignment: center;
 }
 
@@ -20,6 +20,8 @@ export component App inherits AppWindow {
     // F makes it fullscreen.
     preferred-width: 1200px;
     preferred-height: 800px;
+    // The custom theme's app ground under the picture and the strip ([486]).
+    custom-ground: true;
 
     // The picture showing, once read, and its place on screen in logical
     // pixels from the picture area's top left.
@@ -85,7 +87,7 @@ export component App inherits AppWindow {
                     text: root.failed ? "can't show " + root.name : "…";
                     font-family: Theme.mono;
                     font-size: Theme.text-md;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -127,7 +129,7 @@ export component App inherits AppWindow {
                     horizontal-stretch: 1;
                     text: root.name;
                     font-size: Theme.text-sm;
-                    color: Theme.ink;
+                    color: CustomTheme.app-ground-ink;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -135,14 +137,14 @@ export component App inherits AppWindow {
                     text: root.position;
                     font-family: Theme.mono;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.zoom;
                     font-family: Theme.mono;
                     font-size: Theme.text-xs;
-                    color: Theme.muted;
+                    color: CustomTheme.app-ground-muted;
                     vertical-alignment: center;
                     min-width: 40px;
                     horizontal-alignment: right;
