@@ -1,5 +1,6 @@
 // The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), one set for
-// both looks: Zyme's 20 apps and the canvas apps' 9 tools, drawn from `icons/apps/*.svg` and
+// both looks: Zyme's 21 apps (the installer's included) and the canvas
+// apps' 9 tools, drawn from `icons/apps/*.svg` and
 // `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
 // (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
 //
@@ -12,8 +13,9 @@
 // dashed one would be written out as the dots it draws (no Plain icon has
 // one; Select's corners are drawn as separate strokes).
 //
-// The desktop's folder, Files' launcher and the Trash (`ZDesktopIcon`,
-// [366], at the end) are images instead: their seams are holes.
+// The desktop's folder and Trash (`ZDesktopIcon`, [366], at the end) are
+// images instead, drawn at 48px through a mask so a seam, where an SVG
+// has one, is a hole (the Plain set's have none).
 //
 // Generated from the SVGs by `build/gen-icons`; change an SVG, then run it.
 import { Theme } from "theme.slint";
@@ -146,6 +148,12 @@ export global ZIcons {
             { commands: "M3 10V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5", ground: false, stroke: 2, evenodd: false },
             { commands: "M13 11l5-5M14 6h4v4", ground: false, stroke: 2, evenodd: false },
         ],
+        // apps/installer.svg
+        [
+            { commands: "M5 14h14a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2Z", ground: false, stroke: 2, evenodd: false },
+            { commands: "M15.75 17.5a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0Z", ground: false, stroke: 0, evenodd: false },
+            { commands: "M12 3v8M8 7.5l4 3.5 4-3.5", ground: false, stroke: 2, evenodd: false },
+        ],
         // tools/move.svg
         [
             { commands: "M12 3v18M3 12h18", ground: false, stroke: 2, evenodd: false },
@@ -226,16 +234,17 @@ export global ZIcons {
             : name == "write" ? 17
             : name == "lite" ? 18
             : name == "upscaler" ? 19
-            : name == "move" ? 20
-            : name == "blur" ? 21
-            : name == "noise" ? 22
-            : name == "erase" ? 23
-            : name == "smudge" ? 24
-            : name == "warp" ? 25
-            : name == "select" ? 26
-            : name == "shape" ? 27
-            : name == "brush" ? 28
-            : name == "logo" ? 29
+            : name == "installer" ? 20
+            : name == "move" ? 21
+            : name == "blur" ? 22
+            : name == "noise" ? 23
+            : name == "erase" ? 24
+            : name == "smudge" ? 25
+            : name == "warp" ? 26
+            : name == "select" ? 27
+            : name == "shape" ? 28
+            : name == "brush" ? 29
+            : name == "logo" ? 30
             : -1;
     }
 
@@ -300,16 +309,14 @@ export component ZIcon inherits Rectangle {
     }
 }
 
-// The desktop's icons under Tight bevel ([366], `core/shell.md` §7): flat
-// ink at 48px, bare on the wallpaper. `name` is a base name in
-// `icons/desktop/`: `folder`, `folder-files` (Files' launcher), `trash`,
-// `trash-full`. Drawn from `icons/desktop/cut/`, where each seam is a hole,
-// so the wallpaper shows through it.
+// The desktop's icons, the Plain set's, in both looks ([366], `core/shell.md`
+// §7): flat ink at 48px, bare on the wallpaper. `name` is a base name in
+// `icons/desktop/`: `folder` (Files' launcher too), `trash`, `trash-full`.
+// Drawn from `icons/desktop/cut/`, where a seam would be a hole.
 export global ZDesktopIcons {
     // Whether `name` is one of the desktop's icons.
     pure public function known(name: string) -> bool {
         return name == "folder"
-            || name == "folder-files"
             || name == "trash"
             || name == "trash-full";
     }
@@ -325,7 +332,6 @@ export component ZDesktopIcon inherits Image {
     colorize: root.ink;
     source:
         root.name == "folder" ? @image-url("icons/desktop/cut/folder.svg")
-        : root.name == "folder-files" ? @image-url("icons/desktop/cut/folder-files.svg")
         : root.name == "trash" ? @image-url("icons/desktop/cut/trash.svg")
         : root.name == "trash-full" ? @image-url("icons/desktop/cut/trash-full.svg")
         : @image-url("");

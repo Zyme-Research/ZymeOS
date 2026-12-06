@@ -7,3 +7,4 @@ Terminal=false
 Categories=System;
 StartupWMClass=calamares
 X-Zyme-Glyph=In
+X-Zyme-Icon=installer

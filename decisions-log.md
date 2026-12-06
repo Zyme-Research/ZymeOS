@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-04 — The desktop's icons are Plain too; the Files launcher is a plain folder
+
+*The author's ruling of 4 December 2026, after seeing the Plain icons in the live ISO: Original's launcher still held "Fi" and Tight bevel's still carried Pebble's mark. Paper, "Icons — 03 Desktop".*
+
+- **Revised [decided]** ([366], 21 November 2026): **The desktop's folder and Trash are the Plain set's, in both looks**, as the apps' and tools' icons are. Original's hairline folder and bin, and Pebble's seamed drawings, go.
+- **[decided]** **The Files launcher is the plain folder**, no glyph and no mark. *Files' own icon is a folder, so a folder with Files on it said one thing twice.* Its name, its place first on the desktop and its menu (Open, no Move to Trash) set it apart. The author weighed a solid folder and a folder with contents lines and chose the plain one.
+- **[decided]** **The installer has an icon:** an arrow into a drive (`installer`), where its glyph `In` was.
+
+---
+
 ## 2026-12-04 — One icon set, Plain, in both looks
 
 *The author's ruling of 4 December 2026, from the Plain icon set's design session (Paper, "Icons — Plain (locked)").*

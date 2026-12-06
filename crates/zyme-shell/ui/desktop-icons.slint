@@ -40,7 +40,7 @@
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
-import { ZDesktopIcon, ZDesktopIcons } from "@zyme/icons.slint";
+import { ZDesktopIcon } from "@zyme/icons.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -80,118 +80,6 @@ component NameEditor inherits Rectangle {
             }
             edited => { ShellState.desktop-rename-text = self.text; }
             accepted => { ShellState.desktop-rename(self.text); }
-        }
-    }
-}
-
-// Original's folder ([354]), drawn in hairlines: a tab over a body, ink on
-// the ground. The launcher's carries Files' glyph in its body, in the type
-// glyphs are set in. (Under Tight bevel the tile draws `ZDesktopIcon`.)
-component FolderGlyph inherits Rectangle {
-    in property <string> label;
-    width: 56px;
-    height: 44px;
-
-    Rectangle {
-        x: 0;
-        y: 0;
-        width: 22px;
-        height: 8px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-    }
-    Rectangle {
-        x: 0;
-        y: 7px;
-        width: parent.width;
-        height: parent.height - 7px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-
-        if root.label != "": Text {
-            width: parent.width;
-            height: parent.height;
-            text: root.label;
-            font-family: Theme.mono;
-            font-size: Theme.text-md;
-            font-weight: 500;
-            color: Theme.ink;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-}
-
-// Original's Trash, drawn in hairlines as the folder is: a bin with a lid.
-// Full, the lid sits lifted on what's inside, which shows under it.
-component TrashGlyph inherits Rectangle {
-    in property <bool> full;
-    width: 44px;
-    height: 48px;
-
-    // What's inside, poking up under the lifted lid.
-    if root.full: Rectangle {
-        x: 10px;
-        y: 7px;
-        width: 12px;
-        height: 10px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-    }
-    if root.full: Rectangle {
-        x: 20px;
-        y: 5px;
-        width: 14px;
-        height: 12px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-    }
-    // The handle and the lid.
-    Rectangle {
-        x: 16px;
-        y: root.full ? 0 : 6px;
-        width: 12px;
-        height: 4px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-    }
-    Rectangle {
-        x: 0;
-        y: root.full ? 3px : 9px;
-        width: parent.width;
-        height: 5px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-    }
-    // The body, with two ribs.
-    Rectangle {
-        x: 4px;
-        y: 14px;
-        width: parent.width - 8px;
-        height: parent.height - 14px;
-        border-width: Theme.hairline;
-        border-color: Theme.ink;
-        background: Theme.ground;
-
-        Rectangle {
-            x: parent.width / 3;
-            y: 6px;
-            width: Theme.hairline;
-            height: parent.height - 12px;
-            background: Theme.ink;
-        }
-        Rectangle {
-            x: parent.width * 2 / 3;
-            y: 6px;
-            width: Theme.hairline;
-            height: parent.height - 12px;
-            background: Theme.ink;
         }
     }
 }
@@ -247,18 +135,12 @@ component DesktopTile inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            if !Theme.bevel && (root.item.folder || root.item.launcher): FolderGlyph {
-                label: root.item.launcher ? root.item.glyph : "";
-            }
-            if !Theme.bevel && root.item.trash: TrashGlyph { full: root.item.full; }
-            // Under Tight bevel ([366]): the approved drawings, flat ink at
-            // 48px with their seams cut through to the wallpaper. The
-            // launcher is the folder with its app's mark cut into it where
-            // the set has one (`folder-files`), else the bare folder.
-            if Theme.bevel && (root.item.folder || root.item.launcher || root.item.trash): ZDesktopIcon {
-                name: root.item.trash ? (root.item.full ? "trash-full" : "trash")
-                    : root.item.launcher && ZDesktopIcons.known("folder-" + root.item.icon) ? "folder-" + root.item.icon
-                    : "folder";
+            // The Plain set's folder and Trash (4 December 2026), flat ink
+            // at 48px, the same in both looks. The Files launcher is the
+            // plain folder: Files' own icon is a folder, and its name, its
+            // place first and its menu (no Move to Trash) set it apart.
+            if root.item.folder || root.item.launcher || root.item.trash: ZDesktopIcon {
+                name: root.item.trash ? (root.item.full ? "trash-full" : "trash") : "folder";
             }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {

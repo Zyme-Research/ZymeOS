@@ -1329,14 +1329,14 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_is_drawn_as_the_folder_with_files_glyph_inside() {
+    fn the_launcher_is_files_drawn_as_the_plain_folder() {
         let dir = scratch("launcher");
         fs::create_dir_all(dir.join("f")).expect("folder");
         let icons = icons(&dir);
         let launcher = icons.rows.row_data(0).expect("the launcher's row");
-        // `launcher` draws the folder with Files in its body: its glyph
-        // under Original, its mark cut into the folder under Tight bevel
-        // (`folder-` + its icon, [366]); not `folder`, so it takes no drops.
+        // `launcher` draws the Plain folder in both looks (4 December
+        // 2026; its glyph and icon name stay in the row for the hover and
+        // the docs); not `folder`, so it takes no drops.
         assert!(launcher.launcher && !launcher.folder && !launcher.trash && !launcher.has_thumb);
         assert_eq!((launcher.name.as_str(), launcher.glyph.as_str()), ("Files", "Fi"));
         assert_eq!(launcher.icon.as_str(), "files");

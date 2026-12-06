@@ -12,6 +12,19 @@ Files: the main files touched.
 
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
+## [477] #867 — The desktop's icons Plain in both looks, the Files launcher a plain folder, and the installer's icon (4 December 2026)
+
+**What:** The desktop's folder, Trash and Trash full are the Plain set's, drawn the same in both looks; the Files launcher is the plain folder (no `Fi`, no Pebble mark). Install Zyme OS gets an icon, an arrow into a drive, in place of `In`.
+
+**Where:** `feature/desktop-icons`.
+
+**Choices:**
+- Both looks draw `ZDesktopIcon`; Original's hand-built `FolderGlyph` and `TrashGlyph` are removed, along with the `folder-files` drawing and its lookup.
+- The mask path (`icons/desktop/cut/`) stays, though the Plain drawings have no seams, so a later drawing with a hole still works.
+- The launcher's row keeps its glyph and icon name (used outside the tile); only the tile stops drawing them.
+
+**Files:** `crates/zyme-app/ui/icons/desktop/`, `crates/zyme-app/ui/icons/apps/installer.svg`, `crates/zyme-app/ui/icons.slint`, `crates/zyme-app/src/icons.rs`, `build/gen-icons`, `crates/zyme-shell/ui/desktop-icons.slint`, `build/meta/zyme-installer/`, `core/tight-bevel.md` §3.4, `core/shell.md`, `decisions-log.md`
+
 ## [476] #866 — The Plain icons, drawn in both looks (4 December 2026)
 
 **What:** The Pebble icons are replaced by the Plain set from Paper's "Icons — Plain (locked)": 20 apps (Lite and the Upscaler get icons) and the 9 canvas tools. Original now draws them too, in the taskbar, the start menu and Z's and Promise's tool tiles, by the author's ruling that overturns 20 November's "icons are Tight bevel's".

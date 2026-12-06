@@ -2503,9 +2503,9 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(640.0, 400.0) });
     shot("crowded");
 
-    // The desktop's icons ([366]) on a wallpaper that isn't the ground, so
-    // Tight bevel's seams show it through: Files' launcher, the Trash empty
-    // and full, a folder and a selected one.
+    // The desktop's icons (the Plain set's, in both looks) on a wallpaper
+    // that isn't the ground: Files' launcher, the Trash empty and full, a
+    // folder and a selected one.
     let launcher =
         DesktopItem { launcher: true, icon: "files".into(), glyph: "Fi".into(), ..icon("Files", 0, 0, false) };
     let trash = |full: bool, row: i32| DesktopItem { trash: true, full, ..icon("Trash", 0, row, false) };

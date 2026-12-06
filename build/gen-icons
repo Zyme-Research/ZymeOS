@@ -45,7 +45,8 @@ CUT = DESKTOP / "cut"
 # The parts of icons.slint that are not drawn from the SVGs.
 HEAD = """\
 // The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), one set for
-// both looks: Zyme's 20 apps and the canvas apps' 9 tools, drawn from `icons/apps/*.svg` and
+// both looks: Zyme's 21 apps (the installer's included) and the canvas
+// apps' 9 tools, drawn from `icons/apps/*.svg` and
 // `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
 // (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
 //
@@ -58,8 +59,9 @@ HEAD = """\
 // dashed one would be written out as the dots it draws (no Plain icon has
 // one; Select's corners are drawn as separate strokes).
 //
-// The desktop's folder, Files' launcher and the Trash (`ZDesktopIcon`,
-// [366], at the end) are images instead: their seams are holes.
+// The desktop's folder and Trash (`ZDesktopIcon`, [366], at the end) are
+// images instead, drawn at 48px through a mask so a seam, where an SVG
+// has one, is a hole (the Plain set's have none).
 //
 // Generated from the SVGs by `build/gen-icons`; change an SVG, then run it.
 import { Theme } from "theme.slint";
@@ -308,11 +310,10 @@ def cut(name):
 def desktop_tail():
     names = desktop_names()
     text = """
-// The desktop's icons under Tight bevel ([366], `core/shell.md` §7): flat
-// ink at 48px, bare on the wallpaper. `name` is a base name in
-// `icons/desktop/`: `folder`, `folder-files` (Files' launcher), `trash`,
-// `trash-full`. Drawn from `icons/desktop/cut/`, where each seam is a hole,
-// so the wallpaper shows through it.
+// The desktop's icons, the Plain set's, in both looks ([366], `core/shell.md`
+// §7): flat ink at 48px, bare on the wallpaper. `name` is a base name in
+// `icons/desktop/`: `folder` (Files' launcher too), `trash`, `trash-full`.
+// Drawn from `icons/desktop/cut/`, where a seam would be a hole.
 export global ZDesktopIcons {
     // Whether `name` is one of the desktop's icons.
     pure public function known(name: string) -> bool {

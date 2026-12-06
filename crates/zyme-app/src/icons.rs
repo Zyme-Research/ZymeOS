@@ -11,9 +11,28 @@
 //! name, and the glyph otherwise.
 
 /// The app icons, by name: an SVG's base name in `ui/icons/apps/`.
-pub const APPS: [&str; 20] = [
-    "z", "files", "brushes", "terminal", "deck", "docs", "gallery", "hello", "impress", "look", "matte", "nodes",
-    "orb", "promise", "settings", "shotgun", "viz", "write", "lite", "upscaler",
+pub const APPS: [&str; 21] = [
+    "z",
+    "files",
+    "brushes",
+    "terminal",
+    "deck",
+    "docs",
+    "gallery",
+    "hello",
+    "impress",
+    "look",
+    "matte",
+    "nodes",
+    "orb",
+    "promise",
+    "settings",
+    "shotgun",
+    "viz",
+    "write",
+    "lite",
+    "upscaler",
+    "installer",
 ];
 
 /// The canvas tools' icons, with the key that picks each on Z's and
