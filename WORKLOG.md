@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [491] #869 — Fastfetch: the Zyme OS mark as its logo, in zyme-tools (6 December 2026)
+What: `zyme-tools` 0.2.0 depends on `fastfetch` and ships the Zyme OS mark as a 36 × 17 half-block logo (`/usr/share/zyme/fastfetch/logo.txt`) with a system config pointing fastfetch at it (`/etc/xdg/fastfetch/config.jsonc`). Run on demand; the person's own config still wins.
+Where: fix/491-fastfetch-logo
+Choices:
+- The mark alone, not the wordmark: "ZymeOS" in the serif would need about 90 columns to read, wider than the summary beside it, and the title line already names the machine.
+- Half-blocks (`▀▄█`) over an ASCII density ramp: they keep the inner ring solid and the centre open at 36 columns; the ramp smudged the ring into `%#`. Made once from the art with Pillow (Lanczos to 36 × 34, threshold 110); the script isn't kept, the steps are in `core/distro.md`.
+- White for the logo and the keys, as the art's light grey on black; no accent colour.
+- Modules listed in the config (fastfetch prints none without them): OS, kernel, uptime, packages, shell, display, window manager, terminal, CPU, GPU, memory, disks and the colour bars.
+- Nothing runs it when a terminal opens; the OS line still says Debian until #300's `os-release` work.
+Files: `build/meta/zyme-tools/{DEBIAN/control,DEBIAN/conffiles,etc/xdg/fastfetch/config.jsonc,usr/share/zyme/fastfetch/logo.txt}`, `core/distro.md`, `components.md`
+
 ## [490] #863 — Custom themes build on Original, not Tight bevel: layout, metrics and fallbacks follow Original (2026-12-04)
 What: Under a custom theme `Theme.bevel` is false, so apps and the shell take Original's layout and measures with the theme's pictures in each element's own place, and anything without a picture is drawn exactly as Original; a custom look with no theme found, and deleting the theme in use, now fall back to Original. Own title bars stay on by default under a custom theme; the template, the gallery thumbnails and the Themes docs page follow Original. Brought up to master on 6 December 2026 (the Plain icons, Brushes): this branch's entries renumbered [478]–[490] after master's [475]–[477], `zyme-app` 0.48.0 and `zyme-shell` 0.36.0.
 Where: feature/475-collage-theme
