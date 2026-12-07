@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [501] #882 — Branding: os-release and /etc/issue name the system Zyme OS, not Debian (6 December 2026)
+What: New `zyme-branding` 0.1.0 (a dependency of `zyme-desktop` 0.23.0) ships Zyme's `/usr/lib/os-release`, `/etc/issue` and `/etc/issue.net`, Debian's diverted beside them, so fastfetch ("OS: Zyme OS x86_64"), `lsb_release` and the consoles say Zyme OS. GRUB keeps Debian's name.
+Where: fix/501-os-release
+Choices:
+- A package of its own rather than inside `zyme-splash`, whose name would mislead.
+- `ID=zyme` with `ID_LIKE=debian`, Debian's `VERSION_ID` and `VERSION_CODENAME=trixie` kept: nothing Zyme ships reads `ID`, live-build reads only `VERSION_ID`, the installer has its own branding. No URLs until the repository is public.
+- Divert by copying to `<file>.debian` then `dpkg-divert --no-rename` (dpkg warns that renaming an essential package's file leaves it missing for a moment); plain files, not conffiles, since `/etc/issue` is `base-files`' conffile and a diverted one made dpkg stop to ask.
+- The postinst relinks `/etc/os-release` where it's a plain file: live-build copies Debian's there while building, which would have hidden ours on the ISO and every install from it.
+- `/etc/default/grub.d/zyme-distributor.cfg` pins `GRUB_DISTRIBUTOR=Debian`: Debian's default takes it from os-release's `NAME`, and it names `EFI/debian`, where the signed shim and GRUB live; in the container it would otherwise have become "Zyme OS".
+Files: `build/meta/zyme-branding/{DEBIAN/{control,conffiles,preinst,postinst,postrm},usr/lib/os-release,etc/issue,etc/issue.net,etc/default/grub.d/zyme-distributor.cfg}`, `build/meta/zyme-desktop/DEBIAN/control`, `core/distro.md`, `components.md`
+
 ## [492] #880 — Boot splash: the Zyme OS start-up animation in Plymouth (6 December 2026)
 What: New `zyme-splash` 0.1.0 (a dependency of `zyme-desktop` 0.22.0) plays the author's start-up animation as the Plymouth boot splash, on the live ISO and installed systems: the mark wobbles in, "ZymeOS" fades in, and the logo holds, centred at a seventh of the screen's width on `#1a1a1a`, until Wayfire draws.
 Where: feature/492-boot-splash

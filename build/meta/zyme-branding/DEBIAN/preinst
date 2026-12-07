@@ -1,0 +1,21 @@
+#!/bin/sh
+# Keep Debian's copies (base-files owns them) under .debian names and divert
+# the paths there, so a base-files upgrade writes its own beside ours, not
+# over them. Copied, then diverted without renaming: an essential package's
+# file is never missing, even for a moment. Ours are plain files, not
+# conffiles: /etc/issue is base-files' conffile, and dpkg asks about a
+# diverted conffile changing hands.
+set -e
+
+case "$1" in
+  install|upgrade)
+    for f in /usr/lib/os-release /etc/issue /etc/issue.net; do
+      if ! dpkg-divert --listpackage "$f" | grep -qx zyme-branding; then
+        [ ! -e "$f" ] || cp -a "$f" "$f.debian"
+        dpkg-divert --package zyme-branding --add --no-rename --divert "$f.debian" "$f"
+      fi
+    done
+    ;;
+esac
+
+exit 0

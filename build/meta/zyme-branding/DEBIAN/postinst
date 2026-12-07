@@ -1,0 +1,17 @@
+#!/bin/sh
+# /etc/os-release is Debian's link to /usr/lib/os-release. live-build makes
+# it a plain copy of Debian's while it builds the image (bootstrap_debootstrap),
+# which would hide ours on the ISO and in every system installed from it, so
+# put the link back wherever it isn't one.
+set -e
+
+case "$1" in
+  configure)
+    if [ ! -L /etc/os-release ]; then
+      rm -f /etc/os-release
+      ln -s ../usr/lib/os-release /etc/os-release
+    fi
+    ;;
+esac
+
+exit 0

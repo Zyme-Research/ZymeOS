@@ -1,0 +1,7 @@
+PRETTY_NAME="Zyme OS"
+NAME="Zyme OS"
+ID=zyme
+ID_LIKE=debian
+VERSION_ID="13"
+VERSION="13 (trixie)"
+VERSION_CODENAME=trixie
