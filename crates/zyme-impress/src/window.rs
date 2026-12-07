@@ -28,7 +28,7 @@ use crate::game::{self, Game};
 use crate::showing;
 use crate::{
     App, Bounds, ButtonRow, CanvasState, DialRow, KeyPress, LayerRow, Loose, Node, PictureTile, ResultRow, RoundRow,
-    Screen, SeatRow, TallyRow, Theme, ZFlyoutItem, ZMenuBarMenu, ZMenuItem,
+    Screen, SeatRow, Theme, ZFlyoutItem, ZMenuBarMenu, ZMenuItem,
 };
 
 // `redraw`, `show_camera`, `show_grips`, `ask_frame`, `wire_canvas` and the
@@ -159,33 +159,21 @@ pub fn show_shown_picture(app: &App, game: &Game) {
     app.set_show_image(image);
 }
 
-/// The results, highest first, each with its maker, its mean and its
-/// marks; the table's wins so far; where the winner was kept.
+/// The results as Plinth ([502]), highest first, each with its maker, its
+/// mean and its marks, the winners leading; their names set together and
+/// their votes; the table's wins; where the winner was kept.
 fn show_results(app: &App, game: &Game) {
     let Some(seated) = &game.seated else { return };
     let you = seated.view.you;
-    let rows: Vec<ResultRow> = game
-        .results
-        .iter()
-        .map(|placed| ResultRow {
-            image: placed.thumb.as_ref().map(picture).unwrap_or_default(),
-            name: placed.row.name.as_str().into(),
-            mean: showing::mean(placed.row.mean).into(),
-            votes: i32::try_from(placed.row.votes).unwrap_or(i32::MAX),
-            winner: placed.row.winner,
-            yours: placed.row.by == you,
-        })
-        .collect();
-    app.set_results(ModelRc::new(VecModel::from(rows)));
-    let tally: Vec<TallyRow> = showing::tally(&seated.view.players)
-        .into_iter()
-        .map(|seat| TallyRow {
-            name: seat.name.as_str().into(),
-            wins: i32::try_from(seat.wins).unwrap_or(i32::MAX),
-            you: seat.id == you,
-        })
-        .collect();
-    app.set_tally(ModelRc::new(VecModel::from(tally)));
+    show_result_rows(app, game, you);
+    let winners: Vec<&showing::Placed> = game.results.iter().filter(|placed| placed.row.winner).collect();
+    app.set_winners(i32::try_from(winners.len()).unwrap_or(i32::MAX));
+    let names: Vec<&str> = winners.iter().map(|placed| placed.row.name.as_str()).collect();
+    app.set_winner_names(if names.is_empty() { "nobody".to_owned() } else { showing::names_together(&names) }.into());
+    let votes: Vec<u32> = winners.iter().map(|placed| placed.row.votes).collect();
+    app.set_winner_votes(showing::winner_votes(&votes).into());
+    app.set_you_won(game.you_won());
+    app.set_tally_line(showing::tally_line(&seated.view.players).into());
     let note = match (&game.winner_kept, game.you_won()) {
         (Some(folder), true) => {
             format!("You won, in a tie: the others' winning pictures are kept in {}.", pretty(folder))
@@ -199,6 +187,40 @@ fn show_results(app: &App, game: &Game) {
     };
     app.set_results_note(note.into());
     app.set_can_end(game.can_end());
+}
+
+/// The results' rows, put up only when they changed: each carries its
+/// picture larger for the plinth and the opened picture, too much to copy
+/// on every tick. New results close an opened picture.
+fn show_result_rows(app: &App, game: &Game, you: zyme_impress::wire::PlayerId) {
+    let mut hasher = DefaultHasher::new();
+    you.hash(&mut hasher);
+    for placed in &game.results {
+        let row = &placed.row;
+        (row.picture, row.by, &row.name, row.mean.map(f32::to_bits), row.votes, row.winner).hash(&mut hasher);
+        (placed.thumb.is_some(), placed.picture.is_some()).hash(&mut hasher);
+    }
+    let stamp = (hasher.finish() & 0x7fff_ffff) as i32;
+    if app.get_results_stamp() == stamp {
+        return;
+    }
+    app.set_results_stamp(stamp);
+    app.set_opened(-1);
+    let rows: Vec<ResultRow> = game
+        .results
+        .iter()
+        .map(|placed| ResultRow {
+            image: placed.thumb.as_ref().map(picture).unwrap_or_default(),
+            picture: placed.picture.as_ref().map(picture).unwrap_or_default(),
+            name: placed.row.name.as_str().into(),
+            mean: showing::mean(placed.row.mean).into(),
+            stars: i32::from(showing::stars(placed.row.mean)),
+            votes: i32::try_from(placed.row.votes).unwrap_or(i32::MAX),
+            winner: placed.row.winner,
+            yours: placed.row.by == you,
+        })
+        .collect();
+    app.set_results(ModelRc::new(VecModel::from(rows)));
 }
 
 /// A thumbnail for the strip.
@@ -245,6 +267,8 @@ fn buttons(buttons: Vec<bench::Button>) -> Vec<ButtonRow> {
                 hint: button.hint.into(),
                 active: button.active,
                 choices,
+                key: button.key.into(),
+                name: button.name.into(),
             }
         })
         .collect()
@@ -350,7 +374,7 @@ fn show_building(app: &App, game: &Game) {
 }
 
 /// The canvas drawn afresh, with its handles, its camera and its tool.
-fn show_canvas(app: &App, game: &mut Game) {
+pub fn show_canvas(app: &App, game: &mut Game) {
     redraw(app, &mut game.canvas);
     show_camera(app, &mut game.canvas);
     show_grips(app, &game.canvas);

@@ -314,6 +314,10 @@ pub struct Button {
     pub hint: String,
     pub active: bool,
     pub choices: Vec<Choice>,
+    /// A tool's key letter, which picks its Plain icon (`ZIcons.tool`),
+    /// and its name under the icon; empty for any other button.
+    pub key: &'static str,
+    pub name: &'static str,
 }
 
 /// One line of a button's list.
@@ -1090,7 +1094,8 @@ impl Game {
             }
             let active = tool_id(in_hand) == id;
             let label = format!("{}  {}", name(tool), key(tool));
-            buttons.push(Button::new(id, label).lit(active).hinted(hint(tool)));
+            let button = Button::new(id, label).lit(active).hinted(hint(tool));
+            buttons.push(Button { key: key(tool), name: name(tool), ..button });
         }
         // Undo and Redo under the tools, where the mode has them.
         if has(self.bench.toolset, "edit.undo") {

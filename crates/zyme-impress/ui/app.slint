@@ -28,10 +28,13 @@
 //   without a name, its place and time left along the top, and under it
 //   five stars (a click or the keys 1 to 5, changeable until it moves on),
 //   or "Yours", which takes none.
-// - `results` ([280]): every picture with its maker and its mean, highest
-//   first, the winner marked (each in a tie) and yours marked; the table's
-//   wins so far at the right; Next round and End for the host, everyone
-//   else waiting for them. The lobby shows the wins between rounds.
+// - `results` ([280]) as Plinth ([502]): the winning picture large on a
+//   lime base at the left (a tie's two or three side by side on one), and
+//   at the right the winner's name, its mean and stars, the rest in a
+//   scrolling list, highest first, yours marked; the table's wins at the
+//   foot, and Next round and End for the host, everyone else waiting for
+//   them. A click on a picture opens it over the results, stepped through
+//   with ← and →. The lobby shows the wins between rounds.
 //
 // Along the top: the IMPRESS mark, the status line and Settings, which
 // opens the name and the input and output folders (Impress's entry in the
@@ -40,7 +43,7 @@
 import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenuBar, ZMenuBarMenu, ZSlider } from "@zyme/controls.slint";
+import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenuBar, ZMenuBarMenu, ZScrollBar, ZSlider, ZToolKey } from "@zyme/controls.slint";
 import { ZPicture } from "@zyme/theme.slint";
 // The canvas on screen, shared with Z and Promise; Rust fills `CanvasState`
 // through `zyme_canvas::canvas_glue!`.
@@ -49,22 +52,19 @@ export { CanvasState, KeyPress, Node, Bounds, Loose }
 
 export enum Screen { name, opening, lobby, building, showing, results }
 
-// One picture's line in the results, highest first.
+// One picture's line in the results, highest first: its thumbnail for
+// the list, and the picture larger for the plinth and the opened picture.
 export struct ResultRow {
     image: image,
+    picture: image,
     name: string,
     // "4.5", or "no stars".
     mean: string,
+    // The mean to the nearest star, 0 to 5.
+    stars: int,
     votes: int,
     winner: bool,
     yours: bool,
-}
-
-// One player's wins so far, most first.
-export struct TallyRow {
-    name: string,
-    wins: int,
-    you: bool,
 }
 
 // One of the five pictures dealt, in the strip.
@@ -96,6 +96,10 @@ export struct ButtonRow {
     hint: string,
     active: bool,
     choices: [ZFlyoutItem],
+    // A tool's key letter, which picks its Plain icon, and its name; empty
+    // for Undo, Redo and every other button.
+    key: string,
+    name: string,
 }
 
 // A dial of the building: a setting by its id, a whole number from `low`
@@ -249,6 +253,109 @@ component Hint inherits Text {
     wrap: word-wrap;
 }
 
+// A small caps label in mono, as the results set them ([502]).
+component MonoLabel inherits Text {
+    font-family: Theme.mono;
+    font-size: Theme.text-xs;
+    letter-spacing: 0.12 * Theme.text-xs;
+    color: CustomTheme.app-ground-muted;
+    vertical-alignment: center;
+}
+
+// The plinth's base text: dark on the lime, mono, bold and tracked. Dark
+// whatever the theme, so it reads on the lime in a light one too.
+component BaseText inherits Text {
+    font-family: Theme.mono;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12 * 10px;
+    color: Theme.dark-ink;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// One of the winner's five stars beside its mean, in the alarm hue: lit
+// to the mean's nearest star, the rest faint.
+component LittleStar inherits Path {
+    in property <bool> lit;
+    width: 18px;
+    height: 18px;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    commands: "M 50 2 L 61 36 L 97 36 L 68 57 L 79 92 L 50 71 L 21 92 L 32 57 L 3 36 L 39 36 Z";
+    fill: root.lit ? Theme.alarm : Theme.alarm.with-alpha(0.25);
+}
+
+// A button filled with ink, for the one thing to do next (Next round):
+// under Tight bevel `ZButton`'s primary key, which is filled already.
+component InkButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: Theme.control;
+    min-width: label.preferred-width + 20px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    if Theme.bevel: ZButton {
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        primary: true;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    if !Theme.bevel: Rectangle {
+        background: root.enabled ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
+        opacity: touch.has-hover && root.enabled ? 0.9 : 1;
+    }
+    label := Text {
+        visible: !Theme.bevel;
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-sm;
+        color: Theme.ground;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !Theme.bevel;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A key on the opened picture's scrim: light on the near-black whatever
+// the theme.
+component ScrimKey inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-width: Theme.hairline;
+    border-color: Theme.light-ink.with-alpha(touch.has-hover ? 0.8 : 0.35);
+    background: touch.has-hover ? Theme.light-ink.with-alpha(0.12) : transparent;
+    border-radius: Theme.corner;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        font-size: 16px;
+        color: Theme.light-ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // What went wrong, in the alarm hue.
 component Notice inherits Text {
     font-size: Theme.text-sm;
@@ -310,14 +417,33 @@ component FolderSetting inherits VerticalLayout {
 }
 
 export component App inherits AppWindow {
-    // A result's picture ([288]): the winner's larger and bordered in the
-    // alarm hue, the others' plain.
-    out property <length> winner-border: 4px;
-    public pure function result-picture-size(winner: bool) -> length {
-        return winner ? 136px : 88px;
+    // The results as Plinth ([502]): the plinth's base in the alarm hue;
+    // its least side, and the side column's least width; a row of the
+    // rest's list; the opened picture's scrim, near-black.
+    out property <color> base-ground: Theme.alarm;
+    out property <length> plinth-least: 200px;
+    out property <length> side-least: 360px;
+    out property <length> rest-row: 48px;
+    out property <length> side-height: 520px;
+    out property <color> scrim-ground: #0a0a0a.with-alpha(0.94);
+    // How many plinths stand: one, or a tie's first three. With no winner
+    // (no stars given), the top picture stands alone, unmarked.
+    out property <int> plinths: root.winners <= 1 ? 1 : min(3, root.winners);
+    // Opens a picture of the results by its place, from 0; steps through
+    // them in rank order, round from the last to the first; closes it.
+    public function open-picture(index: int) {
+        if index >= 0 && index < root.results.length {
+            root.opened = index;
+            picture-keys.focus();
+        }
     }
-    public pure function result-border(winner: bool) -> color {
-        return winner ? Theme.alarm : transparent;
+    public function step-picture(by: int) {
+        if root.opened >= 0 && root.results.length > 0 {
+            root.opened = Math.mod(root.opened + by, root.results.length);
+        }
+    }
+    public function close-picture() {
+        root.opened = -1;
     }
     title: "Impress";
     // Room for the building: the tools, the canvas and the right panel.
@@ -429,7 +555,19 @@ export component App inherits AppWindow {
     // The results ([280]), highest first; the wins so far; where the winner
     // was kept; End for the host (Next round is Start, `can-start`).
     in property <[ResultRow]> results;
-    in property <[TallyRow]> tally;
+    // How many share the win (0 with no stars given; they lead `results`),
+    // their names set together, their votes, and whether one is yours.
+    in property <int> winners;
+    in property <string> winner-names;
+    in property <string> winner-votes;
+    in property <bool> you-won;
+    // "3 AT THE TABLE · WINS: ann 1, bo 2".
+    in property <string> tally-line;
+    // The results this window shows, as Rust last put them, so they are
+    // put up once and not on every tick ([502]).
+    in-out property <int> results-stamp: -1;
+    // The picture opened over the results, by its place; -1 for none.
+    in-out property <int> opened: -1;
     in property <string> results-note;
     in property <bool> can-end;
     // A round has been played at this table: the lobby shows the wins.
@@ -487,6 +625,7 @@ export component App inherits AppWindow {
         if root.screen == Screen.showing {
             show-keys.focus();
         }
+        root.opened = -1;
     }
 
     VerticalLayout {
@@ -814,8 +953,12 @@ export component App inherits AppWindow {
                     }
                 }
 
-                // The results ([280]): every picture with its maker and mean,
-                // highest first; the wins so far; Next round and End.
+                // The results ([280]) as Plinth ([502]): the winning picture
+                // large on its lime base at the left, and at the right its
+                // maker's name, its mean, the rest in a scrolling list and
+                // the host's Next round and End. A tie stands two or three
+                // plinths side by side on one base. A picture clicked opens
+                // over the screen (the opened picture, below).
                 if root.screen == Screen.results: VerticalLayout {
                     HorizontalLayout {
                         height: 44px;
@@ -837,151 +980,295 @@ export component App inherits AppWindow {
                     }
                     HRule { }
 
-                    HorizontalLayout {
+                    // Laid out by hand rather than in a layout, since the
+                    // plinth's side follows the room there is: a layout's
+                    // child sized from the layout's own size is a loop. Its
+                    // least size is fixed for the same reason: the plinth
+                    // at its least beside the side column's least width,
+                    // and the height that column needs with the name at
+                    // its largest and four rows in its list.
+                    plinth-page := Rectangle {
                         vertical-stretch: 1;
+                        min-width: 2 * 24px + root.plinth-least + 32px + root.side-least;
+                        min-height: root.side-height + 2 * 24px;
 
-                        list := Flickable {
-                            // Room for the winner's larger picture in every row.
-                            property <length> row-height: 160px;
-                            horizontal-stretch: 1;
-                            content-height: max(self.height, 16px + root.results.length * self.row-height);
+                        property <length> pad-x: self.width >= 1100px ? 48px : 24px;
+                        property <length> pad-top: self.height >= 640px ? 40px : 24px;
+                        property <length> gap: self.width >= 1100px ? 56px : 32px;
+                        // The plinth: square, as large as the height allows
+                        // (560 px at 1280 × 800) and shrinking first, so the
+                        // side column keeps its least width.
+                        property <length> region: max(root.plinth-least, min(
+                            self.height - self.pad-top - 110px,
+                            self.width - 2 * self.pad-x - self.gap - root.side-least,
+                            self.width * 0.44));
+                        // Each plinth's picture: a tie's divide the region.
+                        property <length> each: (self.region - (root.plinths - 1) * 12px) / root.plinths;
 
-                            for result[index] in root.results: Rectangle {
-                                x: 16px;
-                                y: 8px + index * list.row-height;
-                                width: list.width - 32px;
-                                height: list.row-height - 8px;
-                                border-width: Theme.hairline;
-                                border-color: result.winner ? CustomTheme.app-ground-ink : Theme.line;
-                                background: result.winner ? Theme.wash : transparent;
-
-                                HorizontalLayout {
-                                    padding: 8px;
-                                    spacing: 16px;
-                                    // The winner's is larger and wears the alarm
-                                    // hue's border (each, in a tie) ([288]).
-                                    VerticalLayout {
-                                        alignment: center;
-                                        ZPicture {
-                                            width: root.result-picture-size(result.winner);
-                                            height: self.width;
-                                            source: result.image;
-                                            border-width: result.winner ? root.winner-border : 0px;
-                                            border-color: root.result-border(result.winner);
-                                        }
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 4px;
-                                        horizontal-stretch: 1;
-                                        Text {
-                                            text: result.name;
-                                            font-size: Theme.text-md;
-                                            color: CustomTheme.app-ground-ink;
-                                            overflow: elide;
-                                        }
-                                        Label {
-                                            text: (result.winner ? "WINNER" : "") + (result.winner && result.yours ? " · " : "") + (result.yours ? "YOURS" : "");
-                                            color: result.winner ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
-                                        }
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 2px;
-                                        Text {
-                                            text: result.mean;
-                                            font-family: Theme.mono;
-                                            font-size: Theme.text-md;
-                                            color: CustomTheme.app-ground-ink;
-                                            horizontal-alignment: right;
-                                        }
-                                        Text {
-                                            text: result.votes == 1 ? "1 vote" : result.votes + " votes";
-                                            font-size: Theme.text-xs;
-                                            color: CustomTheme.app-ground-muted;
-                                            horizontal-alignment: right;
-                                        }
-                                    }
-                                }
+                        for result[index] in root.results: Rectangle {
+                            visible: index < root.plinths;
+                            x: plinth-page.pad-x + index * (plinth-page.each + 12px);
+                            y: plinth-page.pad-top;
+                            width: plinth-page.each;
+                            height: plinth-page.each;
+                            // The square on the pasteboard's tone, so a
+                            // picture with clear corners still stands as
+                            // the square handed in.
+                            background: Theme.pasteboard;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: result.picture;
+                                image-fit: contain;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open-picture(index); }
                             }
                         }
-
+                        // The base: lime, dark text in mono, one under every
+                        // plinth of a tie.
                         Rectangle {
-                            width: Theme.hairline;
-                            background: Theme.line;
-                        }
-                        // The wins so far, and what comes next.
-                        VerticalLayout {
-                            width: 240px;
-                            padding: 16px;
-                            spacing: 8px;
-
-                            Label {
-                                text: "WINS SO FAR";
+                            x: plinth-page.pad-x;
+                            y: plinth-page.pad-top + plinth-page.each;
+                            width: plinth-page.region;
+                            height: 22px;
+                            background: root.base-ground;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                BaseText {
+                                    text: (root.winners == 0 ? "NO WINNER" : root.winners > 1 ? "WINNERS" : "WINNER") + " · ROUND " + root.round;
+                                    horizontal-stretch: 1;
+                                }
+                                if plinth-page.region >= 300px: BaseText {
+                                    text: "SAVED ON EVERY MACHINE";
+                                    horizontal-alignment: right;
+                                }
                             }
-                            HRule { }
-                            // The tally scrolls when the table is longer than the
-                            // column, so the window's minimum isn't the whole
-                            // table's (`core/app-feel.md` §3.15): two rows are the
-                            // least it keeps, and it is never taller than its rows.
-                            Flickable {
-                                min-height: 2 * 24px + 8px;
-                                preferred-height: tally-rows.preferred-height;
-                                max-height: tally-rows.preferred-height;
-                                tally-rows := VerticalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    for entry in root.tally: HorizontalLayout {
-                                        height: 24px;
-                                        spacing: 8px;
-                                        Text {
-                                            text: entry.name + (entry.you ? " (you)" : "");
-                                            font-size: Theme.text-sm;
-                                            color: CustomTheme.app-ground-ink;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                            horizontal-stretch: 1;
-                                        }
-                                        Text {
-                                            text: entry.wins;
-                                            font-family: Theme.mono;
-                                            font-size: Theme.text-sm;
-                                            color: entry.wins > 0 ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
-                                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: plinth-page.pad-x;
+                            y: plinth-page.pad-top + plinth-page.each + 22px;
+                            width: plinth-page.region;
+                            height: 10px;
+                            background: root.base-ground.with-alpha(0.35);
+                        }
+                        // Where the winning picture was kept.
+                        Hint {
+                            x: plinth-page.pad-x;
+                            y: plinth-page.pad-top + plinth-page.each + 32px + 12px;
+                            width: plinth-page.region;
+                            height: max(0px, parent.height - self.y - 8px);
+                            font-size: Theme.text-xs;
+                            vertical-alignment: top;
+                            text: root.results-note;
+                        }
+
+                        plinth-side := VerticalLayout {
+                            x: plinth-page.pad-x + plinth-page.region + plinth-page.gap;
+                            y: plinth-page.pad-top;
+                            width: parent.width - self.x - plinth-page.pad-x;
+                            height: parent.height - self.y - 24px;
+                            spacing: 0px;
+
+                            MonoLabel {
+                                text: root.winners == 0 ? "NOBODY WON" : root.winners > 1 ? "THE WINNERS" : "THE WINNER";
+                            }
+                            Text {
+                                // About 120 px, smaller for a tie's names set
+                                // together, and in a smaller window.
+                                property <length> size: min(120px, plinth-side.width * 0.21, plinth-page.height * 0.17) * (root.winners > 1 ? 0.6 : 1);
+                                text: root.winner-names;
+                                font-size: self.size;
+                                font-weight: 700;
+                                letter-spacing: -0.04 * self.size;
+                                color: CustomTheme.app-ground-ink;
+                                overflow: elide;
+                                min-width: 0px;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
+                                Text {
+                                    text: root.winners == 0 ? "–" : root.results[0].mean;
+                                    font-family: Theme.mono;
+                                    font-size: min(40px, plinth-page.height * 0.06);
+                                    color: Theme.alarm;
+                                    vertical-alignment: center;
+                                }
+                                HorizontalLayout {
+                                    spacing: 2px;
+                                    alignment: center;
+                                    for n in 5: VerticalLayout {
+                                        alignment: center;
+                                        LittleStar {
+                                            lit: root.winners > 0 && root.results[0].stars > n;
                                         }
                                     }
                                 }
+                                Text {
+                                    text: root.winner-votes;
+                                    font-size: Theme.text-sm;
+                                    color: CustomTheme.app-ground-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                }
+                                if root.you-won: Text {
+                                    text: "that's you!";
+                                    font-size: Theme.text-sm;
+                                    font-weight: 600;
+                                    color: Theme.alarm;
+                                    vertical-alignment: center;
+                                }
                             }
-                            if root.results-note != "": Hint {
-                                font-size: Theme.text-xs;
-                                text: root.results-note;
+                            Rectangle { height: plinth-page.height >= 640px ? 32px : 16px; }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                MonoLabel {
+                                    text: "THE REST · " + max(0, root.results.length - root.plinths);
+                                }
+                                Rectangle { }
+                                Hint {
+                                    text: "Click one to see it larger";
+                                    font-size: Theme.text-xs;
+                                    vertical-alignment: center;
+                                }
                             }
                             Rectangle { height: 8px; }
-                            if root.hosting: HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                ZButton {
-                                    text: "Next round";
-                                    enabled: root.can-start;
-                                    clicked => { root.start-round(); }
+
+                            // The rest, highest first: at least four rows,
+                            // scrolling past what the column holds.
+                            Rectangle {
+                                vertical-stretch: 1;
+                                min-height: 4 * root.rest-row;
+                                rest := Flickable {
+                                    width: parent.width - 12px;
+                                    content-height: max(self.height, (root.results.length - root.plinths) * root.rest-row);
+                                    for result[index] in root.results: Rectangle {
+                                        visible: index >= root.plinths;
+                                        y: (index - root.plinths) * root.rest-row;
+                                        height: root.rest-row;
+                                        background: rest-touch.has-hover ? CustomTheme.app-ground-wash : transparent;
+
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            spacing: 12px;
+                                            Text {
+                                                width: 20px;
+                                                text: index + 1;
+                                                font-family: Theme.mono;
+                                                font-size: Theme.text-xs;
+                                                color: CustomTheme.app-ground-muted;
+                                                vertical-alignment: center;
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                ZPicture {
+                                                    width: 36px;
+                                                    height: 36px;
+                                                    source: result.image;
+                                                    image-fit: cover;
+                                                }
+                                            }
+                                            Text {
+                                                text: result.name;
+                                                font-size: Theme.text-md;
+                                                color: CustomTheme.app-ground-ink;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                                min-width: 0px;
+                                            }
+                                            // A winner past the plinths (more than
+                                            // three tied), and yours.
+                                            if result.winner: Text {
+                                                text: "winner";
+                                                font-size: Theme.text-xs;
+                                                color: Theme.alarm;
+                                                vertical-alignment: center;
+                                            }
+                                            if result.yours: Text {
+                                                text: "yours";
+                                                font-size: Theme.text-xs;
+                                                color: CustomTheme.app-ground-muted;
+                                                vertical-alignment: center;
+                                            }
+                                            if rest-touch.has-hover: Text {
+                                                text: "View larger";
+                                                font-size: Theme.text-xs;
+                                                color: CustomTheme.app-ground-muted;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: result.mean;
+                                                font-family: Theme.mono;
+                                                font-size: Theme.text-md;
+                                                color: CustomTheme.app-ground-ink;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Rectangle {
+                                            y: parent.height - self.height;
+                                            height: Theme.hairline;
+                                            background: Theme.line;
+                                        }
+                                        rest-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open-picture(index); }
+                                        }
+                                    }
                                 }
-                                ZButton {
+                                if rest.content-height > rest.height: ZScrollBar {
+                                    x: parent.width - self.width;
+                                    height: parent.height;
+                                    content-y <=> rest.content-y;
+                                    content-height: rest.content-height;
+                                    ink: CustomTheme.app-ground-ink;
+                                    muted: CustomTheme.app-ground-muted;
+                                }
+                            }
+                            Rectangle { height: 16px; }
+
+                            // The table and its wins; the host's End and Next
+                            // round, or a joiner's wait.
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.tally-line;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.text-xs;
+                                    letter-spacing: 0.06 * Theme.text-xs;
+                                    color: CustomTheme.app-ground-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                }
+                                if root.hosting: ZButton {
                                     text: "End";
                                     enabled: root.can-end;
                                     clicked => { root.end-game(); }
                                 }
+                                if root.hosting: InkButton {
+                                    text: "Next round";
+                                    enabled: root.can-start;
+                                    clicked => { root.start-round(); }
+                                }
                             }
-                            if root.hosting: Hint {
+                            if root.hosting && !root.can-start: Hint {
                                 font-size: Theme.text-xs;
-                                text: !root.can-start ? "Next round needs 2 players."
-                                    : root.prompts-on ? "Next round deals 5 new pictures and a new theme, to everyone here."
-                                    : "Next round deals 5 new pictures, to everyone here.";
+                                horizontal-alignment: right;
+                                text: "Next round needs 2 players.";
                             }
                             if !root.hosting: Hint {
                                 text: "Waiting for " + root.host-name + ": the next round, or the end.";
                             }
-                            // What is left, so the column keeps to its top.
-                            Rectangle { }
                         }
                     }
                 }
@@ -1229,18 +1516,42 @@ export component App inherits AppWindow {
                                         text: "TOOLS";
                                         color: CustomTheme.side-left-muted;
                                     }
-                                    for button in root.tool-buttons: ZButton {
-                                        text: button.label;
-                                        active: button.active;
-                                        enabled: root.can-build;
-                                        clicked => {
-                                            root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                    // A tool as Z draws it (`ZToolKey`):
+                                    // its Plain icon over its name under
+                                    // Original, a tool key under Tight
+                                    // bevel; Undo and Redo as buttons.
+                                    for button in root.tool-buttons: VerticalLayout {
+                                        if button.key != "": ZToolKey {
+                                            key: button.key;
+                                            name: button.name;
+                                            active: button.active;
+                                            accessible-label: button.name;
+                                            clicked => {
+                                                if root.can-build {
+                                                    root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                                }
+                                            }
+                                            changed hovered => {
+                                                if self.hovered {
+                                                    root.hover-hint = button.hint;
+                                                } else if root.hover-hint == button.hint {
+                                                    root.hover-hint = "";
+                                                }
+                                            }
                                         }
-                                        changed hovered => {
-                                            if self.hovered {
-                                                root.hover-hint = button.hint;
-                                            } else if root.hover-hint == button.hint {
-                                                root.hover-hint = "";
+                                        if button.key == "": ZButton {
+                                            text: button.label;
+                                            active: button.active;
+                                            enabled: root.can-build;
+                                            clicked => {
+                                                root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                                            }
+                                            changed hovered => {
+                                                if self.hovered {
+                                                    root.hover-hint = button.hint;
+                                                } else if root.hover-hint == button.hint {
+                                                    root.hover-hint = "";
+                                                }
                                             }
                                         }
                                     }
@@ -1441,6 +1752,126 @@ export component App inherits AppWindow {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // A picture opened over the results ([502]): as large as fits
+            // under a near-black scrim, ← and → (and the arrow keys)
+            // stepping through every picture in rank order, Esc, ✕ or a
+            // click on the scrim closing it. This machine's alone: nothing
+            // goes on the wire.
+            opened-page := Rectangle {
+                visible: root.screen == Screen.results && root.opened >= 0 && root.opened < root.results.length;
+                background: root.scrim-ground;
+
+                property <ResultRow> shown: root.results[max(0, root.opened)];
+                // 600 px at 1280 × 800, less in a smaller window.
+                property <length> side: max(120px, min(600px, self.height - 150px, self.width - 2 * (40px + 24px + 24px)));
+                property <length> picture-x: (self.width - self.side) / 2;
+                property <length> picture-y: max(56px, (self.height - self.side - 36px) / 2);
+
+                picture-keys := FocusScope {
+                    enabled: opened-page.visible;
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.close-picture();
+                            return accept;
+                        }
+                        if event.text == Key.LeftArrow {
+                            root.step-picture(-1);
+                            return accept;
+                        }
+                        if event.text == Key.RightArrow {
+                            root.step-picture(1);
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                // A click on the scrim closes it.
+                TouchArea {
+                    clicked => { root.close-picture(); }
+                }
+
+                Rectangle {
+                    x: opened-page.picture-x;
+                    y: opened-page.picture-y;
+                    width: opened-page.side;
+                    height: opened-page.side;
+                    ZPicture {
+                        source: opened-page.shown.picture;
+                        image-fit: contain;
+                    }
+                    // A click on the picture itself keeps it open.
+                    TouchArea { }
+                }
+                ScrimKey {
+                    x: opened-page.picture-x - 24px - self.width;
+                    y: opened-page.picture-y + (opened-page.side - self.height) / 2;
+                    text: "←";
+                    clicked => { root.step-picture(-1); }
+                }
+                ScrimKey {
+                    x: opened-page.picture-x + opened-page.side + 24px;
+                    y: opened-page.picture-y + (opened-page.side - self.height) / 2;
+                    text: "→";
+                    clicked => { root.step-picture(1); }
+                }
+                HorizontalLayout {
+                    x: opened-page.picture-x;
+                    y: opened-page.picture-y + opened-page.side + 12px;
+                    width: opened-page.side;
+                    height: 24px;
+                    spacing: 12px;
+                    Text {
+                        text: (root.opened + 1) + " / " + root.results.length;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: Theme.light-ink.with-alpha(0.6);
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: opened-page.shown.name;
+                        font-size: Theme.text-md;
+                        font-weight: 600;
+                        color: Theme.light-ink;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: opened-page.shown.votes == 1 ? "1 vote" : opened-page.shown.votes + " votes";
+                        font-size: Theme.text-xs;
+                        color: Theme.light-ink.with-alpha(0.6);
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: opened-page.shown.mean;
+                        font-family: Theme.mono;
+                        font-size: 18px;
+                        color: Theme.light-ink;
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    x: parent.width - self.width - 16px;
+                    y: 12px;
+                    width: self.preferred-width;
+                    height: 28px;
+                    spacing: 8px;
+                    Text {
+                        text: "ESC";
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        letter-spacing: 0.1 * Theme.text-xs;
+                        color: Theme.light-ink.with-alpha(0.6);
+                        vertical-alignment: center;
+                    }
+                    ScrimKey {
+                        text: "✕";
+                        clicked => { root.close-picture(); }
                     }
                 }
             }

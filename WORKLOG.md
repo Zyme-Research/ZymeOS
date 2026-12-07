@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [502] #883 — Impress: the results as Plinth, a picture opened, and the tool icons (6 December 2026)
+What: Impress 0.9.0's results are the author's design A, Plinth. The winning picture stands large on a lime base ("SAVED ON EVERY MACHINE"), a tie's two or three side by side. Beside it are the name, mean and stars ("that's you!" on the winner's machine), the rest in a scrolling list, and the foot. A click on any picture opens it over the results (A′): ← → and the arrow keys step through in rank order, and Esc, ✕ or the scrim close it. The tools column shows the Plain icons through `ZToolKey`, and the opt-in render test now shoots every screen, ties and a table of 12 included.
+Where: feature/502-impress-plinth
+Choices:
+- Sizes below 1280 × 800: the plinth's side is the smallest of three: the height less 150 px, the width less a 360 px side column, and 44% of the width. It never goes under 200 px, and the list keeps four rows (Plinth asks 640 × 568, inside the building's 826 × 735). The page is laid out by hand with a fixed least size, because a layout's child sized from the layout itself is a binding loop.
+- A tie divides the single plinth's width (two at 274 px, three at 179 px at 1280 × 800) and stands on one shared base, so both base texts fit. The names are set at 60% size. With nobody rated, the top picture stands alone under NO WINNER.
+- The opened picture has no animation (Impress has no `reduced_motion`), and the arrows wrap from the last picture to the first. Its scrim and keys are near-black and light whatever the theme. The base text is `Theme.dark-ink`, so it reads on the lime in a light theme too.
+- Each result carries a 1000 px picture beside its 192 px thumbnail (`showing::LARGE`). The rows are put up only when the results change, via a stamp like the menu bar's, and new results close an opened picture. The list is a `Flickable` with `@zyme`'s `ZScrollBar`. The `TallyRow` list gave way to one foot line, `tally_line`.
+- Bumped 0.8.0 → 0.9.0 (a new results screen). The name asks for bold, but only Inter Regular ships, so it draws regular unless a bold Inter is installed.
+Files: `crates/zyme-impress/{Cargo.toml,ui/app.slint,src/showing.rs,src/window.rs,src/window_tests.rs,src/bench.rs}`, `apps/impress.md`, `components.md`, `Cargo.lock`
+
 ## [412] #722 — Core: the UX gap scout charter, kept in the repo (6 December 2026)
 What: `core/ux-scout-charter.md` holds the charter for the planned nightly UX gap scout, as drafted from the author's call of 25 November: its purpose, the philosophy and four tests it checks each idea against, its order of work, and how its pull requests are batched, labelled and limited.
 Where: docs/ux-scout-charter

@@ -86,26 +86,114 @@ fn the_window_opens_and_shows() {
 
 /// A result row as the results screen takes it.
 fn result(name: &str, winner: bool) -> ResultRow {
-    ResultRow { image: slint::Image::default(), name: name.into(), mean: "4.0".into(), votes: 2, winner, yours: false }
+    ResultRow {
+        image: slint::Image::default(),
+        picture: slint::Image::default(),
+        name: name.into(),
+        mean: "4.0".into(),
+        stars: 4,
+        votes: 2,
+        winner,
+        yours: false,
+    }
+}
+
+/// A table's results: `count` rows, the first `winners` of them winners.
+fn results_of(app: &App, count: usize, winners: usize) {
+    use slint::{ModelRc, VecModel};
+    let rows: Vec<ResultRow> = (0..count).map(|at| result(&format!("player {at}"), at < winners)).collect();
+    app.set_results(ModelRc::new(VecModel::from(rows)));
+    app.set_winners(winners as i32);
 }
 
 #[test]
-fn the_winner_s_picture_is_bordered_in_the_alarm_hue_and_larger() {
+fn the_plinth_stands_on_the_alarm_hue_and_a_tie_stands_up_to_three() {
     let app = window();
     // The alarm hue is the clock's: Theme.alarm, from the library's theme.
-    let (win, plain) = (app.invoke_result_border(true), app.invoke_result_border(false));
-    assert_ne!(win, plain, "a winner is bordered, the others are not");
-    assert_eq!(win, slint::Color::from_rgb_u8(0xa9, 0xff, 0x00), "the lime alarm hue");
-    assert!(app.invoke_result_picture_size(true) > app.invoke_result_picture_size(false), "larger");
-    assert!(app.get_winner_border() > 0.0);
-    // A tie: every tied winner is marked, by the same rule.
-    let rows = [result("ann", true), result("bo", true), result("cy", false)];
-    let marked: Vec<(f32, slint::Brush)> = rows
-        .iter()
-        .map(|r| (app.invoke_result_picture_size(r.winner), app.invoke_result_border(r.winner).into()))
-        .collect();
-    assert_eq!(marked[0], marked[1], "tied winners look alike");
-    assert_ne!(marked[0], marked[2]);
+    assert_eq!(app.get_base_ground(), slint::Color::from_rgb_u8(0xa9, 0xff, 0x00), "the lime alarm hue");
+    for (winners, plinths) in [(0, 1), (1, 1), (2, 2), (3, 3), (5, 3)] {
+        results_of(&app, 12, winners);
+        assert_eq!(app.get_plinths(), plinths, "{winners} winners");
+    }
+}
+
+/// A click at `x`, `y` in the window.
+fn click(app: &App, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    app.window().dispatch_event(WindowEvent::PointerMoved { position });
+    app.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    app.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    app.window().dispatch_event(WindowEvent::PointerExited);
+}
+
+/// A key pressed and let go.
+fn key(app: &App, key: slint::platform::Key) {
+    use slint::platform::WindowEvent;
+    let text: slint::SharedString = key.into();
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window().dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// A picture of the results opens over them on a click, on a row of the
+/// list or on the plinth; ← and → and the arrow keys step through every
+/// picture in rank order, the winner's too; Esc, ✕ and the scrim close it.
+#[test]
+fn a_picture_opens_on_a_click_and_steps_in_rank_order() {
+    use slint::platform::Key;
+    let app = window();
+    app.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    app.set_screen(Screen::Results);
+    app.set_hosting(true);
+    results_of(&app, 12, 1);
+    assert_eq!(app.get_opened(), -1);
+
+    // The plinth: the winner's picture, 560 px from (48, 130).
+    click(&app, 48.0 + 280.0, 130.0 + 280.0);
+    assert_eq!(app.get_opened(), 0, "the plinth opens the winner's");
+    key(&app, Key::Escape);
+    assert_eq!(app.get_opened(), -1, "Esc closes it");
+
+    // The list, at the right: its first row, the second place, is the
+    // first point down the column that opens a picture.
+    let opens = (90..800).step_by(4).map(|y| y as f32).find(|&y| {
+        click(&app, 1000.0, y);
+        let opened = app.get_opened();
+        app.invoke_close_picture();
+        opened >= 0
+    });
+    let first = opens.expect("a row of the list opens a picture");
+    click(&app, 1000.0, first + 2.0);
+    assert_eq!(app.get_opened(), 1, "the list's first row is the second place");
+    app.invoke_close_picture();
+    click(&app, 1000.0, first + 2.0 + 48.0);
+    assert_eq!(app.get_opened(), 2, "the next row, the third");
+
+    // The arrow keys and the ← and → keys step through, round the ends.
+    key(&app, Key::RightArrow);
+    assert_eq!(app.get_opened(), 3);
+    for _ in 0..4 {
+        key(&app, Key::LeftArrow);
+    }
+    assert_eq!(app.get_opened(), 11, "from the first back to the last");
+    key(&app, Key::RightArrow);
+    assert_eq!(app.get_opened(), 0, "and on to the winner's");
+    // The opened picture is 600 px, centred: → is 24 px right of it, ←
+    // 24 px left, both halfway down; the picture under them doesn't close.
+    let (left, top) = ((1280.0 - 600.0) / 2.0, 45.0 + ((755.0 - 600.0 - 36.0) / 2.0_f32).max(56.0));
+    click(&app, left + 600.0 + 24.0 + 20.0, top + 300.0);
+    assert_eq!(app.get_opened(), 1, "→ steps on");
+    click(&app, left - 24.0 - 20.0, top + 300.0);
+    assert_eq!(app.get_opened(), 0, "← steps back");
+    click(&app, left + 300.0, top + 300.0);
+    assert_eq!(app.get_opened(), 0, "a click on the picture keeps it open");
+    // ✕, at the top right.
+    click(&app, 1280.0 - 16.0 - 20.0, 45.0 + 12.0 + 14.0);
+    assert_eq!(app.get_opened(), -1, "✕ closes it");
+    // The scrim, beside the picture.
+    app.invoke_open_picture(5);
+    click(&app, 40.0, 700.0);
+    assert_eq!(app.get_opened(), -1, "a click on the scrim closes it");
 }
 
 #[test]
@@ -568,6 +656,15 @@ fn three_machines_play_two_rounds_end_to_end() {
     assert!(rows[1].yours && !rows[0].yours, "bo's own marked as bo's");
     assert!(!app.get_hosting() && !app.get_can_end(), "only the host goes on or ends");
     assert!(app.get_results_note().contains("kept in"), "{}", app.get_results_note());
+    // Plinth: ann's on the one plinth, her name beside it, the rest in the
+    // list; "that's you!" on her machine alone.
+    assert_eq!((app.get_winners(), app.get_plinths(), app.get_winner_names().as_str()), (1, 1, "ann"));
+    assert_eq!(app.get_winner_votes(), "from 2 votes");
+    assert!(!app.get_you_won());
+    assert_eq!(app.get_tally_line(), "3 AT THE TABLE · WINS: ann 1");
+    assert!(rows[0].picture.size().width > rows[0].image.size().width, "the plinth's picture is the larger");
+    window::show(&app, games[0]);
+    assert!(app.get_you_won());
     // The winner's picture kept by the others; ann's own was kept already.
     assert_eq!([kept(&dirs[0]), kept(&dirs[1]), kept(&dirs[2])], [1, 2, 2]);
     // The tally, on every machine.
@@ -871,16 +968,341 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
             assert_eq!(app.get_screen(), Screen::Results);
             fits_with_settings(&app, &format!("{toolset:?}: the results, hosting: {}", app.get_hosting()));
         }
-        let results: Vec<ResultRow> = (0..30).map(|index| result(&format!("{long} {index}"), index < 2)).collect();
-        app.set_results(ModelRc::new(VecModel::from(results)));
-        let tally: Vec<TallyRow> = (0..30)
-            .map(|index| TallyRow { name: format!("{long} {index}").into(), wins: index, you: index == 3 })
+        // A full table: 12 players, the most a round seats, one winner,
+        // then a tie of two, of three and of more; long names and a long
+        // foot and note; and a picture opened over it.
+        assert_eq!(zyme_impress::rules::MAX_PLAYERS, 12);
+        let rows: Vec<ResultRow> = (0..12)
+            .map(|index| ResultRow { yours: index == 4, ..result(&format!("{long} {index}"), index == 0) })
             .collect();
-        app.set_tally(ModelRc::new(VecModel::from(tally)));
-        app.set_results_note("The winner's picture is kept in ~/a folder with a very long name/Impress.".into());
-        fits(&app, &format!("{toolset:?}: results for thirty"));
+        app.set_results(ModelRc::new(VecModel::from(rows)));
+        app.set_winners(1);
+        app.set_winner_names(long.into());
+        app.set_you_won(true);
+        let wins: Vec<String> = (0..12).map(|index| format!("{long} {index} {index}")).collect();
+        app.set_tally_line(format!("12 AT THE TABLE · WINS: {}", wins.join(", ")).into());
+        app.set_results_note(
+            "The winning picture is kept in ~/a folder with a very long name/that runs on and on/Impress.".into(),
+        );
+        fits_with_settings(&app, &format!("{toolset:?}: results for twelve"));
+        for winners in [2, 3, 5] {
+            results_of(&app, 12, winners);
+            app.set_winner_names(format!("{long}, {long} and {long}").into());
+            fits(&app, &format!("{toolset:?}: results for twelve, {winners} tied"));
+        }
+        app.invoke_open_picture(3);
+        assert_eq!(app.get_opened(), 3);
+        fits(&app, &format!("{toolset:?}: results for twelve, a picture opened"));
+        app.invoke_close_picture();
     }
     for dir in [&one, &two] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Bright pictures for the render below, each its own hue, size and
+/// shapes, so a deal and a hand-in look like pictures.
+fn bright_pictures(folder: &std::path::Path, count: u32) {
+    fs::create_dir_all(folder).expect("input");
+    for n in 0..count {
+        let (w, h) = (640 + n * 40, 480 + (n % 3) * 80);
+        let hue = n as f32 * 0.17;
+        let pixels = image::RgbaImage::from_fn(w, h, |x, y| {
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            let ring = (((u - 0.5).hypot(v - 0.5) * 18.0 + hue * 6.0).sin() * 0.5 + 0.5) * 0.35;
+            let channel = |shift: f32| {
+                let t = ((hue + shift + u * 0.6 + v * 0.3) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                ((t * 0.65 + ring) * 255.0).min(255.0) as u8
+            };
+            image::Rgba([channel(0.0), channel(0.33), channel(0.66), 255])
+        });
+        pixels.save(folder.join(format!("picture-{n:02}.png"))).expect("picture");
+    }
+}
+
+/// Renders every screen of Impress on Qt (`QT_QPA_PLATFORM=offscreen`) to
+/// `$ZYME_IMPRESS_SHOT/NN-<screen>.png` at 1280 × 800, to lay the pages out
+/// for design work, in Original or, with `ZYME_IMPRESS_LOOK=bevel`, Tight bevel. Three machines over loopback, the host's window shot.
+/// Run alone, by hand, as the testing backend draws nothing:
+/// `ZYME_IMPRESS_SHOT=/tmp/impress QT_QPA_PLATFORM=offscreen cargo test -p zyme-impress -- --ignored --exact window_tests::every_screen_rendered`.
+#[test]
+#[ignore = "renders on Qt, by hand"]
+fn every_screen_rendered() {
+    use slint::{LogicalSize, ModelRc, VecModel};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let Ok(out) = std::env::var("ZYME_IMPRESS_SHOT") else { return };
+    let out = PathBuf::from(out);
+    fs::create_dir_all(&out).expect("out");
+    zyme_app::init("zyme-impress").expect("Qt");
+    let app = App::new().expect("window");
+    zyme_app::theme::follow_file(&app, None, |app, ground| app.global::<Theme>().set_ground(ground));
+    // `ZYME_IMPRESS_LOOK=bevel`: Tight bevel, its frame, rail and title bar,
+    // as Settings' switch puts it ([354]); Original otherwise.
+    if std::env::var("ZYME_IMPRESS_LOOK").is_ok_and(|look| look == "bevel") {
+        zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+        zyme_app::title_bar::show(&app, true);
+    }
+    app.window().set_size(LogicalSize::new(1280.0, 800.0));
+    app.show().expect("show");
+    app.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+
+    let shot = |name: &str| {
+        for _ in 0..4 {
+            slint::platform::update_timers_and_animations();
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let pixels = app.window().take_snapshot().expect("snapshot");
+        image::save_buffer(
+            out.join(format!("{name}.png")),
+            pixels.as_bytes(),
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("png");
+    };
+
+    // The name, on first run.
+    let fresh = Game::new(Some(config(&scratch("render-fresh"))));
+    window::show(&app, &fresh);
+    shot("01-name");
+    app.set_notice("A name can't be blank, nor longer than the table has room to show it in".into());
+    shot("02-name-refused");
+    app.set_notice("".into());
+
+    let (one, two, three) = (scratch("render-host"), scratch("render-bo"), scratch("render-cy"));
+    let shared = Rc::new(RefCell::new(named(&one, "ann")));
+    let mut bo = named(&two, "bo");
+    let mut cy = named(&three, "cy");
+    window::wire(&app, &shared);
+
+    // The opening: nothing heard, rounds heard, a join refused.
+    window::show(&app, &shared.borrow());
+    shot("03-opening");
+    let rounds: Vec<RoundRow> = [("dana", 3, true), ("eli", 7, true), ("the studio", 12, false)]
+        .into_iter()
+        .map(|(host, players, open)| RoundRow {
+            host: host.into(),
+            players,
+            open,
+            address: "192.168.1.20:47277".into(),
+        })
+        .collect();
+    app.set_rounds(ModelRc::new(VecModel::from(rounds)));
+    shot("04-opening-rounds-heard");
+    app.set_notice("Nobody answered at 192.168.1.20:47277: is a round hosted there, on this network?".into());
+    shot("05-opening-notice");
+    app.set_notice("".into());
+    app.set_settings_open(true);
+    shot("06-settings");
+    app.set_settings_open(false);
+
+    // The lobby: the host's, short of pictures, then with them; the joiner's.
+    {
+        let mut ann = shared.borrow_mut();
+        let long = Duration::from_secs(600);
+        host_for(&mut ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+        until(&mut [&mut ann], "the host seated", |g| g[0].seated.is_some());
+        let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
+        bo.join_address(&address.to_string());
+        cy.join_address(&address.to_string());
+        until(&mut [&mut ann, &mut bo, &mut cy], "all seated", |g| {
+            g.iter().all(|game| game.seated.as_ref().is_some_and(|s| s.view.players.len() == 3))
+        });
+        ann.count_pictures();
+    }
+    window::show(&app, &shared.borrow());
+    shot("07-lobby-host-short-of-pictures");
+    bright_pictures(&one.join("Zyme"), 12);
+    shared.borrow_mut().count_pictures();
+    window::show(&app, &shared.borrow());
+    shot("08-lobby-host");
+    window::show(&app, &bo);
+    shot("09-lobby-joiner");
+
+    // A round in each toolset: dealt, then three pictures placed.
+    let mut rows: Vec<ResultRow> = Vec::new();
+    for (round, (toolset, slug)) in
+        (1u32..).zip([(Toolset::Full, "full"), (Toolset::Promise, "promise"), (Toolset::Minimal, "minimal")])
+    {
+        {
+            let mut ann = shared.borrow_mut();
+            ann.set_toolset(toolset);
+            ann.start();
+            until(&mut [&mut ann, &mut bo, &mut cy], "the round dealt", |g| {
+                g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+            });
+            ann.take_fresh();
+        }
+        window::show(&app, &shared.borrow());
+        // The canvas fits itself when its view's size changes (a window
+        // manager's resize, in a session): a nudge of the window does it.
+        for width in [1281.0, 1280.0] {
+            app.window().set_size(LogicalSize::new(width, 800.0));
+            let _ = app.window().take_snapshot();
+            slint::platform::update_timers_and_animations();
+        }
+        window::show_canvas(&app, &mut shared.borrow_mut());
+        shot(&format!("{}-building-{slug}-dealt", 10 + (round - 1) * 2));
+        {
+            let mut ann = shared.borrow_mut();
+            for at in [0, 2, 4] {
+                ann.place(at);
+            }
+        }
+        window::show(&app, &shared.borrow());
+        // The canvas fits itself when its view's size changes (a window
+        // manager's resize, in a session): a nudge of the window does it.
+        for width in [1281.0, 1280.0] {
+            app.window().set_size(LogicalSize::new(width, 800.0));
+            let _ = app.window().take_snapshot();
+            slint::platform::update_timers_and_animations();
+        }
+        window::show_canvas(&app, &mut shared.borrow_mut());
+        shot(&format!("{}-building-{slug}-placed", 11 + (round - 1) * 2));
+        {
+            let mut ann = shared.borrow_mut();
+            ann.done();
+        }
+        window::show(&app, &shared.borrow());
+        if round == 1 {
+            shot("16-building-handed-in");
+        }
+        for (at, game) in [&mut bo, &mut cy].into_iter().enumerate() {
+            game.place(at + 1);
+            game.done();
+        }
+        // The showing: shot on the host's screen, its own and another's,
+        // before and after the stars.
+        let mut picture = 0;
+        let mut shown_kinds: Vec<&str> = Vec::new();
+        loop {
+            {
+                let mut ann = shared.borrow_mut();
+                until(&mut [&mut ann, &mut bo, &mut cy], "the same picture everywhere", |g| {
+                    g.iter().all(|game| {
+                        game.screen() == game::Screen::Showing
+                            && on_show(game).is_some_and(|(r, p, _)| r == round && p == picture)
+                    })
+                });
+                ann.take_shown_fresh();
+            }
+            window::show(&app, &shared.borrow());
+            window::show_shown_picture(&app, &shared.borrow());
+            let yours = shared.borrow().shown.as_ref().is_some_and(|s| s.yours);
+            // The first of each kind, named the same whatever the order.
+            let kind = if yours { "19-showing-yours" } else { "17-showing-to-rate" };
+            if round == 1 && !shown_kinds.contains(&kind) {
+                shown_kinds.push(kind);
+                shot(kind);
+            }
+            // Round 1, one clear winner: ann's picture 5 stars from each,
+            // bo's 3, cy's 2. Round 2, a tie: ann's and bo's 4, cy's 2.
+            {
+                let mut games = [&mut *shared.borrow_mut(), &mut bo, &mut cy];
+                let maker =
+                    games.iter().position(|game| game.shown.as_ref().is_some_and(|s| s.yours)).expect("a maker");
+                let stars = if round == 2 { [4, 4, 2] } else { [5, 3, 2] }[maker];
+                for game in &mut games {
+                    if game.can_rate() {
+                        game.rate(stars);
+                    }
+                }
+            }
+            window::show(&app, &shared.borrow());
+            if round == 1 && !yours && !shown_kinds.contains(&"18-showing-rated") {
+                shown_kinds.push("18-showing-rated");
+                shot("18-showing-rated");
+            }
+            picture += 1;
+            if picture == shared.borrow().shown.as_ref().expect("on show").of {
+                break;
+            }
+        }
+        {
+            let mut ann = shared.borrow_mut();
+            until(&mut [&mut ann, &mut bo, &mut cy], "the results", |g| {
+                g.iter().all(|game| {
+                    game.screen() == game::Screen::Results
+                        && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+                })
+            });
+        }
+        if round == 1 {
+            window::show(&app, &shared.borrow());
+            shot("20-results-host");
+            window::show(&app, &bo);
+            shot("21-results-joiner");
+            window::show(&app, &shared.borrow());
+            rows = app.get_results().iter().collect();
+            app.invoke_open_picture(1);
+            shot("22-results-picture-opened");
+            app.invoke_close_picture();
+        }
+        if round == 2 {
+            window::show(&app, &shared.borrow());
+            shot("23-results-tie-host");
+            window::show(&app, &bo);
+            shot("24-results-tie-joiner");
+        }
+        let mut ann = shared.borrow_mut();
+        ann.end_game();
+        until(&mut [&mut ann, &mut bo, &mut cy], "back in the lobby", |g| {
+            g.iter().all(|game| game.screen() == game::Screen::Lobby)
+        });
+    }
+    window::show(&app, &shared.borrow());
+    shot("25-lobby-after-rounds");
+
+    // A full table's results, 12 at it (the round's three pictures over
+    // again): one winner, then three tied; at 1280 × 800 and at the
+    // window's least size, with a picture opened.
+    let names = ["ann", "bo", "cy", "dana", "eli", "fern", "gus", "hal", "ivo", "jun", "kit", "lou"];
+    let table = |winners: usize| -> Vec<ResultRow> {
+        (0..12)
+            .map(|at| {
+                let from = &rows[at % rows.len()];
+                let mean = 4.8 - at as f32 * 0.3;
+                let mean = if at < winners { 4.8 } else { mean };
+                ResultRow {
+                    name: names[at].into(),
+                    mean: format!("{mean:.1}").into(),
+                    stars: mean.round() as i32,
+                    votes: 11,
+                    winner: at < winners,
+                    yours: at == 0,
+                    ..from.clone()
+                }
+            })
+            .collect()
+    };
+    app.set_screen(Screen::Results);
+    app.set_results(ModelRc::new(VecModel::from(table(1))));
+    app.set_winners(1);
+    app.set_winner_names("ann".into());
+    app.set_winner_votes("from 11 votes".into());
+    app.set_you_won(true);
+    app.set_tally_line("12 AT THE TABLE · WINS: ann 2, bo 1".into());
+    shot("26-results-twelve");
+    app.set_results(ModelRc::new(VecModel::from(table(3))));
+    app.set_winners(3);
+    app.set_winner_names("ann, bo and cy".into());
+    app.set_winner_votes("each from 11 votes".into());
+    shot("27-results-twelve-tie-of-three");
+    app.set_results(ModelRc::new(VecModel::from(table(1))));
+    app.set_winners(1);
+    app.set_winner_names("ann".into());
+    app.set_winner_votes("from 11 votes".into());
+    let least = zyme_app::testing::minimum_size(&app);
+    app.window().set_size(least);
+    shot("28-results-twelve-minimum");
+    app.invoke_open_picture(4);
+    shot("29-results-twelve-opened-minimum");
+    app.invoke_close_picture();
+    app.window().set_size(LogicalSize::new(1280.0, 800.0));
+    for dir in [&one, &two, &three] {
         let _ = fs::remove_dir_all(dir);
     }
 }
