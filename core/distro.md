@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux
 connects: [shell, design-system, file-format, recursion-server]
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Distro
@@ -37,6 +37,12 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 - **Recommends are installed** (`--apt-recommends true`), as on a netinst install. *Without them the live user, D-Bus and logind silently go missing. They cost ~30 MB.*
 - **No `aspell` in the image** (`config/archives/no-aspell.pref.chroot`). *Rootless podman can't make device nodes, so the chroot's `/dev/null` is a plain file; `aspell-autobuildhash` (pulled in by mousepad's spell checker, [124]) reads it as its config and fails the build.* mousepad left in [262]; the pin stays, costing nothing, so nothing else that pulls in enchant brings the failure back.
 - **Boot menus time out after 3 s.** The stock GRUB (UEFI) and isolinux (BIOS) templates live in `build/live/config/bootloaders/`. *Old studio hardware may only boot BIOS, so both are kept.* The arm64 ISO boots UEFI only (GRUB): arm64 machines have no BIOS.
+- **The boot splash is the start-up animation** ([492], #880). `zyme-splash` (`build/meta/zyme-splash/`, a dependency of `zyme-desktop`) is a Plymouth theme on the script plugin (trixie's `plymouth` 24.004): the mark wobbles in, "ZymeOS" fades in beside it, and the finished logo holds, light grey on the desktop's ground (`#1a1a1a`), until the session draws. Seen booting the live ISO in the VM on 6 December 2026. *Plymouth because it runs from the initramfs, before anything else can draw, and the script plugin because its other plugins loop a throbber; this one plays once and holds.*
+  - **Size:** centred on the finished logo, a seventh of the screen's width (the desktop's default logo is an eighth, `crates/zyme-shell/ui/wallpaper.slint`), so the hand-over reads as a settle rather than a near miss; never larger than rendered (875 px). The pictures come at full, half and quarter size and the theme draws the smallest at least as wide as it needs, so nothing is shrunk by more than half on screen (the wallpaper logo's rule). Plymouth counts in physical pixels, as the wallpaper's share does.
+  - **Pictures:** `build/gen-splash <frames>` (Pillow) makes them from the author's 960 × 540 frames, which stay out of git: 152 frames of the mark cropped to the 256 px box it moves in, the finished wordmark once (in the frames it is that picture at one opacity per frame, so the theme fades it from a table the script writes into `zyme.script`), and nothing of the identical hold frames. One grey under the alpha; 4 MB for all three sizes, all of it in the initramfs. The frames were rendered at 60 a second (`global.fps`), 2.8 s from the first frame to the finished logo; Plymouth refreshes 50 times a second, so one frame in six is skipped.
+  - **Turned on:** `splash` on the live boot line (`build/live/auto/config`) and, on an installed system, through `/etc/default/grub.d/zyme-splash.cfg` (unless Calamares' grubcfg put it there already); the package's postinst makes the theme Plymouth's default (`plymouth-set-default-theme`, which writes `/etc/plymouth/plymouthd.conf`) and rebuilds the initramfs. A drop-in makes `plymouth-quit` keep the splash on screen (`--retain-splash`) until Wayfire takes the display on tty1, so no console text shows between them.
+  - **Questions during the boot** (a passphrase GRUB didn't take, a disk check) show under the logo (`plymouth-label` draws the text), so a boot never waits on something nobody can see. A boot quicker than the animation jumps to the finished logo as Plymouth quits.
+  - **Not yet:** the splash doesn't follow the person's logo size or a light ground (Settings ▸ Background), which only the session knows.
 - **No password SSH on the live system** (live-config's default). Test through the console.
 - **The Rust toolchain is pinned** in `rust-toolchain.toml` to the host's version, so native and container builds use the same compiler.
 - **The preview VM is QEMU/KVM** (`vm/zvm`): UEFI, virtio, virgl graphics, host port 2222 → guest SSH, and the repo shared over 9p at `/mnt/zyme`. *Already on the host, scriptable, and has virgl.*

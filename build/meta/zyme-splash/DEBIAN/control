@@ -1,0 +1,13 @@
+Package: zyme-splash
+Version: 0.1.0
+Architecture: all
+Section: misc
+Priority: optional
+Maintainer: stewrat
+Depends: plymouth, plymouth-label, initramfs-tools
+Description: Zyme OS boot splash
+ The Zyme OS start-up animation as the Plymouth theme: the mark wobbles in,
+ "ZymeOS" fades in beside it, and the finished logo holds, centred on the
+ desktop's dark ground, until the session draws. It sizes itself to a
+ seventh of the screen's width from pictures at three sizes, so it is never
+ blurred. Turns on "splash" on the installed system's GRUB command line.

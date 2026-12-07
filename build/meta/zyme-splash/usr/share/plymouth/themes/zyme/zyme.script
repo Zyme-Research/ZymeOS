@@ -1,0 +1,194 @@
+# Zyme OS's boot splash ([492], core/distro.md "The boot splash"): the
+# author's start-up animation, played once and held until the boot is done.
+# The mark wobbles in, "ZymeOS" fades in beside it, and the finished logo
+# stays, centred, light grey on the desktop's ground (#1a1a1a).
+#
+# Size: the finished logo is a seventh of the screen's width, a little larger
+# than the desktop's default logo (an eighth, crates/zyme-shell/ui/
+# wallpaper.slint), so the hand-over reads as a settle, not a near miss. It is
+# never drawn larger than rendered. The pictures come at three sizes
+# (build/gen-splash); the smallest at least as wide as needed is drawn, so
+# nothing is shrunk by more than half on screen.
+
+# BEGIN gen-splash (build/gen-splash writes this block; don't edit it by hand)
+global.frame_width = 960;
+global.frame_height = 540;
+global.logo_x0 = 38; global.logo_y0 = 155; global.logo_x1 = 913; global.logo_y1 = 384;
+global.mark_x = 36; global.mark_y = 148;
+global.mark_w = 256; global.mark_h = 256;
+global.word_x = 324; global.word_y = 204;
+global.word_w = 592; global.word_h = 172;
+global.mark_frames = 152;
+global.word_start = 114;
+global.word_frames = 56;
+global.fade[0] = 0.004;
+global.fade[1] = 0.008;
+global.fade[2] = 0.012;
+global.fade[3] = 0.020;
+global.fade[4] = 0.031;
+global.fade[5] = 0.040;
+global.fade[6] = 0.051;
+global.fade[7] = 0.066;
+global.fade[8] = 0.079;
+global.fade[9] = 0.094;
+global.fade[10] = 0.110;
+global.fade[11] = 0.129;
+global.fade[12] = 0.146;
+global.fade[13] = 0.165;
+global.fade[14] = 0.188;
+global.fade[15] = 0.208;
+global.fade[16] = 0.230;
+global.fade[17] = 0.251;
+global.fade[18] = 0.274;
+global.fade[19] = 0.298;
+global.fade[20] = 0.322;
+global.fade[21] = 0.348;
+global.fade[22] = 0.372;
+global.fade[23] = 0.396;
+global.fade[24] = 0.423;
+global.fade[25] = 0.447;
+global.fade[26] = 0.474;
+global.fade[27] = 0.501;
+global.fade[28] = 0.525;
+global.fade[29] = 0.552;
+global.fade[30] = 0.576;
+global.fade[31] = 0.603;
+global.fade[32] = 0.627;
+global.fade[33] = 0.654;
+global.fade[34] = 0.678;
+global.fade[35] = 0.701;
+global.fade[36] = 0.725;
+global.fade[37] = 0.748;
+global.fade[38] = 0.771;
+global.fade[39] = 0.792;
+global.fade[40] = 0.814;
+global.fade[41] = 0.834;
+global.fade[42] = 0.854;
+global.fade[43] = 0.871;
+global.fade[44] = 0.889;
+global.fade[45] = 0.905;
+global.fade[46] = 0.921;
+global.fade[47] = 0.934;
+global.fade[48] = 0.948;
+global.fade[49] = 0.960;
+global.fade[50] = 0.969;
+global.fade[51] = 0.979;
+global.fade[52] = 0.987;
+global.fade[53] = 0.992;
+global.fade[54] = 0.999;
+global.fade[55] = 1.000;
+# END gen-splash
+
+# The rate the frames were rendered at (60 a second). Plymouth calls refresh
+# 50 times a second, so one frame in six is skipped; the timing stays true.
+global.fps = 60;
+global.ticks = 0;
+global.shown = -1;
+
+Window.SetBackgroundTopColor(0.102, 0.102, 0.102);
+Window.SetBackgroundBottomColor(0.102, 0.102, 0.102);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+logo_w = global.logo_x1 - global.logo_x0;
+
+# The scale from the rendered frames to the screen, and the set to draw from.
+global.scale = Math.Min(screen_w / 7 / logo_w, 1);
+global.set = 4;
+if (global.scale > 0.25) global.set = 2;
+if (global.scale > 0.5) global.set = 1;
+
+# The finished logo's centre on the screen's.
+centre_x = (global.logo_x0 + global.logo_x1) / 2;
+centre_y = (global.logo_y0 + global.logo_y1) / 2;
+mark_left = Math.Int(screen_w / 2 + (global.mark_x - centre_x) * global.scale);
+mark_top = Math.Int(screen_h / 2 + (global.mark_y - centre_y) * global.scale);
+word_left = Math.Int(screen_w / 2 + (global.word_x - centre_x) * global.scale);
+word_top = Math.Int(screen_h / 2 + (global.word_y - centre_y) * global.scale);
+mark_size_w = Math.Int(global.mark_w * global.scale + 0.5);
+mark_size_h = Math.Int(global.mark_h * global.scale + 0.5);
+
+# Every frame scaled once, up front, so the refresh only swaps pictures.
+i = 0;
+while (i < global.mark_frames) {
+  global.marks[i] = Image("mark-" + global.set + "-" + i + ".png").Scale(mark_size_w, mark_size_h);
+  i++;
+}
+word = Image("word-" + global.set + ".png").Scale(Math.Int(global.word_w * global.scale + 0.5), Math.Int(global.word_h * global.scale + 0.5));
+
+global.mark = Sprite();
+global.mark.SetPosition(mark_left, mark_top, 1);
+global.word = Sprite(word);
+global.word.SetPosition(word_left, word_top, 1);
+global.word.SetOpacity(0);
+
+global.prompt_y = Math.Int(screen_h / 2 + (global.logo_y1 - centre_y) * global.scale + screen_h / 12);
+
+# Frame n of the animation: the mark's picture (the last once it has stopped)
+# and the wordmark's opacity (0 before it starts, 1 once it has finished).
+fun show(n) {
+  m = Math.Min(n, global.mark_frames - 1);
+  global.mark.SetImage(global.marks[m]);
+  f = n - global.word_start;
+  if (f < 0) global.word.SetOpacity(0);
+  else if (f >= global.word_frames) global.word.SetOpacity(1);
+  else global.word.SetOpacity(global.fade[f]);
+  global.shown = n;
+}
+
+fun refresh() {
+  n = Math.Int(global.ticks * global.fps / 50);
+  global.ticks++;
+  if (n != global.shown && global.shown < global.word_start + global.word_frames) show(n);
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Quitting (the splash is kept on screen until the session draws, see
+# plymouth-quit's drop-in): show the finished logo, so a boot quicker than the
+# animation doesn't leave half a frame behind.
+fun quit() {
+  show(global.word_start + global.word_frames);
+}
+Plymouth.SetQuitFunction(quit);
+
+# A passphrase or a question asked during the boot (an encrypted disk GRUB
+# didn't unlock, a manual mount): the prompt and a bullet per character under
+# the logo. Without this the boot would wait on a question nobody can see.
+fun text_sprite(text, y) {
+  sprite = Sprite(Image.Text(text, 0.878, 0.878, 0.878));
+  sprite.SetPosition(Math.Int(Window.GetWidth() / 2 - sprite.GetImage().GetWidth() / 2), y, 2);
+  return sprite;
+}
+
+fun ask(prompt, answer) {
+  global.prompt = text_sprite(prompt, global.prompt_y);
+  global.answer = text_sprite(answer, global.prompt_y + global.prompt.GetImage().GetHeight() + 8);
+}
+
+fun password(prompt, bullets) {
+  dots = "";
+  i = 0;
+  while (i < bullets) {
+    dots = dots + "•";
+    i++;
+  }
+  ask(prompt, dots);
+}
+Plymouth.SetDisplayPasswordFunction(password);
+
+fun question(prompt, entry) {
+  ask(prompt, entry);
+}
+Plymouth.SetDisplayQuestionFunction(question);
+
+fun normal() {
+  global.prompt = NULL;
+  global.answer = NULL;
+}
+Plymouth.SetDisplayNormalFunction(normal);
+
+# Messages (a disk being checked) under the logo, one at a time.
+fun message(text) {
+  global.note = text_sprite(text, global.prompt_y);
+}
+Plymouth.SetMessageFunction(message);

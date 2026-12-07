@@ -1,10 +1,10 @@
 Package: zyme-desktop
-Version: 0.21.0
+Version: 0.22.0
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brushes, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brushes, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, zyme-splash, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
 Description: Zyme OS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
  Settings, Terminal (Zyme's own, on alacritty_terminal), Write, Zyme's text
@@ -21,6 +21,7 @@ Description: Zyme OS desktop (metapackage)
  shipped); Upscaler, which makes pictures 2× or 4× bigger on the CPU
  with its small model shipped; and
  zyme-onnxruntime, the ONNX Runtime library the suite's heavier models share;
+ zyme-splash, the start-up animation as the boot splash;
  systemd-timesyncd, which sets the clock from the network, and printing and
  scanning: CUPS and SANE with driverless support for modern USB and network
  printers and scanners (ipp-usb, sane-airscan).

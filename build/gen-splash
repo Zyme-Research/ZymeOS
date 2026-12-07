@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""gen-splash: make the boot splash's pictures from the author's frames ([492]).
+
+    build/gen-splash <frames-folder>
+
+Python 3 with Pillow. Input: the start-up animation rendered as numbered
+960 x 540 RGBA PNGs (zymeOS_desktop_image0080.png ... 0280.png), light grey
+on transparent: the mark wobbles in on its own, then "ZymeOS" fades in
+beside it, then the finished logo holds. The frames themselves stay out of
+git (31 MB); what this writes is in build/meta/zyme-splash.
+
+Output, in usr/share/plymouth/themes/zyme/:
+
+  - mark-<k>-<n>.png: the mark, frame n (0 = the first frame with anything
+    in it, the last = the last frame the mark moves in), cropped to the box
+    the mark ever reaches, at three sizes k: 1 (as rendered), 2 (half) and
+    4 (a quarter), Lanczos. The theme draws the smallest that is at least
+    as wide as it needs, so a picture is never shrunk by more than half on
+    screen, which breaks thin strokes (the desktop logo's rule,
+    crates/zyme-shell/ui/wallpaper.slint).
+  - word-<k>.png: the wordmark, finished, at the same sizes. In the frames
+    it is the finished wordmark at one opacity per frame, so one picture
+    and those opacities replace its 56 frames.
+  - zyme.script: the generated block between its BEGIN/END lines (the crops'
+    places, the finished logo's box, the frame counts and the wordmark's
+    opacity per frame) is rewritten; the rest is hand-written.
+
+The frames after both have stopped (identical pixel for pixel) are dropped:
+the theme holds the last one until the boot is done.
+"""
+
+import pathlib
+import re
+import statistics
+import sys
+
+from PIL import Image, ImageChops
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+THEME = ROOT / "build/meta/zyme-splash/usr/share/plymouth/themes/zyme"
+SIZES = (1, 2, 4)
+# The mark stays left of this column and the wordmark right of it.
+SPLIT = 310
+# The art's grey, the desktop logo's (crates/zyme-shell/ui/assets/desktop-logo.png).
+INK = 224
+
+
+def union(boxes):
+    boxes = [b for b in boxes if b]
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def outward(box, step=4):
+    """The box grown to multiples of `step`, so every size's crop lands on whole pixels."""
+    x0, y0, x1, y1 = box
+    return (x0 // step * step, y0 // step * step, -(-x1 // step) * step, -(-y1 // step) * step)
+
+
+def save_sizes(picture, name):
+    # The art is one grey; the frames' clear pixels carry stray colour
+    # (1, 1, 1, 0) that costs bytes. One grey under the alpha draws the same.
+    grey = Image.new("L", picture.size, INK)
+    picture = Image.merge("RGBA", (grey, grey, grey, picture.getchannel("A")))
+    for k in SIZES:
+        out = picture if k == 1 else picture.resize((picture.width // k, picture.height // k), Image.LANCZOS)
+        out.save(THEME / f"{name.format(k=k)}.png", optimize=True)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    frames = [Image.open(f).convert("RGBA") for f in sorted(pathlib.Path(sys.argv[1]).glob("*.png"))]
+    width, height = frames[-1].size
+    mark_half = (0, 0, SPLIT, height)
+    word_half = (SPLIT, 0, width, height)
+    final = frames[-1]
+
+    first = next(i for i, f in enumerate(frames) if f.getbbox())
+    moved = [i for i, f in enumerate(frames) if ImageChops.difference(f.crop(mark_half), final.crop(mark_half)).getbbox()]
+    mark_last = max(moved) + 1
+    shown = [i for i, f in enumerate(frames) if f.crop(word_half).getchannel("A").getbbox()]
+    faded = [i for i, f in enumerate(frames) if ImageChops.difference(f.crop(word_half), final.crop(word_half)).getbbox()]
+    word_first, word_last = min(shown), max(faded) + 1
+
+    mark_box = outward(union(f.crop(mark_half).getchannel("A").getbbox() for f in frames[first:]))
+    inner = union(f.crop(word_half).getchannel("A").getbbox() for f in frames[first:])
+    word_box = outward((inner[0] + SPLIT, inner[1], inner[2] + SPLIT, inner[3]))
+    logo = final.getchannel("A").getbbox()
+
+    THEME.mkdir(parents=True, exist_ok=True)
+    for old in THEME.glob("*.png"):
+        old.unlink()
+    for n, frame in enumerate(frames[first:mark_last]):
+        save_sizes(frame.crop(mark_box), f"mark-{{k}}-{n}")
+    save_sizes(final.crop(word_box), "word-{k}")
+
+    # The wordmark's opacity in each frame: its alpha over the finished one's,
+    # where the finished one is nearly solid (the edges' rounding would skew it).
+    solid = [i for i, a in enumerate(final.crop(word_box).getchannel("A").tobytes()) if a > 200]
+    fades = []
+    for frame in frames[word_first:word_last]:
+        alpha = list(frame.crop(word_box).getchannel("A").tobytes())
+        done = list(final.crop(word_box).getchannel("A").tobytes())
+        fades.append(min(1.0, statistics.mean(alpha[i] / done[i] for i in solid)))
+    fades[-1] = 1.0
+
+    lines = [
+        "# BEGIN gen-splash (build/gen-splash writes this block; don't edit it by hand)",
+        f"global.frame_width = {width};",
+        f"global.frame_height = {height};",
+        f"global.logo_x0 = {logo[0]}; global.logo_y0 = {logo[1]}; global.logo_x1 = {logo[2]}; global.logo_y1 = {logo[3]};",
+        f"global.mark_x = {mark_box[0]}; global.mark_y = {mark_box[1]};",
+        f"global.mark_w = {mark_box[2] - mark_box[0]}; global.mark_h = {mark_box[3] - mark_box[1]};",
+        f"global.word_x = {word_box[0]}; global.word_y = {word_box[1]};",
+        f"global.word_w = {word_box[2] - word_box[0]}; global.word_h = {word_box[3] - word_box[1]};",
+        f"global.mark_frames = {mark_last - first};",
+        f"global.word_start = {word_first - first};",
+        f"global.word_frames = {word_last - word_first};",
+    ]
+    lines += [f"global.fade[{i}] = {f:.3f};" for i, f in enumerate(fades)]
+    lines.append("# END gen-splash")
+    script = THEME / "zyme.script"
+    text = script.read_text()
+    text = re.sub(r"# BEGIN gen-splash.*?# END gen-splash", lambda _: "\n".join(lines), text, flags=re.S)
+    script.write_text(text)
+    print(
+        f"{mark_last - first} mark frames {mark_box}, wordmark {word_box} fading over frames "
+        f"{word_first - first}-{word_last - first - 1}, logo {logo}"
+    )
+
+
+if __name__ == "__main__":
+    main()

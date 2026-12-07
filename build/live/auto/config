@@ -27,5 +27,5 @@ lb config noauto \
   --iso-volume "ZYME OS" \
   --iso-application "Zyme OS" \
   --iso-publisher "Zyme" \
-  --bootappend-live "boot=live components username=user hostname=zyme quiet" \
+  --bootappend-live "boot=live components username=user hostname=zyme quiet splash" \
   "${@}"

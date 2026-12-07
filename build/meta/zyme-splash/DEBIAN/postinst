@@ -1,0 +1,20 @@
+#!/bin/sh
+# Make Zyme's theme Plymouth's default and put it in the initramfs, which is
+# where the splash runs from; on an installed system, put "splash" on the
+# boot line (/etc/default/grub.d/zyme-splash.cfg). In the live-build chroot
+# there's no grub.cfg yet: the ISO's boot line comes from build/live/auto/config.
+set -e
+
+case "$1" in
+  configure)
+    plymouth-set-default-theme zyme
+    if [ -e /etc/initramfs-tools/initramfs.conf ]; then
+      update-initramfs -u -k all
+    fi
+    if [ -e /boot/grub/grub.cfg ] && command -v update-grub >/dev/null 2>&1; then
+      update-grub || true
+    fi
+    ;;
+esac
+
+exit 0

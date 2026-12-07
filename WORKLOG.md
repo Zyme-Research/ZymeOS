@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [492] #880 — Boot splash: the Zyme OS start-up animation in Plymouth (6 December 2026)
+What: New `zyme-splash` 0.1.0 (a dependency of `zyme-desktop` 0.22.0) plays the author's start-up animation as the Plymouth boot splash, on the live ISO and installed systems: the mark wobbles in, "ZymeOS" fades in, and the logo holds, centred at a seventh of the screen's width on `#1a1a1a`, until Wayfire draws.
+Where: feature/492-boot-splash
+Choices:
+- Script plugin: the only Plymouth plugin that plays a sequence once and holds it (the others loop a throbber). The wordmark is one picture faded from a per-frame opacity table, since in the frames it is the finished wordmark at one opacity each; the mark is 152 frames cropped to its 256 px box; the identical hold frames are dropped. 4 MB for all three sizes, from `build/gen-splash`; the 31 MB of source frames stay out of git.
+- A seventh of the width, against the desktop logo's default eighth, and never above the 875 px it was rendered at; full, half and quarter sets with the smallest at least as wide drawn, so nothing shrinks by more than half (the wallpaper logo's rule).
+- `plymouth quit --retain-splash` (a drop-in on `plymouth-quit.service`) keeps the logo up until Wayfire takes tty1's display; quitting early jumps to the finished logo; passphrase, question and message prompts draw under the logo so a boot never waits unseen.
+- `splash` on the live line in `build/live/auto/config`; installed systems through `/etc/default/grub.d/zyme-splash.cfg`, which adds it only when Calamares' grubcfg hasn't. The postinst sets the theme with `plymouth-set-default-theme` (Debian's way; it edits `/etc/plymouth/plymouthd.conf`) and rebuilds the initramfs.
+- Rendered at 60 frames a second (`global.fps` in `zyme.script`): 2.8 s to the finished logo. Plymouth refreshes at 50 Hz, so a frame in six is skipped rather than slowing it down. It doesn't follow Settings' logo size or a light ground yet.
+Files: `build/gen-splash`, `build/meta/zyme-splash/{DEBIAN/{control,conffiles,postinst,postrm},etc/default/grub.d/zyme-splash.cfg,usr/lib/systemd/system/plymouth-quit.service.d/zyme-splash.conf,usr/share/plymouth/themes/zyme/}`, `build/meta/zyme-desktop/DEBIAN/control`, `build/live/auto/config`, `core/distro.md`, `components.md`
+
 ## [491] #869 — Fastfetch: the Zyme OS mark as its logo, in zyme-tools (6 December 2026)
 What: `zyme-tools` 0.2.0 depends on `fastfetch` and ships the Zyme OS mark as a 36 × 17 half-block logo (`/usr/share/zyme/fastfetch/logo.txt`) with a system config pointing fastfetch at it (`/etc/xdg/fastfetch/config.jsonc`). Run on demand; the person's own config still wins.
 Where: fix/491-fastfetch-logo

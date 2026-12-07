@@ -1,0 +1,19 @@
+#!/bin/sh
+# Hand Plymouth back its own default theme, and the boot line its own.
+set -e
+
+case "$1" in
+  remove|purge)
+    if command -v plymouth-set-default-theme >/dev/null 2>&1 && [ "$(plymouth-set-default-theme)" = zyme ]; then
+      plymouth-set-default-theme --reset
+      if [ -e /etc/initramfs-tools/initramfs.conf ]; then
+        update-initramfs -u -k all
+      fi
+    fi
+    if [ -e /boot/grub/grub.cfg ] && command -v update-grub >/dev/null 2>&1; then
+      update-grub || true
+    fi
+    ;;
+esac
+
+exit 0
