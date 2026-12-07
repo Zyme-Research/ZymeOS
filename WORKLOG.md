@@ -10,6 +10,22 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [386] #673 — Settings: the first change to window opacity or blur drops the title bar of apps already open (6 December 2026)
+What: A third look, now in a booted live session, recorded and not fixed. The first opacity change and the first Blur toggle kept every open window's bar, with OWN TITLE BARS off and on. The one drop seen: windows opened with the switch off and still open after it went on lose Wayfire's bar at their next maximise or snap, and are left with none. Findings in `core/title-bar.md` §4; #673 closed with them by the author's ruling.
+Where: fix/386-title-bar-first-opacity
+Choices:
+- Reproduced in `zvm live`'s machine rather than headless: the 20261206 ISO, headless with GL plus a QMP socket, a throwaway SSH key copied in from tty2 over 9p, screenshots by `grim`, clicks through the `usb-tablet`; a fresh boot for each of four runs, so each change really was the session's first.
+- Drove the changes both ways: written into `settings.json` as Settings writes them, and from Settings' own WINDOWS slider and WINDOWS BLUR switch.
+- Changed no code: the bug as reported didn't happen, and the drop that did (Wayfire's `ignore_views` meeting a window drawing no bar of its own, at a tile change) has no simple fix. Making open windows take their own bar live flips Qt's frameless flag on a shown window and undoes "a window keeps the bar it opened with" (§2, decided). Wayfire's matcher can't tell the two kinds of window apart. Both are left for the author.
+- Rewrote the piece file's §4 item in place, keeping the earlier headless findings in short, and noted that Wayfire's bar on a Zyme app is faintly see-through at any opacity.
+Files: `core/title-bar.md`
+
+## [422] #743 — Deck: what "finished" means for 1.0 (6 December 2026)
+What: Closed by the author's ruling: Deck is done for 1.0. Everything it flagged had landed (the cards #572–#576, Deeper #577, Foundry #633–#635, and the fourteen gap issues of 28 November); anything further is ordinary issues.
+Where: closed-no-action
+Choices: none
+Files: none
+
 ## [501] #882 — Branding: os-release and /etc/issue name the system Zyme OS, not Debian (6 December 2026)
 What: New `zyme-branding` 0.1.0 (a dependency of `zyme-desktop` 0.23.0) ships Zyme's `/usr/lib/os-release`, `/etc/issue` and `/etc/issue.net`, Debian's diverted beside them, so fastfetch ("OS: Zyme OS x86_64"), `lsb_release` and the consoles say Zyme OS. GRUB keeps Debian's name.
 Where: fix/501-os-release
