@@ -10,6 +10,14 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [412] #722 — Core: the UX gap scout charter, kept in the repo (6 December 2026)
+What: `core/ux-scout-charter.md` holds the charter for the planned nightly UX gap scout, as drafted from the author's call of 25 November: its purpose, the philosophy and four tests it checks each idea against, its order of work, and how its pull requests are batched, labelled and limited.
+Where: docs/ux-scout-charter
+Choices:
+- Copied word for word; only the repo's front matter added (`status: draft`) and the source files written as code paths.
+- Kept the PR of 25 November (#721), rebased onto master, rather than a new `fix/412-…` branch.
+Files: `core/ux-scout-charter.md`
+
 ## [386] #673 — Settings: the first change to window opacity or blur drops the title bar of apps already open (6 December 2026)
 What: A third look, now in a booted live session, recorded and not fixed. The first opacity change and the first Blur toggle kept every open window's bar, with OWN TITLE BARS off and on. The one drop seen: windows opened with the switch off and still open after it went on lose Wayfire's bar at their next maximise or snap, and are left with none. Findings in `core/title-bar.md` §4; #673 closed with them by the author's ruling.
 Where: fix/386-title-bar-first-opacity
