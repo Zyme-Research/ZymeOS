@@ -10,6 +10,25 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [507] #891 — cargo-deny advisories: a dependency has a RustSec advisory (8 December 2026)
+What: `Cargo.lock` moves serde_json 1.0.154 → 1.0.157, the patched release for RUSTSEC-2026-0649 and RUSTSEC-2026-0650, and pin-project-lite 0.2.17 → 0.2.19, off the yanked version the same run warned about. `cargo deny check advisories` and `cargo deny check bans licenses sources` both pass.
+Where: fix/507-serde-json-advisory
+Choices:
+- Updated by `cargo update -p serde_json -p pin-project-lite` rather than `--precise`, so each takes its newest compatible release. No other crate moved.
+- The yanked pin-project-lite was fixed in the same PR: it was a warning in the issue's log, and the fix is the same one-line lockfile update.
+- No `ignore` in `deny.toml`: a patched version exists. No crate version bumps, since no behaviour or API changed.
+Files: `Cargo.lock`
+
+## [510] #894 — Icons: a desktop set for the Original look, drawn in Paper (8 December 2026)
+What: A rumination settled with the author on 7 December. Under Original, the desktop's large icons (the folder/Files launcher, Trash and Trash full) get a 2px outline at 48px with no fills. Tight bevel keeps Plain. Three corner and line-end cuts are drawn in Paper on the page "Icons — Original desktop (draft)": A, square with butt ends; B, slightly round with round ends; C, square with round ends.
+Where: closed, spawned #896
+Choices:
+- Desktop icons only, not the panel or the apps.
+- A 2px stroke.
+- Outline only, with no fills.
+- Try all three corner cuts in a booted session before choosing. #896 ([512]) builds them behind a temporary trial switch in Settings, and a follow-up removes the switch and the cuts not kept.
+Files: none
+
 ## [506] #890 — Impress: the host chooses which compositions are saved: only your own, your own and the winner, or every one (7 December 2026)
 What: The host now chooses which finished pictures every machine saves: **Only your own**, **Your own and the winner** (the default, as before) or **Every composition**. The choice is stored as `keep` in `impress.json` (zyme-impress 0.10.0) and travels as a field of the deal on wire version 4, so a version-3 player is refused at hello. It is set under SAVED PICTURES in the host's lobby and in Settings. The building and the lobby line name it, and the plinth's base says SAVED ON EVERY MACHINE only when the winner is saved. Under `all`, other players' pictures are saved as `impress-<stamp>-<maker>.png`. Tests: a three-machine loopback round under each choice checks every output folder, plus a version-3 refusal and a window test of two `Game`s. Not yet looked at on a display.
 Where: fix/506-impress-keep
