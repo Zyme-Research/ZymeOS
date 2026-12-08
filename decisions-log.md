@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-12-07 — Impress: the host picks the canvas's shape, landscape 4:3 by default
+
+*The author's ruling of 7 December 2026, in #892 ([508]).*
+
+- **Revised [decided]: "One square for everyone, 2000 × 2000"** ([279], `apps/impress.md` §3). **[decided]** **The host picks the canvas's shape for a round: landscape 4:3 (2000 × 1500, the default), portrait (1500 × 2000) or square (2000 × 2000)**, the same for every player, sent with the deal. The long side stays 2000 px, Z's default canvas's. *Most pictures people bring, and most screens they're shown on, aren't square.* → `apps/impress.md`, [508] (#892); the results fitted to pictures that aren't square → [509].
+
+---
+
 ## 2026-12-07 — Pull's server is public: an R2 bucket at pull.zymeresearch.com
 
 *The author's ruling of 6–7 December 2026, getting the repository ready to be made public.*

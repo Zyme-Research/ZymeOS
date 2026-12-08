@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [508] #892 — Impress: the host picks the canvas shape, landscape 4:3 by default, portrait 4:3 or square (8 December 2026)
+What: The host picks the canvas's shape beside the toolset, in the lobby and Settings under CANVAS: Landscape 4:3 (2000 × 1500, the default), Portrait 3:4 (1500 × 2000) or Square 1:1 (2000 × 2000). It is kept as `canvas` in `impress.json` (missing reads as landscape) and sent with the deal on wire version 5, so a version-4 machine is refused at hello. Every machine builds and hands in that size; the building says the ratio, the lobby line the words. zyme-impress 0.11.0. Replaces the [decided] "one square for everyone" by the author's ruling (decisions-log, 7 December 2026). Not yet looked at on a display.
+Where: feature/508-impress-canvas-shape
+Choices:
+- Words: the choosers say "Landscape 4:3", "Portrait 3:4", "Square 1:1" (width to height, so portrait is 3:4). The lobby line says them lower-cased, between toolset and keep: "Full tools · landscape 4:3 · saves your own". The building's top bar says only the ratio ("4:3", "3:4", "1:1"), between FULL TOOLS and the SAVES label: "LANDSCAPE 4:3" widened the window's least by 60 px in Full, the ratio by 20 px and only once "Handed in" shows (826 → 846).
+- The CANVAS chooser sits between TOOLS and SAVED PICTURES, a single row like the toolset's (the labels fit at 452 px). Settings open now needs 912 px of height (822 before). The minimum-size test passes, but that is taller than a 1280 × 800 screen; the Settings panel wants to scroll (not done here).
+- A portrait canvas is framed like any canvas: `Camera::fit` at 0.9 of the view, centred, pasteboard either side. `set_up` now takes the old camera's view size rather than the whole camera, since the camera holds the canvas's size.
+- The results' 36 px list thumbnails go from `cover` to `contain` on the pasteboard tone. The plinth was already `contain` in a square, so a non-square picture is letterboxed there until [509]. `building::SIDE` gives way to `wire::Shape::size()` (`wire::LONG`, `SHORT`).
+- The headless test is `window_tests::the_host_picks_the_canvas_shape_and_every_hand_in_has_it`, two `Game`s over loopback, one round in each shape. There is also a bench test of every toolset × shape (Promise's ground at that size, a landing centred), and library tests for the deal's field, the version-4 refusal and `impress.json`.
+Files: `crates/zyme-impress/src/{wire.rs,deal.rs,rules.rs,join.rs,lib.rs,building.rs,bench.rs,game.rs,window.rs,rehearsal.rs,tests.rs,window_tests.rs}`, `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/docs/impress/index.md`, `crates/zyme-impress/Cargo.toml`, `Cargo.lock`, `apps/impress.md`, `components.md`, `decisions-log.md`
+
 ## [507] #891 — cargo-deny advisories: a dependency has a RustSec advisory (8 December 2026)
 What: `Cargo.lock` moves serde_json 1.0.154 → 1.0.157, the patched release for RUSTSEC-2026-0649 and RUSTSEC-2026-0650, and pin-project-lite 0.2.17 → 0.2.19, off the yanked version the same run warned about. `cargo deny check advisories` and `cargo deny check bans licenses sources` both pass.
 Where: fix/507-serde-json-advisory

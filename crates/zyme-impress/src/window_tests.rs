@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model};
 use zyme_impress::host::Options;
 use zyme_impress::join::HOST_GONE;
 use zyme_impress::rules::Timing;
-use zyme_impress::wire::{Keep, Stage, Toolset};
+use zyme_impress::wire::{Keep, Shape, Stage, Toolset};
 use zyme_io::Config;
 
 use super::*;
@@ -384,12 +384,12 @@ fn a_round_is_built_from_the_deal_and_handed_in_on_the_host_s_clock() {
         })
     });
     assert_eq!(bo.seated.as_ref().map(|s| s.view.stage), Some(Stage::Showing));
-    // Each kept its own, the whole square canvas.
+    // Each kept its own, the whole canvas, landscape 4:3 by default.
     for (dir, who) in [(&one, "ann"), (&two, "bo")] {
         let kept: Vec<_> = fs::read_dir(dir.join("Impress")).expect("kept").flatten().map(|e| e.path()).collect();
         assert_eq!(kept.len(), 1, "{who}'s picture kept once");
         let picture = image::open(&kept[0]).expect("a png");
-        assert_eq!((picture.width(), picture.height()), (building::SIDE, building::SIDE));
+        assert_eq!((picture.width(), picture.height()), (2000, 1500));
     }
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
@@ -770,13 +770,13 @@ fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
         });
         assert_eq!(ranked(&ann).len(), 2, "the {toolset:?} round ran to its results");
     }
-    // Each kept its three pictures, the whole square, whatever the tools.
+    // Each kept its three pictures, the whole canvas, whatever the tools.
     for dir in [&one, &two] {
         let kept: Vec<_> = fs::read_dir(dir.join("Impress")).expect("kept").flatten().map(|e| e.path()).collect();
         let own = kept.iter().filter(|path| !path.to_string_lossy().contains("impress-win-"));
         for path in own {
             let picture = image::open(path).expect("a png");
-            assert_eq!((picture.width(), picture.height()), (building::SIDE, building::SIDE));
+            assert_eq!((picture.width(), picture.height()), Shape::default().size());
         }
     }
     // The host's choice is remembered in impress.json, the joiner's its own.
@@ -788,6 +788,97 @@ fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
     assert_eq!(app.get_toolset(), 1, "the chooser shows the one chosen");
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
+}
+
+/// The host picks the canvas's shape ([508]): it reaches the joiner with
+/// the deal, both machines build a canvas that size, the building and the
+/// lobby line name it, and every picture handed in has its shape.
+#[test]
+fn the_host_picks_the_canvas_shape_and_every_hand_in_has_it() {
+    let (one, two) = (scratch("shape-host"), scratch("shape-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 15);
+    assert_eq!(ann.shape, Shape::Landscape, "landscape 4:3 until the host chooses another");
+    // The joiner's own choice is for the rounds it hosts.
+    bo.set_shape(Shape::Square);
+    table_of_two(&mut ann, &mut bo);
+    let app = window();
+    window::show(&app, &ann);
+    let offered: Vec<String> = app.get_shapes().iter().map(|name| name.to_string()).collect();
+    assert_eq!(offered, ["Landscape 4:3", "Portrait 3:4", "Square 1:1"]);
+    assert_eq!(app.get_shape(), 0);
+
+    // Each round's shape, what the building says and the size handed in.
+    let rounds = [
+        (Shape::Landscape, "4:3", "landscape 4:3", (2000, 1500)),
+        (Shape::Portrait, "3:4", "portrait 3:4", (1500, 2000)),
+        (Shape::Square, "1:1", "square 1:1", (2000, 2000)),
+    ];
+    for (round, (shape, says, line_says, size)) in (1u32..).zip(rounds) {
+        ann.set_shape(shape);
+        ann.start();
+        let mut games = [&mut ann, &mut bo];
+        until(&mut games, "the round dealt", |g| {
+            g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+        });
+        for game in games.iter() {
+            assert_eq!(game.seated.as_ref().and_then(|s| s.view.canvas), Some(shape), "with the deal");
+            assert_eq!(game.canvas.piece.size(), size, "{shape:?}: every machine's canvas");
+            window::show(&app, game);
+            assert_eq!(app.get_round_shape(), says);
+            let line = window::round_line(game);
+            assert!(line.contains(&format!("Full tools · {line_says} · saves")), "{line}");
+        }
+        let before = [own_pictures(&one), own_pictures(&two)];
+        build_and_hand_in(&mut games);
+        // A dealt picture lands centred, at most 65% of the canvas.
+        for game in games.iter() {
+            let placed = game.canvas.piece.doc.layers.last().expect("a picture placed");
+            let (w, h) = placed.pixels().dimensions();
+            assert!(w <= (size.0 as f32 * 0.65).round() as u32 && h <= (size.1 as f32 * 0.65).round() as u32);
+            let centre = (placed.props.x + w as i32 / 2, placed.props.y + h as i32 / 2);
+            let want = (size.0 as i32 / 2, size.1 as i32 / 2);
+            assert!((centre.0 - want.0).abs() <= 1 && (centre.1 - want.1).abs() <= 1, "{shape:?}: {centre:?}");
+        }
+        show_and_rate(&app, &mut games, &["ann", "bo"], round, |_| 4);
+        until(&mut games, "the results", |g| {
+            g.iter().all(|game| {
+                game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+            })
+        });
+        // Every picture handed in, as each machine kept its own, has the
+        // round's shape.
+        for (dir, had) in [&one, &two].into_iter().zip(&before) {
+            let new: Vec<PathBuf> = own_pictures(dir).into_iter().filter(|path| !had.contains(path)).collect();
+            assert_eq!(new.len(), 1, "{shape:?}: one picture handed in, {new:?}");
+            let picture = image::open(&new[0]).expect("a png");
+            assert_eq!((picture.width(), picture.height()), size, "{shape:?}: {}", new[0].display());
+        }
+        // The results keep each picture's shape: their thumbnails too.
+        for placed in &ann.results {
+            let thumb = placed.thumb.as_ref().expect("a thumbnail");
+            let (w, h) = (thumb.width() as f32, thumb.height() as f32);
+            let want = size.0 as f32 / size.1 as f32;
+            assert!((w / h - want).abs() < 0.02, "{shape:?}: thumbnail {w} × {h}");
+        }
+    }
+    // The host's choice is remembered in impress.json, the joiner's its own.
+    assert_eq!(Game::new(Some(config(&one))).shape, Shape::Square);
+    assert_eq!(Game::new(Some(config(&two))).shape, Shape::Square);
+    ann.set_shape(Shape::Portrait);
+    assert_eq!(Game::new(Some(config(&one))).shape, Shape::Portrait);
+    window::show(&app, &ann);
+    assert_eq!(app.get_shape(), 1, "the chooser shows the one chosen");
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
+}
+
+/// The pictures this machine handed in and kept: its own, not a winner
+/// kept from another.
+fn own_pictures(dir: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(files) = fs::read_dir(dir.join("Impress")) else { return Vec::new() };
+    files.flatten().map(|e| e.path()).filter(|path| !path.to_string_lossy().contains("impress-win-")).collect()
 }
 
 /// The host picks which pictures are saved ([506]): it reaches the joiner

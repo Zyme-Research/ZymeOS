@@ -23,7 +23,7 @@ use zyme_impress::host::{Host, Options};
 use zyme_impress::join::{self, Event, Player, View};
 use zyme_impress::rules::{MAX_NAME, MIN_PLAYERS, STARS};
 use zyme_impress::themes;
-use zyme_impress::wire::{self, Blob, Keep, Row, Stage, Toolset};
+use zyme_impress::wire::{self, Blob, Keep, Row, Shape, Stage, Toolset};
 use zyme_io::{AppIo, Config, Draw};
 
 use crate::bench::{self, Bench};
@@ -80,6 +80,9 @@ pub struct Game {
     /// ([506]): the host's choice, kept in `impress.json`, your own and the
     /// winner until another is chosen.
     pub keep: Keep,
+    /// The canvas's shape in a round hosted here ([508]): the host's
+    /// choice, kept in `impress.json`, landscape 4:3 until another is chosen.
+    pub shape: Shape,
     /// The rounds heard on the network, by host name.
     pub rounds: Vec<Round>,
     /// Why no rounds can be heard here, if they can't.
@@ -135,6 +138,7 @@ impl Game {
         let prompts = config.as_ref().is_none_or(zyme_impress::prompts_on);
         let toolset = config.as_ref().map(zyme_impress::toolset).unwrap_or_default();
         let keep = config.as_ref().map(zyme_impress::saving).unwrap_or_default();
+        let shape = config.as_ref().map(zyme_impress::shape).unwrap_or_default();
         Game {
             config,
             io,
@@ -142,6 +146,7 @@ impl Game {
             prompts,
             toolset,
             keep,
+            shape,
             rounds: Vec::new(),
             deaf: None,
             notice: None,
@@ -151,7 +156,7 @@ impl Game {
             pictures: None,
             draw: Draw::new(),
             rng: fastrand::Rng::new(),
-            canvas: bench::canvas(Toolset::default()),
+            canvas: bench::canvas(Toolset::default(), Shape::default()),
             bench: Bench::new(Toolset::default()),
             building: None,
             fresh: false,
@@ -349,6 +354,17 @@ impl Game {
         }
     }
 
+    /// Chooses the canvas's shape in the rounds hosted here ([508]), from
+    /// the next deal, and keeps the choice. A round under way keeps its own.
+    pub fn set_shape(&mut self, shape: Shape) {
+        self.shape = shape;
+        if let Some(config) = &self.config
+            && let Err(e) = zyme_impress::keep_shape(config, shape)
+        {
+            self.status = format!("Couldn't keep the setting: {e}");
+        }
+    }
+
     /// Switches the theme prompt on or off for the rounds hosted here, from
     /// the next deal, and keeps the choice.
     pub fn set_prompts(&mut self, on: bool) {
@@ -506,7 +522,7 @@ impl Game {
                     break;
                 }
                 Event::Ended(why) | Event::Refusal(why) => self.status = why,
-                Event::Deal { round, pictures, toolset, .. } => self.dealt(round, &pictures, toolset),
+                Event::Deal { round, pictures, toolset, canvas, .. } => self.dealt(round, &pictures, toolset, canvas),
                 Event::Show(shown) => {
                     self.shown = Some(OnShow::read(&shown, Instant::now()));
                     self.shown_fresh = true;
@@ -544,13 +560,14 @@ impl Game {
         self.seated.as_ref().and_then(|s| s.view.keep).unwrap_or_default()
     }
 
-    /// Five pictures dealt, to be built with `toolset`: a fresh canvas with
-    /// that toolset's tools, Move in hand.
-    fn dealt(&mut self, round: u32, pictures: &[deal::Picture], toolset: Toolset) {
+    /// Five pictures dealt, to be built with `toolset` on a canvas of
+    /// `canvas`'s shape: a fresh canvas with that toolset's tools, Move in
+    /// hand.
+    fn dealt(&mut self, round: u32, pictures: &[deal::Picture], toolset: Toolset, canvas: Shape) {
         self.results.clear();
         self.winner_kept = None;
-        self.building = Some(Building::new(round, pictures));
-        self.set_up(toolset);
+        self.building = Some(Building::new(round, pictures, canvas));
+        self.set_up(toolset, canvas);
         self.fresh = true;
     }
 
@@ -628,8 +645,8 @@ impl Game {
             return;
         };
         let theme = self.next_theme();
-        let dealt =
-            deal::deal(&mut self.draw, &folder, &skip, theme).map(|deal| deal.with(self.toolset).keeping(self.keep));
+        let dealt = deal::deal(&mut self.draw, &folder, &skip, theme)
+            .map(|deal| deal.with(self.toolset).keeping(self.keep).shaped(self.shape));
         let Some(host) = self.seated.as_ref().and_then(|s| s.host.as_ref()) else { return };
         match dealt.and_then(|deal| host.start(deal)) {
             Ok(()) => self.status.clear(),

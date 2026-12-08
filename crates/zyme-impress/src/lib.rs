@@ -22,7 +22,9 @@
 //!   round is built with ([`toolset`], [`wire::Toolset`]: Full, Promise or
 //!   Minimal, the host's choice, sent with the deal), and which finished
 //!   pictures every machine saves ([`saving`], [`wire::Keep`]: only your own,
-//!   your own and the winner, or every one, sent with the deal too).
+//!   your own and the winner, or every one, sent with the deal too), and
+//!   the canvas's shape ([`shape`], [`wire::Shape`]: landscape 4:3,
+//!   portrait 4:3 or square, sent with the deal too).
 //! - [`rehearsal`]: a whole round of twelve played headless over loopback
 //!   and timed, one dropping and one joining late ([467]): the test's and
 //!   `zyme-impress --rehearse`'s.
@@ -115,6 +117,26 @@ pub fn saving(config: &Config) -> wire::Keep {
 pub fn keep_saving(config: &Config, keep: wire::Keep) -> io::Result<()> {
     let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
     settings::store(&file, KEEP, Some(Value::String(keep.id().to_owned())))
+}
+
+/// The key in `impress.json` for the canvas's shape in a round hosted
+/// here ([508]), by [`wire::Shape::id`].
+const CANVAS: &str = "canvas";
+
+/// The canvas's shape in a round hosted here: the host's choice, landscape
+/// 4:3 until another is chosen (or when the file has none, as one written
+/// before [508], or names one this version doesn't have).
+pub fn shape(config: &Config) -> wire::Shape {
+    settings::beside(config.file(), SLUG)
+        .and_then(|file| settings::read(&file))
+        .and_then(|kept| kept.get(CANVAS).and_then(Value::as_str).and_then(wire::Shape::from_id))
+        .unwrap_or_default()
+}
+
+/// Keeps the canvas's shape in a round hosted here.
+pub fn keep_shape(config: &Config, shape: wire::Shape) -> io::Result<()> {
+    let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
+    settings::store(&file, CANVAS, Some(Value::String(shape.id().to_owned())))
 }
 
 /// Keeps the player's name for next time.

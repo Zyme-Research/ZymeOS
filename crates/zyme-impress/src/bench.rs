@@ -40,9 +40,8 @@ use zyme_canvas::{
     Stencil, Unlimited, selection,
 };
 use zyme_format::{Adjust, Blend, Effect, Layer};
-use zyme_impress::wire::Toolset;
+use zyme_impress::wire::{Shape, Toolset};
 
-use crate::building::SIDE;
 use crate::game::Game;
 
 /// The ground's name in Promise's toolset: everything committed, one layer.
@@ -82,11 +81,13 @@ pub fn members(toolset: Toolset) -> &'static [Member] {
     }
 }
 
-/// The canvas a round in `toolset` is built on, one [`SIDE`] square for
-/// everyone, with the switches of the app the mode is named for.
-pub fn canvas(toolset: Toolset) -> Canvas<Kind> {
+/// The canvas a round in `toolset` is built on, one size for everyone in
+/// the round's `shape` ([508]), with the switches of the app the mode is
+/// named for.
+pub fn canvas(toolset: Toolset, shape: Shape) -> Canvas<Kind> {
+    let (width, height) = shape.size();
     // Rounds keep the white the canvas showed before [485].
-    let fresh = Canvas::new(kinds(toolset), Unlimited, (SIDE, SIDE)).on_ground(Ground::White);
+    let fresh = Canvas::new(kinds(toolset), Unlimited, (width, height)).on_ground(Ground::White);
     let mut canvas = match toolset {
         // Promise's: no undo, and no pose or lattice kept, so every
         // transform resamples what's there.
@@ -105,7 +106,7 @@ pub fn canvas(toolset: Toolset) -> Canvas<Kind> {
             // With a selection the brushes reach only inside it; Move's
             // turn and distort follow the picture in hand (`Game::press`).
             canvas.confined = true;
-            canvas.piece.doc.layers.push(Layer::new(GROUND, RgbaImage::new(SIDE, SIDE)));
+            canvas.piece.doc.layers.push(Layer::new(GROUND, RgbaImage::new(width, height)));
             canvas.piece.choose(0);
         }
     }
@@ -447,13 +448,15 @@ impl Bench {
 }
 
 impl Game {
-    /// A fresh canvas for a round in `toolset`: that mode's tools and
-    /// switches, nothing on it (Promise's: its ground), Move in hand. The
-    /// view's size and the keys held are the window's, so they carry over.
-    pub fn set_up(&mut self, toolset: Toolset) {
-        let old = std::mem::replace(&mut self.canvas, canvas(toolset));
-        self.canvas.camera = old.camera;
-        self.canvas.camera.fit();
+    /// A fresh canvas for a round in `toolset`, `shape`'s size: that mode's
+    /// tools and switches, nothing on it (Promise's: its ground), Move in
+    /// hand. The view's size and the keys held are the window's, so they
+    /// carry over; the new canvas is fitted to the view whatever its shape
+    /// (a portrait one stands as tall as the view, centred across it).
+    pub fn set_up(&mut self, toolset: Toolset, shape: Shape) {
+        let old = std::mem::replace(&mut self.canvas, canvas(toolset, shape));
+        let (width, height) = old.camera.view();
+        self.canvas.camera.set_view(width, height);
         self.canvas.shift = old.shift;
         self.canvas.alt = old.alt;
         self.bench = Bench::new(toolset);
@@ -487,7 +490,8 @@ impl Game {
                 return false;
             }
         }
-        let centre = (SIDE as i32 / 2, SIDE as i32 / 2);
+        let (width, height) = self.canvas.piece.size();
+        let centre = (width as i32 / 2, height as i32 / 2);
         let placed = self.canvas.drop_layers(vec![layer], centre);
         if placed {
             // A picture placed is one to move.
@@ -1572,8 +1576,8 @@ mod tests {
     /// A game with a round dealt in `toolset`, as the deal leaves it.
     fn dealt(toolset: Toolset) -> Game {
         let mut game = Game::new(None);
-        game.building = Some(Building::new(1, &pictures()));
-        game.set_up(toolset);
+        game.building = Some(Building::new(1, &pictures(), Shape::default()));
+        game.set_up(toolset, Shape::default());
         game
     }
 
@@ -1601,11 +1605,39 @@ mod tests {
         all
     }
 
+    /// Every toolset builds its canvas in the round's shape ([508]),
+    /// Promise's ground too, and a picture lands at its centre.
+    #[test]
+    fn each_shape_s_canvas_is_its_size() {
+        for toolset in Toolset::ALL {
+            for shape in Shape::ALL {
+                let mut game = Game::new(None);
+                game.building = Some(Building::new(1, &pictures(), shape));
+                game.set_up(toolset, shape);
+                let (width, height) = shape.size();
+                assert_eq!(game.canvas.piece.size(), (width, height), "{toolset:?} {shape:?}");
+                if toolset == Toolset::Promise {
+                    assert_eq!(game.canvas.piece.doc.layers[0].pixels().dimensions(), (width, height));
+                }
+                assert!(game.land(0));
+                let placed = game.canvas.piece.doc.layers.last().expect("placed");
+                let (w, h) = placed.pixels().dimensions();
+                // 65% of the canvas at most, on whichever side holds it.
+                let most = |side: u32| (side as f32 * 0.65).round() as u32;
+                assert!(w <= most(width) && h <= most(height), "{shape:?}: {w} × {h}");
+                assert!(w.abs_diff(most(width)) <= 1 || h.abs_diff(most(height)) <= 1, "{shape:?}: {w} × {h}");
+                let centre = (placed.props.x + w as i32 / 2, placed.props.y + h as i32 / 2);
+                assert!((centre.0 - width as i32 / 2).abs() <= 1 && (centre.1 - height as i32 / 2).abs() <= 1);
+                assert_eq!(zyme_format::flatten(&game.canvas.piece.doc).dimensions(), (width, height));
+            }
+        }
+    }
+
     #[test]
     fn each_toolset_s_canvas_has_its_tools_and_no_others() {
         for toolset in Toolset::ALL {
             let mut game = dealt(toolset);
-            assert_eq!(game.canvas.piece.size(), (SIDE, SIDE), "one square for everyone");
+            assert_eq!(game.canvas.piece.size(), Shape::default().size(), "one size for everyone");
             assert_eq!(game.canvas.tool(), Kind::Move);
             assert!(game.land(0));
             for tool in Kind::ALL {
@@ -1628,6 +1660,7 @@ mod tests {
         );
         assert_eq!(bar(Toolset::Minimal), "tool.move tool.erase tool.blur tool.smudge tool.select edit.undo edit.redo");
         // The switches of the app each is named for.
+        let canvas = |toolset| canvas(toolset, Shape::default());
         let (full, promise, minimal) = (canvas(Toolset::Full), canvas(Toolset::Promise), canvas(Toolset::Minimal));
         assert!(full.adjustments && full.transforms && !full.confined);
         assert!(full.piece.undo_cap().is_some() && full.piece.keeps());
@@ -1817,7 +1850,7 @@ mod tests {
         assert!(game.command("effect.hsv") && game.dial("sheet.c", -40.0) && game.command("effect.apply"));
         assert_ne!(ground(&game), held, "applied for good");
         // The hand-in is the two flattened, as any canvas is.
-        assert_eq!(zyme_format::flatten(&game.canvas.piece.doc).dimensions(), (SIDE, SIDE));
+        assert_eq!(zyme_format::flatten(&game.canvas.piece.doc).dimensions(), Shape::default().size());
     }
 
     #[test]

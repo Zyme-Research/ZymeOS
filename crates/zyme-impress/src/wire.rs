@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 /// [290]: the deal carries the round's toolset, which a machine on 2 would
 /// ignore and build with the wrong tools. 4 since [506]: the deal carries
 /// which finished pictures every machine saves ([`Keep`]), which a machine on
-/// 3 would ignore and save the wrong ones.
-pub const VERSION: u32 = 4;
+/// 3 would ignore and save the wrong ones. 5 since [508]: the deal carries
+/// the canvas's shape ([`Shape`]), which a machine on 4 would ignore and
+/// build a square beside everyone else's landscape.
+pub const VERSION: u32 = 5;
 
 /// The TCP port a host listens on, if it's free (else any the system
 /// gives: the host shows which).
@@ -98,9 +100,9 @@ pub enum ToPlayer {
     /// The round's five pictures (the blobs, in the order of `names`) and
     /// its theme, empty when the host deals without one ([289]: an empty
     /// string was always a theme the frame could carry, so the version
-    /// stays), the tools everyone builds with ([290]) and which finished
-    /// pictures every machine saves ([506]). Sent to the round's players
-    /// only.
+    /// stays), the tools everyone builds with ([290]), which finished
+    /// pictures every machine saves ([506]) and the canvas's shape ([508]).
+    /// Sent to the round's players only.
     Deal {
         round: u32,
         theme: String,
@@ -108,6 +110,7 @@ pub enum ToPlayer {
         seconds: u32,
         toolset: Toolset,
         keep: Keep,
+        canvas: Shape,
     },
     /// The time the host's clock says is left to compose.
     Clock {
@@ -263,6 +266,84 @@ impl Keep {
     }
 }
 
+/// The canvas's long side, in pixels, in every shape: Z's default canvas's
+/// long side (1600 × 2000), so a dealt picture lands at the size it would in
+/// Z, and a flattened hand-in stays a few megabytes.
+pub const LONG: u32 = 2000;
+
+/// The canvas's short side in the 4:3 shapes.
+pub const SHORT: u32 = LONG / 4 * 3;
+
+/// The canvas's shape for a round ([508]): the host's choice and the same
+/// for every player, as the toolset is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// 4:3, wider than tall, 2000 × 1500: the default, by the author's
+    /// ruling of 7 December 2026.
+    #[default]
+    Landscape,
+    /// 4:3, taller than wide, 1500 × 2000.
+    Portrait,
+    /// 2000 × 2000, every round's canvas before [508].
+    Square,
+}
+
+impl Shape {
+    /// In the order the host's chooser offers them.
+    pub const ALL: [Shape; 3] = [Shape::Landscape, Shape::Portrait, Shape::Square];
+
+    /// The canvas's width and height, in pixels.
+    pub fn size(self) -> (u32, u32) {
+        match self {
+            Shape::Landscape => (LONG, SHORT),
+            Shape::Portrait => (SHORT, LONG),
+            Shape::Square => (LONG, LONG),
+        }
+    }
+
+    /// Its name on the host's chooser, and (lower-cased) in the lobby line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Landscape => "Landscape 4:3",
+            Shape::Portrait => "Portrait 3:4",
+            Shape::Square => "Square 1:1",
+        }
+    }
+
+    /// What it means, in a line, under the host's chooser.
+    pub fn line(self) -> &'static str {
+        match self {
+            Shape::Landscape => "Every canvas is 2000 × 1500, wider than tall.",
+            Shape::Portrait => "Every canvas is 1500 × 2000, taller than wide.",
+            Shape::Square => "Every canvas is 2000 × 2000.",
+        }
+    }
+
+    /// Its ratio, width to height: how the building's top bar says it
+    /// beside the toolset, where there's no room for the word.
+    pub fn ratio(self) -> &'static str {
+        match self {
+            Shape::Landscape => "4:3",
+            Shape::Portrait => "3:4",
+            Shape::Square => "1:1",
+        }
+    }
+
+    /// Its name in `impress.json` and on the wire: never changed.
+    pub fn id(self) -> &'static str {
+        match self {
+            Shape::Landscape => "landscape",
+            Shape::Portrait => "portrait",
+            Shape::Square => "square",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Shape> {
+        Shape::ALL.into_iter().find(|shape| shape.id() == id)
+    }
+}
+
 /// A seat at the table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seat {
@@ -386,6 +467,7 @@ mod tests {
                 seconds: 300,
                 toolset,
                 keep: Keep::default(),
+                canvas: Shape::default(),
             };
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
@@ -408,6 +490,7 @@ mod tests {
                 seconds: 300,
                 toolset: Toolset::Full,
                 keep,
+                canvas: Shape::default(),
             };
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
@@ -417,6 +500,32 @@ mod tests {
         }
         assert_eq!(Keep::default(), Keep::Winner);
         assert_eq!(Keep::from_id("some"), None);
+    }
+
+    /// And the canvas's shape, the same way ([508]).
+    #[test]
+    fn a_deal_carries_its_canvas_shape() {
+        for canvas in Shape::ALL {
+            let head = ToPlayer::Deal {
+                round: 1,
+                theme: String::new(),
+                names: Vec::new(),
+                seconds: 300,
+                toolset: Toolset::Full,
+                keep: Keep::default(),
+                canvas,
+            };
+            let mut bytes = Vec::new();
+            write(&mut bytes, &Frame::bare(head.clone())).expect("write");
+            assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""canvas":"{}""#, canvas.id())));
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(Shape::from_id(canvas.id()), Some(canvas));
+        }
+        assert_eq!(Shape::default(), Shape::Landscape);
+        assert_eq!(Shape::Landscape.size(), (2000, 1500));
+        assert_eq!(Shape::Portrait.size(), (1500, 2000));
+        assert_eq!(Shape::Square.size(), (2000, 2000));
+        assert_eq!(Shape::from_id("round"), None);
     }
 
     #[test]

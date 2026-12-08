@@ -1,6 +1,6 @@
 [package]
 name = "zyme-impress"
-version = "0.10.0"
+version = "0.11.0"
 description = "Zyme OS Impress: the LAN collage game, one host and its joiners, the same 5 pictures, theme and clock, then stars"
 edition.workspace = true
 license.workspace = true

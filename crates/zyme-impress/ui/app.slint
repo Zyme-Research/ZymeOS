@@ -216,8 +216,8 @@ component Chip inherits Rectangle {
     }
 }
 
-// The host's choice of toolset ([290]), or of the pictures saved ([506]):
-// one of three, and what it means.
+// The host's choice of toolset ([290]), of the canvas's shape ([508]) or of
+// the pictures saved ([506]): one of three, and what it means.
 component ToolsetChooser inherits VerticalLayout {
     in property <string> title: "TOOLS";
     in property <bool> stacked;
@@ -529,6 +529,13 @@ export component App inherits AppWindow {
     in property <string> toolset-line;
     // The round's own toolset, as its screen says it ("FULL TOOLS").
     in property <string> round-toolset;
+    // The canvas's shape in a round a host deals ([508]), the one chosen
+    // for the rounds hosted here, and what it means.
+    in property <[string]> shapes;
+    in property <int> shape;
+    in property <string> shape-line;
+    // The round's own shape, as its screen says it ("LANDSCAPE 4:3").
+    in property <string> round-shape;
     // Which finished pictures a host saves on every machine ([506]), the
     // one chosen for the rounds hosted here, and what it means.
     in property <[string]> keeps;
@@ -611,6 +618,8 @@ export component App inherits AppWindow {
     callback open-prompts();
     // The host's toolset chosen, by its place in `toolsets`.
     callback choose-toolset(int);
+    // The canvas's shape chosen, by its place in `shapes`.
+    callback choose-shape(int);
     // The pictures saved chosen, by its place in `keeps`.
     callback choose-keep(int);
     // The building: a key-down for the dispatcher, a picture placed from
@@ -908,6 +917,13 @@ export component App inherits AppWindow {
                                 choose(index) => { root.choose-toolset(index); }
                             }
                             ToolsetChooser {
+                                title: "CANVAS";
+                                names: root.shapes;
+                                chosen: root.shape;
+                                line: root.shape-line;
+                                choose(index) => { root.choose-shape(index); }
+                            }
+                            ToolsetChooser {
                                 title: "SAVED PICTURES";
                                 stacked: true;
                                 names: root.keeps;
@@ -1047,7 +1063,8 @@ export component App inherits AppWindow {
                             height: plinth-page.each;
                             // The square on the pasteboard's tone, so a
                             // picture with clear corners still stands as
-                            // the square handed in.
+                            // the canvas handed in, and one of another
+                            // shape ([508]) letterboxed in it.
                             background: Theme.pasteboard;
                             Image {
                                 width: parent.width;
@@ -1202,11 +1219,19 @@ export component App inherits AppWindow {
                                             }
                                             VerticalLayout {
                                                 alignment: center;
-                                                ZPicture {
+                                                // Its own shape, letterboxed
+                                                // on the pasteboard's tone
+                                                // ([508]).
+                                                Rectangle {
                                                     width: 36px;
                                                     height: 36px;
-                                                    source: result.image;
-                                                    image-fit: cover;
+                                                    background: Theme.pasteboard;
+                                                    ZPicture {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        source: result.image;
+                                                        image-fit: contain;
+                                                    }
                                                 }
                                             }
                                             Text {
@@ -1464,6 +1489,9 @@ export component App inherits AppWindow {
                             Label {
                                 text: root.round-toolset;
                                 color: CustomTheme.app-ground-ink;
+                            }
+                            Label {
+                                text: root.round-shape;
                             }
                             Label {
                                 text: root.round-keep;
@@ -2008,6 +2036,17 @@ export component App inherits AppWindow {
                         chosen: root.toolset;
                         line: "A round you host is built with: " + root.toolset-line;
                         choose(index) => { root.choose-toolset(index); }
+                    }
+                    Rectangle { height: 4px; }
+                    // The canvas's shape ([508]): the host's choice, for the
+                    // next deal.
+                    ToolsetChooser {
+                        title: "CANVAS";
+                        muted: Theme.muted;
+                        names: root.shapes;
+                        chosen: root.shape;
+                        line: "A round you host: " + root.shape-line;
+                        choose(index) => { root.choose-shape(index); }
                     }
                     Rectangle { height: 4px; }
                     // The pictures saved ([506]): the host's choice, for the

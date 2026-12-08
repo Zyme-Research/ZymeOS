@@ -19,7 +19,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use zyme_impress::find::{Finder, Round};
-use zyme_impress::wire::{Keep, Stage, Toolset};
+use zyme_impress::wire::{Keep, Shape, Stage, Toolset};
 use zyme_io::{AppIo, Config};
 
 use crate::bench;
@@ -86,9 +86,12 @@ pub fn round_line(game: &Game) -> String {
     let Some(seated) = &game.seated else { return String::new() };
     let view = &seated.view;
     let theme = view.theme.as_deref().map(|t| format!(" · “{t}”")).unwrap_or_default();
-    // The round's toolset and the pictures it saves, once dealt here.
-    let rules = match (view.toolset, view.keep) {
-        (Some(toolset), Some(keep)) => format!(" · {} tools · {}", toolset.name(), keep.said().to_lowercase()),
+    // The round's toolset, its canvas's shape and the pictures it saves,
+    // once dealt here: in the order the building's top bar says them.
+    let rules = match (view.toolset, view.canvas, view.keep) {
+        (Some(toolset), Some(canvas), Some(keep)) => {
+            format!(" · {} tools · {} · {}", toolset.name(), canvas.name().to_lowercase(), keep.said().to_lowercase())
+        }
         _ => String::new(),
     };
     let round = format!("Round {}{theme}{rules}", view.round);
@@ -158,7 +161,7 @@ fn show_left(app: &App, game: &Game) {
 }
 
 /// The picture on show, full-window: once as it comes, not on every
-/// change (it's the whole 2000 × 2000 square).
+/// change (it's the whole canvas, 2000 px on its long side).
 pub fn show_shown_picture(app: &App, game: &Game) {
     let image = game.shown.as_ref().and_then(|shown| shown.pixels.as_ref()).map(picture).unwrap_or_default();
     app.set_show_image(image);
@@ -372,6 +375,7 @@ fn show_building(app: &App, game: &Game) {
     sync(app.get_layers(), layers, |rows| app.set_layers(rows));
     let toolset = game.bench.toolset;
     app.set_round_toolset(format!("{} TOOLS", toolset.name().to_uppercase()).into());
+    app.set_round_shape(view.canvas.unwrap_or_default().ratio().into());
     app.set_round_keep(view.keep.unwrap_or_default().said().into());
     app.set_layer_chips(toolset == Toolset::Full);
     sync(app.get_tool_buttons(), buttons(game.tool_buttons()), |rows| app.set_tool_buttons(rows));
@@ -439,8 +443,8 @@ fn show_lobby(app: &App, game: &Game) {
     app.set_round_line(round_line(game).into());
 }
 
-/// The settings panel's folders, the theme prompt, and the host's toolset
-/// (the lobby's chooser too).
+/// The settings panel's folders, the theme prompt, and the host's toolset,
+/// canvas shape and pictures saved (the lobby's choosers too).
 fn show_folders(app: &App, game: &Game) {
     app.set_prompts_on(game.prompts);
     if app.get_toolsets().row_count() == 0 {
@@ -455,6 +459,12 @@ fn show_folders(app: &App, game: &Game) {
     }
     app.set_keep(Keep::ALL.iter().position(|&each| each == game.keep).map_or(0, |at| at as i32));
     app.set_keep_line(game.keep.line().into());
+    if app.get_shapes().row_count() == 0 {
+        let names: Vec<SharedString> = Shape::ALL.iter().map(|shape| shape.name().into()).collect();
+        app.set_shapes(ModelRc::new(VecModel::from(names)));
+    }
+    app.set_shape(Shape::ALL.iter().position(|&each| each == game.shape).map_or(0, |at| at as i32));
+    app.set_shape_line(game.shape.line().into());
     let Some(io) = &game.io else {
         app.set_input_folder("no home folder".into());
         app.set_output_folder("no home folder".into());
@@ -710,6 +720,11 @@ pub fn wire(app: &App, shared: &Shared) {
     app.on_choose_toolset(change(app, shared, |game, index: i32| {
         if let Some(&toolset) = usize::try_from(index).ok().and_then(|index| Toolset::ALL.get(index)) {
             game.set_toolset(toolset);
+        }
+    }));
+    app.on_choose_shape(change(app, shared, |game, index: i32| {
+        if let Some(&shape) = usize::try_from(index).ok().and_then(|index| Shape::ALL.get(index)) {
+            game.set_shape(shape);
         }
     }));
     app.on_choose_keep(change(app, shared, |game, index: i32| {

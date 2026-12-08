@@ -233,6 +233,7 @@ impl Table {
             seconds,
             toolset: deal.toolset,
             keep: deal.keep,
+            canvas: deal.canvas,
         };
         // The clock follows from the host, which says it every second.
         Ok(vec![Say::Round(Frame::with(head, blobs)), self.players()])
@@ -435,6 +436,7 @@ mod tests {
             pictures,
             toolset: crate::wire::Toolset::default(),
             keep: crate::wire::Keep::default(),
+            canvas: crate::wire::Shape::default(),
         }
     }
 

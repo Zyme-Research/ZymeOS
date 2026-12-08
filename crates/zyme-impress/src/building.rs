@@ -8,23 +8,18 @@
 //! [`Building::layer_of`], by the picture's place in the deal; the window
 //! takes no drops, has no paste, no import and no files, in any toolset.
 //!
-//! The canvas is one fixed square, [`SIDE`] a side, for everyone: the
-//! pictures are compared side by side in the showing ([280]).
+//! The canvas is one fixed size for everyone, the shape the host chose
+//! ([508], [`Shape`]: landscape 4:3, portrait 4:3 or square, the long side
+//! 2000 px): the pictures are compared side by side in the showing ([280]).
 
 use image::RgbaImage;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress};
 use zyme_canvas::piece::{self, Dropped};
 use zyme_canvas::{Arrange, Kind, Merge, SelectKey};
 use zyme_impress::deal::Picture;
-use zyme_impress::wire::Toolset;
+use zyme_impress::wire::{Shape, Toolset};
 
 use crate::bench;
-
-/// The canvas's side, in pixels: every player's canvas is this square.
-/// 2000 is Z's default canvas's long side (1600 × 2000), so a dealt
-/// picture lands at the size it would in Z, and a flattened hand-in stays
-/// a few megabytes.
-pub const SIDE: u32 = 2000;
 
 /// The thumbnail's longer side in the strip, in pixels: twice its size on
 /// screen, so it stays sharp at a scale of 2.
@@ -43,10 +38,10 @@ pub struct Dealt {
 }
 
 impl Dealt {
-    fn read(picture: &Picture) -> Dealt {
+    fn read(picture: &Picture, canvas: Shape) -> Dealt {
         let read = image::load_from_memory(&picture.bytes).ok().map(|image| image.into_rgba8());
         let thumb = read.as_ref().map(|pixels| thumbnail(pixels, THUMB));
-        Dealt { name: picture.name.clone(), pixels: read.map(|pixels| piece::fit(pixels, (SIDE, SIDE))), thumb }
+        Dealt { name: picture.name.clone(), pixels: read.map(|pixels| piece::fit(pixels, canvas.size())), thumb }
     }
 }
 
@@ -68,8 +63,10 @@ pub struct Building {
 }
 
 impl Building {
-    pub fn new(round: u32, pictures: &[Picture]) -> Building {
-        Building { round, pictures: pictures.iter().map(Dealt::read).collect(), handed_in: false }
+    /// The pictures read for a canvas of `canvas`'s shape.
+    pub fn new(round: u32, pictures: &[Picture], canvas: Shape) -> Building {
+        let pictures = pictures.iter().map(|picture| Dealt::read(picture, canvas)).collect();
+        Building { round, pictures, handed_in: false }
     }
 
     /// The picture at `index` in the deal, as a layer ready to land: the
@@ -286,11 +283,14 @@ mod tests {
             .map(|n| Picture { name: format!("p{n}.png"), bytes: png(400 + n * 10, 300) })
             .chain([Picture { name: "broken.png".to_owned(), bytes: Blob::from(&b"not a picture"[..]) }])
             .collect();
-        let building = Building::new(1, &pictures);
+        let building = Building::new(1, &pictures, Shape::Square);
         let dropped = building.layer_of(2).expect("a dealt picture");
         assert_eq!((dropped.name.as_str(), dropped.derived_from.as_str()), ("p2", "p2.png"));
         // Fitted as Z lands a picture: 65% of the canvas on its longer side.
-        assert_eq!(dropped.pixels.width(), (SIDE as f32 * 0.65).round() as u32);
+        assert_eq!(dropped.pixels.width(), (2000.0 * 0.65_f32).round() as u32);
+        // On a portrait canvas the wide picture is held to 65% of its width.
+        let portrait = Building::new(1, &pictures, Shape::Portrait).layer_of(2).expect("a dealt picture");
+        assert_eq!(portrait.pixels.width(), (1500.0 * 0.65_f32).round() as u32);
         assert!(building.layer_of(5).is_none(), "a picture that can't be read lands nothing");
         assert!(building.layer_of(6).is_none(), "nothing past the deal");
         assert!(building.pictures[0].thumb.as_ref().is_some_and(|t| t.width() == THUMB));

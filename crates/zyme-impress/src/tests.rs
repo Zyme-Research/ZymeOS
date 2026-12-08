@@ -15,7 +15,7 @@ use crate::find::Finder;
 use crate::host::{Host, Options};
 use crate::join::{Event, HOST_GONE, Player, Shown};
 use crate::rules::Timing;
-use crate::wire::{self, Frame, Keep, Row, Stage, ToHost, ToPlayer, Toolset};
+use crate::wire::{self, Frame, Keep, Row, Shape, Stage, ToHost, ToPlayer, Toolset};
 
 /// The longest any test waits for something to arrive.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -77,9 +77,10 @@ fn wait<T>(player: &Player, what: &str, want: impl Fn(&Event) -> Option<T>) -> T
 
 fn deal_of(player: &Player) -> (u32, Deal) {
     wait(player, "deal", |e| match e {
-        Event::Deal { round, theme, pictures, toolset, keep, .. } => {
-            Some((*round, Deal { theme: theme.clone(), pictures: pictures.clone(), toolset: *toolset, keep: *keep }))
-        }
+        Event::Deal { round, theme, pictures, toolset, keep, canvas, .. } => Some((
+            *round,
+            Deal { theme: theme.clone(), pictures: pictures.clone(), toolset: *toolset, keep: *keep, canvas: *canvas },
+        )),
         _ => None,
     })
 }
@@ -534,20 +535,20 @@ fn the_host_chooses_which_pictures_every_machine_saves() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A machine on wire version 3 doesn't know what the deal says to save,
-/// so it is refused at hello as any other version is.
+/// A machine on wire version 4 doesn't know the canvas's shape the deal
+/// says ([508]), so it is refused at hello as any other version is.
 #[test]
-fn a_player_on_version_3_is_refused() {
+fn a_player_on_version_4_is_refused() {
     let host = host(Duration::from_secs(30));
     let _ann = join(&host, "ann");
     let stream = std::net::TcpStream::connect(host.local()).expect("connect");
     stream.set_read_timeout(Some(PATIENCE)).expect("timeout");
     let mut writing = stream.try_clone().expect("clone");
-    wire::write(&mut writing, &Frame::bare(ToHost::Hello { name: "old".to_owned(), version: 3 })).expect("hello");
+    wire::write(&mut writing, &Frame::bare(ToHost::Hello { name: "old".to_owned(), version: 4 })).expect("hello");
     let mut reading = std::io::BufReader::new(stream);
     let answer = wire::read::<ToPlayer>(&mut reading).expect("answer").head;
     assert_eq!(answer, ToPlayer::Refused { reason: "This round is on another version of Impress.".to_owned() });
-    assert_eq!(wire::VERSION, 4);
+    assert_eq!(wire::VERSION, 5);
 }
 
 #[test]
@@ -567,6 +568,28 @@ fn what_is_saved_is_kept_in_the_apps_settings() {
     let file = zyme_io::settings::beside(config.file(), crate::SLUG).expect("file");
     zyme_io::settings::store(&file, "keep", Some(zyme_io::settings::Value::String("some".to_owned()))).expect("odd");
     assert_eq!(crate::saving(&config), Keep::Winner);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_canvas_shape_is_kept_in_the_apps_settings() {
+    let dir = scratch("shape-kept");
+    let config = Config::at(dir.join("config").join("io.json"), dir.join("Zyme"));
+    assert_eq!(crate::shape(&config), Shape::Landscape, "landscape 4:3 is the default");
+    // An impress.json from before [508], with no `canvas`, reads as landscape.
+    crate::keep_toolset(&config, Toolset::Promise).expect("kept");
+    crate::keep_saving(&config, Keep::Own).expect("kept");
+    assert_eq!(crate::shape(&config), Shape::Landscape);
+    for shape in [Shape::Portrait, Shape::Square, Shape::Landscape, Shape::Square] {
+        crate::keep_shape(&config, shape).expect("kept");
+        assert_eq!(crate::shape(&config), shape);
+    }
+    // Beside the toolset and what is saved, which stay.
+    assert_eq!((crate::toolset(&config), crate::saving(&config)), (Toolset::Promise, Keep::Own));
+    // A word this version doesn't know reads as the default.
+    let file = zyme_io::settings::beside(config.file(), crate::SLUG).expect("file");
+    zyme_io::settings::store(&file, "canvas", Some(zyme_io::settings::Value::String("round".to_owned()))).expect("odd");
+    assert_eq!(crate::shape(&config), Shape::Landscape);
     let _ = fs::remove_dir_all(&dir);
 }
 
