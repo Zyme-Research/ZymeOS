@@ -107,14 +107,66 @@ fn results_of(app: &App, count: usize, winners: usize) {
 }
 
 #[test]
-fn the_plinth_stands_on_the_alarm_hue_and_a_tie_stands_up_to_three() {
+fn the_plinth_stands_on_the_alarm_hue_and_every_tied_winner_leads_the_results() {
     let app = window();
     // The alarm hue is the clock's: Theme.alarm, from the library's theme.
     assert_eq!(app.get_base_ground(), slint::Color::from_rgb_u8(0xa9, 0xff, 0x00), "the lime alarm hue");
-    for (winners, plinths) in [(0, 1), (1, 1), (2, 2), (3, 3), (5, 3)] {
+    // However many tie, every winner is in the plinth's row, none in the
+    // rest's list; with no winner the top picture stands alone ([509]).
+    for (winners, plinths) in [(0, 1), (1, 1), (2, 2), (3, 3), (5, 5), (12, 12)] {
         results_of(&app, 12, winners);
         assert_eq!(app.get_plinths(), plinths, "{winners} winners");
     }
+}
+
+/// A tie stands one winner at a time on the plinth, at its full size, and
+/// a row of the tied winners' thumbnails under it: a click on one, or ←
+/// and → while no picture is open, switches which stands, round the ends;
+/// a click on the plinth opens the one standing; with a picture open the
+/// arrow keys step through the pictures, not the winners ([509]).
+#[test]
+fn a_tie_switches_which_winner_stands_by_its_row_or_the_arrow_keys() {
+    use slint::platform::Key;
+    let app = window();
+    app.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    app.set_screen(Screen::Results);
+    app.set_hosting(true);
+    for winners in [2, 3, 5] {
+        results_of(&app, 12, winners);
+        app.set_shown_winner(0);
+        // At 1280 × 800 a 4:3 plinth (the default shape, the rows here
+        // having no picture) from (48, 130): 500 px of height less the
+        // row's 60 leaves it 563 px wide, 422 high; the row is 44 px under
+        // it, its thumbnails 56 × 42 px, 8 px apart.
+        let (width, height) = (1280.0_f32 * 0.44, 1280.0_f32 * 0.44 * 0.75);
+        let row = 130.0 + height + 44.0 + 21.0;
+        let thumb = |at: usize| 48.0 + at as f32 * 64.0 + 28.0;
+        for at in (0..winners).rev() {
+            click(&app, thumb(at), row);
+            assert_eq!(app.get_shown_winner(), at as i32, "a tie of {winners}: its thumbnail {at} stands it");
+        }
+        key(&app, Key::LeftArrow);
+        assert_eq!(app.get_shown_winner(), winners as i32 - 1, "← from the first to the last");
+        key(&app, Key::RightArrow);
+        assert_eq!(app.get_shown_winner(), 0, "→ round to the first");
+        key(&app, Key::RightArrow);
+        assert_eq!(app.get_shown_winner(), 1);
+        // The plinth opens the one standing; the arrows then step the
+        // pictures and leave the winner standing; closed, they switch again.
+        click(&app, 48.0 + width / 2.0, 130.0 + height / 2.0);
+        assert_eq!(app.get_opened(), 1, "the plinth opens the winner standing");
+        key(&app, Key::RightArrow);
+        assert_eq!((app.get_opened(), app.get_shown_winner()), (2, 1), "→ steps the opened picture");
+        key(&app, Key::Escape);
+        assert_eq!(app.get_opened(), -1);
+        key(&app, Key::RightArrow);
+        assert_eq!(app.get_shown_winner(), 2 % winners as i32, "closed, → switches the winner again");
+    }
+    // One winner: the arrows switch nothing.
+    results_of(&app, 12, 1);
+    app.set_shown_winner(0);
+    key(&app, Key::RightArrow);
+    assert_eq!(app.get_shown_winner(), 0);
 }
 
 /// A click at `x`, `y` in the window.
@@ -987,6 +1039,88 @@ fn fits_with_settings(app: &App, what: &str) {
     app.set_settings_open(false);
 }
 
+/// Asks that every text in the window showing `name` shows it whole: never
+/// elided, as wide as its one line or, wrapping, as wide as its longest
+/// word and as tall as its lines ([509]). At least one must show it.
+#[track_caller]
+fn whole(app: &App, name: &str, what: &str) {
+    use i_slint_core::item_tree::ItemRc;
+    use i_slint_core::items::{ComplexText, Item, SimpleText, TextOverflow, TextWrap};
+    use i_slint_core::layout::Orientation;
+    use i_slint_core::window::WindowInner;
+    use std::ops::ControlFlow;
+    let inner = WindowInner::from_pub(app.window());
+    let adapter = inner.window_adapter();
+    let root = ItemRc::new_root(inner.component());
+    let mut seen = 0;
+    root.visit_descendants(|item| {
+        if !item.is_visible() {
+            return ControlFlow::<()>::Continue(());
+        }
+        let size = item.geometry().size;
+        let found = if let Some(text) = item.downcast::<ComplexText>() {
+            let text = text.as_pin_ref();
+            text.text().contains(name).then(|| {
+                let info = |o: Orientation, cross: f32| text.layout_info(o, cross, &adapter, item);
+                (
+                    text.overflow(),
+                    text.wrap(),
+                    info(Orientation::Horizontal, -1.0),
+                    info(Orientation::Vertical, size.width),
+                )
+            })
+        } else if let Some(text) = item.downcast::<SimpleText>() {
+            let text = text.as_pin_ref();
+            text.text().contains(name).then(|| {
+                let info = |o: Orientation, cross: f32| text.layout_info(o, cross, &adapter, item);
+                (
+                    TextOverflow::Clip,
+                    TextWrap::NoWrap,
+                    info(Orientation::Horizontal, -1.0),
+                    info(Orientation::Vertical, size.width),
+                )
+            })
+        } else {
+            None
+        };
+        if let Some((overflow, wrap, across, down)) = found {
+            seen += 1;
+            assert!(overflow != TextOverflow::Elide, "{what}: {name:?} is set to elide");
+            let least = if wrap == TextWrap::NoWrap { across.preferred } else { across.min };
+            assert!(size.width + 0.5 >= least, "{what}: {name:?} is {} wide, needs {least}", size.width);
+            assert!(
+                size.height + 0.5 >= down.preferred,
+                "{what}: {name:?} is {} high, needs {}",
+                size.height,
+                down.preferred
+            );
+        }
+        ControlFlow::Continue(())
+    });
+    assert!(seen > 0, "{what}: nothing shows {name:?}");
+}
+
+/// `whole` for each of `names` at 1280 × 800 and at the window's least, in
+/// both looks; the window left at 1280 × 800 in the look it had.
+#[track_caller]
+fn whole_everywhere(app: &App, names: &[&str], what: &str) {
+    use zyme_app::look::{self, Look};
+    let had = look::shown(app);
+    for each in [Look::Original, Look::TightBevel] {
+        look::show(app, each);
+        for least in [false, true] {
+            let size =
+                if least { zyme_app::testing::minimum_size(app) } else { slint::LogicalSize::new(1280.0, 800.0) };
+            app.window().set_size(size);
+            for name in names {
+                whole(app, name, &format!("{what}, {each:?} at {} x {}", size.width, size.height));
+            }
+        }
+    }
+    look::show(app, had);
+    app.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+}
+
 /// The window stops at its minimum size and nothing is cut off there
 /// (`core/app-feel.md` §3.15), on every screen: the name, the opening (with
 /// more rounds than it holds), the lobby (hosting and joined, with more
@@ -1026,6 +1160,7 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
         .collect();
     app.set_rounds(ModelRc::new(VecModel::from(rounds)));
     fits_with_settings(&app, "the opening with thirty rounds");
+    whole_everywhere(&app, &[&format!("{long} 0")], "the opening's rounds");
     app.set_deaf("This machine can't hear rounds on its network: join by address instead.".into());
     fits(&app, "the opening, deaf");
 
@@ -1057,6 +1192,15 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
     app.set_played(true);
     app.set_round_line("Round 3 is on: you play from the next one, and watch this one's showing.".into());
     fits(&app, "a lobby of thirty");
+    // Its names whole, as long as a name can be ([509]).
+    let longest = "W".repeat(zyme_impress::rules::MAX_NAME);
+    let seats: Vec<SeatRow> = [longest.as_str(), "bo xxxxxxxxxxxxxxxxxxxxx"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| SeatRow { name: name.into(), you: index == 1, host: index == 0, waiting: false, wins: 3 })
+        .collect();
+    app.set_seats(ModelRc::new(VecModel::from(seats)));
+    whole_everywhere(&app, &[longest.as_str(), "bo xxxxxxxxxxxxxxxxxxxxx"], "the lobby's seats");
     app.set_played(false);
     app.set_round_line("".into());
 
@@ -1153,10 +1297,47 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
             "The winning picture is kept in ~/a folder with a very long name/that runs on and on/Impress.".into(),
         );
         fits_with_settings(&app, &format!("{toolset:?}: results for twelve"));
-        for winners in [2, 3, 5] {
+        for winners in [2, 3, 5, 12] {
             results_of(&app, 12, winners);
             app.set_winner_names(format!("{long}, {long} and {long}").into());
-            fits(&app, &format!("{toolset:?}: results for twelve, {winners} tied"));
+            for standing in [0, winners as i32 - 1] {
+                app.set_shown_winner(standing);
+                fits(&app, &format!("{toolset:?}: results for twelve, {winners} tied, the {standing} standing"));
+            }
+        }
+        // Names as long as a name can be (`rules::MAX_NAME`), whole: a tie
+        // of three, of five and a single winner, in the plinth's side, the
+        // rest's list and the foot's wins ([509]).
+        let least = zyme_app::testing::minimum_size(&app);
+        let max = zyme_impress::rules::MAX_NAME;
+        let names: Vec<String> =
+            (0..12).map(|at| format!("{at:02} {}", ["w", "x", "m"][at % 3].repeat(max - 3))).collect();
+        let unbroken = "W".repeat(max);
+        for (winners, of) in [(3, "a tie of three"), (5, "a tie of five"), (1, "a single winner")] {
+            let mut rows: Vec<ResultRow> = names
+                .iter()
+                .enumerate()
+                .map(|(at, name)| ResultRow { yours: at == 6, ..result(name, at < winners) })
+                .collect();
+            rows[winners].name = unbroken.as_str().into();
+            let winning: Vec<&str> = names.iter().take(winners).map(String::as_str).collect();
+            let together = crate::showing::names_together(&winning);
+            app.set_results(ModelRc::new(VecModel::from(rows)));
+            app.set_winners(winners as i32);
+            app.set_winner_names(together.as_str().into());
+            let wins: Vec<String> = names.iter().map(|name| format!("{name} 1")).collect();
+            app.set_tally_line(format!("12 AT THE TABLE · WINS: {}", wins.join(", ")).into());
+            app.set_shown_winner(0);
+            fits(&app, &format!("{toolset:?}: results with long names, {of}"));
+            let now = zyme_app::testing::minimum_size(&app);
+            assert_eq!(now.width, least.width, "{toolset:?}: long names, {of}, widen the window's least");
+            assert!(now.height <= least.height + 120.0, "{toolset:?}: long names, {of}: {} high", now.height);
+            let rest: Vec<&str> = [unbroken.as_str()]
+                .into_iter()
+                .chain(names[winners + 1..winners + 4].iter().map(String::as_str))
+                .collect();
+            whole_everywhere(&app, &[&[together.as_str()], &rest[..]].concat(), &format!("{toolset:?}: {of}"));
+            whole_everywhere(&app, &[wins[11].as_str()], &format!("{toolset:?}: {of}, the wins"));
         }
         app.invoke_open_picture(3);
         assert_eq!(app.get_opened(), 3);
@@ -1470,6 +1651,35 @@ fn every_screen_rendered() {
     shot("29-results-twelve-opened-minimum");
     app.invoke_close_picture();
     app.window().set_size(LogicalSize::new(1280.0, 800.0));
+
+    // Ties of 2, 3 and 5, the second winner standing for the last, then
+    // names as long as a name can be (`rules::MAX_NAME`): a tie of three
+    // and a single winner; each at 1280 × 800 and at the window's least.
+    let long: Vec<String> = ["ann", "bo", "cy"]
+        .iter()
+        .map(|name| format!("{name} {}", "x".repeat(zyme_impress::rules::MAX_NAME - name.len() - 1)))
+        .collect();
+    let mut shots = 30;
+    for (winners, named) in [(2, false), (3, false), (5, false), (3, true), (1, true)] {
+        let mut rows = table(winners);
+        if named {
+            for (row, name) in rows.iter_mut().zip(&long) {
+                row.name = name.as_str().into();
+            }
+        }
+        let names: Vec<&str> = rows.iter().take(winners).map(|row| row.name.as_str()).collect();
+        app.set_winner_names(crate::showing::names_together(&names).into());
+        app.set_results(ModelRc::new(VecModel::from(rows)));
+        app.set_winners(winners as i32);
+        app.set_winner_votes(if winners > 1 { "each from 11 votes" } else { "from 11 votes" }.into());
+        app.set_shown_winner(if winners > 1 { 1 } else { 0 });
+        let what = if named { format!("long-names-{winners}") } else { format!("tie-of-{winners}") };
+        shot(&format!("{shots}-results-{what}"));
+        app.window().set_size(zyme_app::testing::minimum_size(&app));
+        shot(&format!("{}-results-{what}-minimum", shots + 1));
+        app.window().set_size(LogicalSize::new(1280.0, 800.0));
+        shots += 2;
+    }
     for dir in [&one, &two, &three] {
         let _ = fs::remove_dir_all(dir);
     }

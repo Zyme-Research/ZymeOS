@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [509] #893 — Impress: the results show every tied winner and every name whole (8 December 2026)
+What: A tie now stands one winner at a time at the plinth's full size, in the canvas's shape, with a row of every tied winner's thumbnail under it; a click or ← and → (only with no picture open) switches which stands, however many tie. Names are never elided on the results, the opening or the lobby: the side's names shrink 2 px at a time and wrap past 18 px, the rest's names shrink to 11 px then break, the WINS line has a line of its own and wraps. The reported cut-off picture did not reproduce: rendered on Qt at 1280 × 800 and at the minimum, in both looks, every tied picture stood whole. What was cut was the names (the side's, elided, and anyone past a third winner reduced to "and 2 more") and the WINS line, elided at the minimum. zyme-impress 0.11.1.
+Where: fix/509-impress-results-ties
+Choices:
+- The thumbnail row sits under the base's band, as wide as the plinth: 42 px high in the canvas's shape (56 × 42 for landscape), 8 px apart, shrinking so any number keeps to the plinth's width. Each has a 3 px lime foot to mark it a winner, and the one standing has a lime frame. The plinth takes its shape from the picture handed in (4:3 before one comes).
+- Names: the side shrinks the winners' names to 18 px, then wraps between names. A row in THE REST shrinks from 14 to 11 px, then breaks onto a second line. "yours" and "View larger" move under the name, and the mean keeps a 72 px column. Names are measured by hidden texts at 100 px with no least size, so the window's minimum never counts them.
+- A tie of 4 or more sets every name together, "ann, bo, cy, di and eli". "and 2 more" is gone.
+- The WINS line moves above End and Next round so it can wrap. The results' minimum height grows 24 px (658 → 682 in Original, 698 → 722 in Tight bevel), and more only when wins or names wrap at the least width. The minimum width is unchanged at 826. Settings' 912 px is untouched.
+- Names in the lobby, in the opening's rounds and on the opened picture wrap instead of eliding. Version 0.11.0 → 0.11.1 (a behaviour change, no API).
+Files: `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/src/{window.rs,showing.rs,window_tests.rs}`, `crates/zyme-impress/docs/impress/index.md`, `crates/zyme-impress/Cargo.toml`, `Cargo.lock`, `apps/impress.md`, `components.md`
+
 ## [508] #892 — Impress: the host picks the canvas shape, landscape 4:3 by default, portrait 4:3 or square (8 December 2026)
 What: The host picks the canvas's shape beside the toolset, in the lobby and Settings under CANVAS: Landscape 4:3 (2000 × 1500, the default), Portrait 3:4 (1500 × 2000) or Square 1:1 (2000 × 2000). It is kept as `canvas` in `impress.json` (missing reads as landscape) and sent with the deal on wire version 5, so a version-4 machine is refused at hello. Every machine builds and hands in that size; the building says the ratio, the lobby line the words. zyme-impress 0.11.0. Replaces the [decided] "one square for everyone" by the author's ruling (decisions-log, 7 December 2026). Not yet looked at on a display.
 Where: feature/508-impress-canvas-shape

@@ -29,7 +29,8 @@
 //   five stars (a click or the keys 1 to 5, changeable until it moves on),
 //   or "Yours", which takes none.
 // - `results` ([280]) as Plinth ([502]): the winning picture large on a
-//   lime base at the left (a tie's two or three side by side on one), and
+//   lime base at the left (a tie's one at a time, a row of the tied
+//   winners' thumbnails under it switching which stands), and
 //   at the right the winner's name, its mean and stars, the rest in a
 //   scrolling list, highest first, yours marked; the table's wins at the
 //   foot, and Next round and End for the host, everyone else waiting for
@@ -441,9 +442,29 @@ export component App inherits AppWindow {
     out property <length> rest-row: 48px;
     out property <length> side-height: 520px;
     out property <color> scrim-ground: #0a0a0a.with-alpha(0.94);
-    // How many plinths stand: one, or a tie's first three. With no winner
-    // (no stars given), the top picture stands alone, unmarked.
-    out property <int> plinths: root.winners <= 1 ? 1 : min(3, root.winners);
+    // How many lead the results on the plinth: the winners, every one of a
+    // tie ([509]), or with no winner (no stars given) the top picture
+    // alone, unmarked. The rest's list holds the others.
+    out property <int> plinths: max(1, root.winners);
+    // A tie's row of the tied winners' thumbnails under the plinth, its
+    // height ([509]), and the least size the winners' names shrink to
+    // before they wrap between names.
+    out property <length> tie-row: 48px;
+    out property <length> name-least: 18px;
+    // The winners' names, measured on one line at 100 px, so the side
+    // column can shrink them until they fit (`names-measure`, below).
+    out property <length> names-width: names-measure.preferred-width;
+    // The table's wins on one line, and the room a rest row's mean keeps.
+    out property <length> tally-width: tally-measure.preferred-width;
+    out property <length> mean-room: 72px;
+    // Which of a tie's winners stands on the plinth, by its place, from 0.
+    in-out property <int> shown-winner: 0;
+    // Switches which tied winner stands, round from the last to the first.
+    public function step-winner(by: int) {
+        if root.plinths > 1 {
+            root.shown-winner = Math.mod(root.shown-winner + by, root.plinths);
+        }
+    }
     // Opens a picture of the results by its place, from 0; steps through
     // them in rank order, round from the last to the first; closes it.
     public function open-picture(index: int) {
@@ -459,6 +480,9 @@ export component App inherits AppWindow {
     }
     public function close-picture() {
         root.opened = -1;
+        if root.screen == Screen.results {
+            results-keys.focus();
+        }
     }
     title: "Impress";
     // Room for the building: the tools, the canvas and the right panel.
@@ -660,7 +684,11 @@ export component App inherits AppWindow {
         if root.screen == Screen.showing {
             show-keys.focus();
         }
+        if root.screen == Screen.results {
+            results-keys.focus();
+        }
         root.opened = -1;
+        root.shown-winner = 0;
     }
 
     VerticalLayout {
@@ -785,19 +813,20 @@ export component App inherits AppWindow {
                             text: "None heard yet. A round hosted on this network shows here within a few seconds.";
                         }
                         for round[index] in root.rounds: Rectangle {
-                            height: 36px;
                             background: row.has-hover && !root.joining ? Theme.wash : transparent;
 
                             HorizontalLayout {
+                                min-height: 36px;
                                 padding-left: 8px;
                                 padding-right: 8px;
                                 spacing: 12px;
+                                // The host's name whole, wrapping ([509]).
                                 Text {
                                     text: round.host;
                                     font-size: Theme.text-md;
                                     color: CustomTheme.app-ground-ink;
                                     vertical-alignment: center;
-                                    overflow: elide;
+                                    wrap: word-wrap;
                                     horizontal-stretch: 1;
                                 }
                                 Text {
@@ -939,14 +968,15 @@ export component App inherits AppWindow {
                         }
                         HRule { }
                         for seat in root.seats: HorizontalLayout {
-                            height: 28px;
+                            min-height: 28px;
                             spacing: 12px;
+                            // The name whole, wrapping ([509]).
                             Text {
                                 text: seat.name;
                                 font-size: Theme.text-md;
                                 color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
-                                overflow: elide;
+                                wrap: word-wrap;
                                 horizontal-stretch: 1;
                             }
                             if root.played: Text {
@@ -1006,9 +1036,11 @@ export component App inherits AppWindow {
                 // The results ([280]) as Plinth ([502]): the winning picture
                 // large on its lime base at the left, and at the right its
                 // maker's name, its mean, the rest in a scrolling list and
-                // the host's Next round and End. A tie stands two or three
-                // plinths side by side on one base. A picture clicked opens
-                // over the screen (the opened picture, below).
+                // the host's Next round and End. A tie stands one winner at
+                // a time, at the plinth's full size, with a row of the tied
+                // winners' thumbnails under it to switch between them
+                // ([509]). A picture clicked opens over the screen (the
+                // opened picture, below).
                 if root.screen == Screen.results: VerticalLayout {
                     HorizontalLayout {
                         height: 44px;
@@ -1036,49 +1068,63 @@ export component App inherits AppWindow {
                     // least size is fixed for the same reason: the plinth
                     // at its least beside the side column's least width,
                     // and the height that column needs with the name at
-                    // its largest and four rows in its list.
+                    // its largest and four rows in its list, and more for
+                    // names or wins that wrap there, measured on one line
+                    // and counted in lines of the side's least width.
                     plinth-page := Rectangle {
                         vertical-stretch: 1;
                         min-width: 2 * 24px + root.plinth-least + 32px + root.side-least;
-                        min-height: root.side-height + 2 * 24px;
+                        min-height: root.side-height + 2 * 24px + self.tally-room + self.names-room;
+                        property <length> tally-room: ceil(root.tally-width / (root.side-least - 8px)) * 16px + 8px;
+                        property <length> names-room: max(0px,
+                            ceil(root.names-width * (root.name-least / 100px) / (root.side-least - 8px)) * root.name-least * 1.3 - 110px);
 
                         property <length> pad-x: self.width >= 1100px ? 48px : 24px;
                         property <length> pad-top: self.height >= 640px ? 40px : 24px;
                         property <length> gap: self.width >= 1100px ? 56px : 32px;
-                        // The plinth: square, as large as the height allows
-                        // (560 px at 1280 × 800) and shrinking first, so the
-                        // side column keeps its least width.
-                        property <length> region: max(root.plinth-least, min(
-                            self.height - self.pad-top - 110px,
+                        // The winner standing: one, or a tie's chosen one.
+                        property <int> standing: max(0, min(root.shown-winner, root.plinths - 1));
+                        property <image> picture: root.results[self.standing].picture;
+                        // The canvas's shape ([508]), from the picture handed
+                        // in; 4:3, the default shape, before it has come.
+                        property <float> aspect: self.picture.width > 0 && self.picture.height > 0
+                            ? self.picture.width / self.picture.height : 4 / 3;
+                        // A tie's row of thumbnails under the base.
+                        property <length> row-room: root.plinths > 1 ? root.tie-row + 12px : 0px;
+                        // The room the plinth may take: as large as the height
+                        // allows (560 px high at 1280 × 800 for a square)
+                        // and shrinking first, so the side column keeps its
+                        // least width; its long side never under 200 px.
+                        property <length> room-w: max(root.plinth-least, min(
                             self.width - 2 * self.pad-x - self.gap - root.side-least,
                             self.width * 0.44));
-                        // Each plinth's picture: a tie's divide the region.
-                        property <length> each: (self.region - (root.plinths - 1) * 12px) / root.plinths;
+                        property <length> room-h: max(root.plinth-least, self.height - self.pad-top - 110px - self.row-room);
+                        // The plinth: the picture's own shape, whole, fitted
+                        // in that room. The base and the side follow its width.
+                        property <length> region: min(self.room-w, self.room-h * self.aspect);
+                        property <length> each: self.region / self.aspect;
 
-                        for result[index] in root.results: Rectangle {
-                            visible: index < root.plinths;
-                            x: plinth-page.pad-x + index * (plinth-page.each + 12px);
+                        // The picture standing, on the pasteboard's tone so a
+                        // picture with clear corners still stands as the
+                        // canvas handed in.
+                        Rectangle {
+                            x: plinth-page.pad-x;
                             y: plinth-page.pad-top;
-                            width: plinth-page.each;
+                            width: plinth-page.region;
                             height: plinth-page.each;
-                            // The square on the pasteboard's tone, so a
-                            // picture with clear corners still stands as
-                            // the canvas handed in, and one of another
-                            // shape ([508]) letterboxed in it.
                             background: Theme.pasteboard;
                             Image {
                                 width: parent.width;
                                 height: parent.height;
-                                source: result.picture;
+                                source: plinth-page.picture;
                                 image-fit: contain;
                             }
                             TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { root.open-picture(index); }
+                                clicked => { root.open-picture(plinth-page.standing); }
                             }
                         }
-                        // The base: lime, dark text in mono, one under every
-                        // plinth of a tie.
+                        // The base: lime, dark text in mono.
                         Rectangle {
                             x: plinth-page.pad-x;
                             y: plinth-page.pad-top + plinth-page.each;
@@ -1106,10 +1152,57 @@ export component App inherits AppWindow {
                             height: 10px;
                             background: root.base-ground.with-alpha(0.35);
                         }
+                        // A tie's winners, each a thumbnail in the canvas's
+                        // shape with a lime foot (a winner), the one standing
+                        // framed in the lime; a click stands it. As large as
+                        // the tie-row allows, smaller so the row keeps to the
+                        // plinth's width however many tie ([509]).
+                        if root.plinths > 1: Rectangle {
+                            x: plinth-page.pad-x;
+                            y: plinth-page.pad-top + plinth-page.each + 32px + 12px;
+                            width: plinth-page.region;
+                            height: root.tie-row;
+                            property <length> spacing: 8px;
+                            property <length> cell-w: min(
+                                (root.tie-row - 6px) * plinth-page.aspect,
+                                (self.width - (root.plinths - 1) * self.spacing) / root.plinths);
+                            property <length> cell-h: self.cell-w / plinth-page.aspect;
+                            for result[index] in root.results: Rectangle {
+                                visible: index < root.plinths;
+                                x: index * (parent.cell-w + parent.spacing);
+                                y: 0;
+                                width: parent.cell-w;
+                                height: parent.cell-h + 6px;
+                                Rectangle {
+                                    height: parent.height - 6px;
+                                    y: 0;
+                                    background: Theme.pasteboard;
+                                    border-width: index == plinth-page.standing ? 2px : Theme.hairline;
+                                    border-color: index == plinth-page.standing ? Theme.alarm : Theme.line;
+                                    ZPicture {
+                                        x: parent.border-width;
+                                        y: parent.border-width;
+                                        width: parent.width - 2 * parent.border-width;
+                                        height: parent.height - 2 * parent.border-width;
+                                        source: result.image;
+                                        image-fit: contain;
+                                    }
+                                }
+                                Rectangle {
+                                    y: parent.height - 3px;
+                                    height: 3px;
+                                    background: index == plinth-page.standing ? root.base-ground : root.base-ground.with-alpha(0.35);
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.shown-winner = index; }
+                                }
+                            }
+                        }
                         // Where the winning picture was kept.
                         Hint {
                             x: plinth-page.pad-x;
-                            y: plinth-page.pad-top + plinth-page.each + 32px + 12px;
+                            y: plinth-page.pad-top + plinth-page.each + 32px + 12px + plinth-page.row-room;
                             width: plinth-page.region;
                             height: max(0px, parent.height - self.y - 8px);
                             font-size: Theme.text-xs;
@@ -1129,15 +1222,19 @@ export component App inherits AppWindow {
                             }
                             Text {
                                 // About 120 px, smaller for a tie's names set
-                                // together, and in a smaller window.
-                                property <length> size: min(120px, plinth-side.width * 0.21, plinth-page.height * 0.17) * (root.winners > 1 ? 0.6 : 1);
+                                // together and in a smaller window, and
+                                // shrinking 2 px at a time until they fit on
+                                // one line ([509]): never elided. Past the
+                                // least (18 px) they wrap between names.
+                                property <length> most: min(120px, plinth-side.width * 0.21, plinth-page.height * 0.17) * (root.winners > 1 ? 0.6 : 1);
+                                property <length> fits: root.names-width > 0 ? plinth-side.width / root.names-width * 100px * 0.97 : self.most;
+                                property <length> size: max(root.name-least, min(self.most, floor(self.fits / 2px) * 2px));
                                 text: root.winner-names;
                                 font-size: self.size;
                                 font-weight: 700;
                                 letter-spacing: -0.04 * self.size;
                                 color: CustomTheme.app-ground-ink;
-                                overflow: elide;
-                                min-width: 0px;
+                                wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 spacing: 12px;
@@ -1234,42 +1331,51 @@ export component App inherits AppWindow {
                                                     }
                                                 }
                                             }
-                                            Text {
-                                                text: result.name;
-                                                font-size: Theme.text-md;
-                                                color: CustomTheme.app-ground-ink;
-                                                vertical-alignment: center;
-                                                overflow: elide;
+                                            // The name whole ([509]): shrinking a
+                                            // pixel at a time to 11 px until it fits
+                                            // the room the row leaves it (its width
+                                            // less the place, the thumbnail, the
+                                            // mean and the gaps), then breaking onto
+                                            // a second line; never elided. Yours
+                                            // and the hover's hint under it.
+                                            VerticalLayout {
+                                                alignment: center;
                                                 horizontal-stretch: 1;
-                                                min-width: 0px;
-                                            }
-                                            // A winner past the plinths (more than
-                                            // three tied), and yours.
-                                            if result.winner: Text {
-                                                text: "winner";
-                                                font-size: Theme.text-xs;
-                                                color: Theme.alarm;
-                                                vertical-alignment: center;
-                                            }
-                                            if result.yours: Text {
-                                                text: "yours";
-                                                font-size: Theme.text-xs;
-                                                color: CustomTheme.app-ground-muted;
-                                                vertical-alignment: center;
-                                            }
-                                            if rest-touch.has-hover: Text {
-                                                text: "View larger";
-                                                font-size: Theme.text-xs;
-                                                color: CustomTheme.app-ground-muted;
-                                                vertical-alignment: center;
+                                                property <length> room: rest.width - 2 * 8px - 20px - 36px - root.mean-room - 3 * 12px;
+                                                Text {
+                                                    property <length> fits: name-measure.preferred-width > 0
+                                                        ? parent.room / name-measure.preferred-width * 100px * 0.97 : Theme.text-md;
+                                                    text: result.name;
+                                                    font-size: max(Theme.text-xs, min(Theme.text-md, floor(self.fits / 1px) * 1px));
+                                                    color: CustomTheme.app-ground-ink;
+                                                    wrap: char-wrap;
+                                                }
+                                                if result.yours || rest-touch.has-hover: Text {
+                                                    text: result.yours && rest-touch.has-hover ? "yours · View larger" : result.yours ? "yours" : "View larger";
+                                                    font-size: Theme.text-xs;
+                                                    color: CustomTheme.app-ground-muted;
+                                                }
                                             }
                                             Text {
+                                                min-width: root.mean-room;
                                                 text: result.mean;
                                                 font-family: Theme.mono;
                                                 font-size: Theme.text-md;
                                                 color: CustomTheme.app-ground-ink;
                                                 horizontal-alignment: right;
                                                 vertical-alignment: center;
+                                            }
+                                        }
+                                        // The name on one line at 100 px, unseen.
+                                        Rectangle {
+                                            width: 0px;
+                                            height: 0px;
+                                            visible: false;
+                                            name-measure := Text {
+                                                min-width: 0px;
+                                                min-height: 0px;
+                                                text: result.name;
+                                                font-size: 100px;
                                             }
                                         }
                                         Rectangle {
@@ -1294,27 +1400,28 @@ export component App inherits AppWindow {
                             }
                             Rectangle { height: 16px; }
 
-                            // The table and its wins; the host's End and Next
-                            // round, or a joiner's wait.
-                            HorizontalLayout {
+                            // The table and its wins, whole: a line of its
+                            // own, wrapping between names ([509]); under it
+                            // the host's End and Next round, or a joiner's
+                            // wait.
+                            Text {
+                                text: root.tally-line;
+                                font-family: Theme.mono;
+                                font-size: Theme.text-xs;
+                                letter-spacing: 0.06 * Theme.text-xs;
+                                color: CustomTheme.app-ground-muted;
+                                wrap: word-wrap;
+                            }
+                            if root.hosting: Rectangle { height: 8px; }
+                            if root.hosting: HorizontalLayout {
                                 spacing: 8px;
-                                Text {
-                                    text: root.tally-line;
-                                    font-family: Theme.mono;
-                                    font-size: Theme.text-xs;
-                                    letter-spacing: 0.06 * Theme.text-xs;
-                                    color: CustomTheme.app-ground-muted;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    horizontal-stretch: 1;
-                                    min-width: 0px;
-                                }
-                                if root.hosting: ZButton {
+                                alignment: end;
+                                ZButton {
                                     text: "End";
                                     enabled: root.can-end;
                                     clicked => { root.end-game(); }
                                 }
-                                if root.hosting: InkButton {
+                                InkButton {
                                     text: "Next round";
                                     enabled: root.can-start;
                                     clicked => { root.start-round(); }
@@ -1821,6 +1928,50 @@ export component App inherits AppWindow {
                 }
             }
 
+            // The results' keys while no picture is open: ← and → switch
+            // which of a tie's winners stands on the plinth ([509]). Of no
+            // size, so it takes no click.
+            results-keys := FocusScope {
+                width: 0px;
+                height: 0px;
+                enabled: root.screen == Screen.results && root.opened < 0;
+                key-pressed(event) => {
+                    if event.text == Key.LeftArrow {
+                        root.step-winner(-1);
+                        return accept;
+                    }
+                    if event.text == Key.RightArrow {
+                        root.step-winner(1);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            // The winners' names and the table's wins, each on one line at
+            // the size the side column measures them by, unseen. Of no least
+            // size, so the window's minimum never counts them.
+            Rectangle {
+                width: 0px;
+                height: 0px;
+                visible: false;
+                names-measure := Text {
+                    min-width: 0px;
+                    min-height: 0px;
+                    text: root.winner-names;
+                    font-size: 100px;
+                    font-weight: 700;
+                    letter-spacing: -4px;
+                }
+                tally-measure := Text {
+                    min-width: 0px;
+                    min-height: 0px;
+                    text: root.tally-line;
+                    font-family: Theme.mono;
+                    font-size: Theme.text-xs;
+                    letter-spacing: 0.06 * Theme.text-xs;
+                }
+            }
+
             // A picture opened over the results ([502]): as large as fits
             // under a near-black scrim, ← and → (and the arrow keys)
             // stepping through every picture in rank order, Esc, ✕ or a
@@ -1887,7 +2038,7 @@ export component App inherits AppWindow {
                     x: opened-page.picture-x;
                     y: opened-page.picture-y + opened-page.side + 12px;
                     width: opened-page.side;
-                    height: 24px;
+                    height: max(24px, self.preferred-height);
                     spacing: 12px;
                     Text {
                         text: (root.opened + 1) + " / " + root.results.length;
@@ -1896,15 +2047,15 @@ export component App inherits AppWindow {
                         color: Theme.light-ink.with-alpha(0.6);
                         vertical-alignment: center;
                     }
+                    // The name whole, wrapping ([509]).
                     Text {
                         text: opened-page.shown.name;
                         font-size: Theme.text-md;
                         font-weight: 600;
                         color: Theme.light-ink;
                         vertical-alignment: center;
-                        overflow: elide;
+                        wrap: word-wrap;
                         horizontal-stretch: 1;
-                        min-width: 0px;
                     }
                     Text {
                         text: opened-page.shown.votes == 1 ? "1 vote" : opened-page.shown.votes + " votes";

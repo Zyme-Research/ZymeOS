@@ -206,7 +206,8 @@ fn show_results(app: &App, game: &Game) {
 
 /// The results' rows, put up only when they changed: each carries its
 /// picture larger for the plinth and the opened picture, too much to copy
-/// on every tick. New results close an opened picture.
+/// on every tick. New results close an opened picture and stand a tie's
+/// first winner.
 fn show_result_rows(app: &App, game: &Game, you: zyme_impress::wire::PlayerId) {
     let mut hasher = DefaultHasher::new();
     you.hash(&mut hasher);
@@ -221,6 +222,7 @@ fn show_result_rows(app: &App, game: &Game, you: zyme_impress::wire::PlayerId) {
     }
     app.set_results_stamp(stamp);
     app.set_opened(-1);
+    app.set_shown_winner(0);
     let rows: Vec<ResultRow> = game
         .results
         .iter()

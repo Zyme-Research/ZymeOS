@@ -79,6 +79,8 @@ Once every picture is in, they're shown one at a time, full-window, on every mac
 
 After the last picture, everyone sees the same results: every picture with its maker's name, its average and how many voted, highest first. The winner is marked (in a tie, each of them), and so is yours. At the right are the wins so far for everyone at the table.
 
+In a tie, one winner's picture stands large at a time, with a row of every tied winner's picture under it: click one, or press ← and →, to stand it. Click the large picture to open it.
+
 What is kept in your output folder (`~/Impress` at first) is the host's choice; see "What's kept" below. With the winner kept, the base under it says SAVED ON EVERY MACHINE, and the line under that says where.
 
 Then the host chooses:

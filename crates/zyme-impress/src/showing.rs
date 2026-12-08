@@ -108,14 +108,13 @@ pub fn mean(mean: Option<f32>) -> String {
 }
 
 /// The winners' names set together, as the plinth's side says them: "ann",
-/// "ann and bo", "ann, bo and cy", and past three "ann, bo, cy and 2 more".
+/// "ann and bo", "ann, bo and cy", and however many tie every name, the
+/// last after "and" ([509]: the side shrinks or wraps them, never cuts one).
 pub fn names_together(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).to_owned(),
-        [first, second] => format!("{first} and {second}"),
-        [first, second, third] => format!("{first}, {second} and {third}"),
-        [first, second, third, rest @ ..] => format!("{first}, {second}, {third} and {} more", rest.len()),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -182,7 +181,7 @@ mod tests {
         assert_eq!(names_together(&["ann"]), "ann");
         assert_eq!(names_together(&["ann", "bo"]), "ann and bo");
         assert_eq!(names_together(&["ann", "bo", "cy"]), "ann, bo and cy");
-        assert_eq!(names_together(&["ann", "bo", "cy", "di", "eli"]), "ann, bo, cy and 2 more");
+        assert_eq!(names_together(&["ann", "bo", "cy", "di", "eli"]), "ann, bo, cy, di and eli");
         assert_eq!(names_together(&[]), "");
     }
 
