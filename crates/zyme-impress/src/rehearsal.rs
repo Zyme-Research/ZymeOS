@@ -33,7 +33,7 @@ use crate::find::Finder;
 use crate::host::{Host, Options};
 use crate::join::{Event, Player};
 use crate::rules::{MAX_PLAYERS, Timing};
-use crate::wire::{Blob, Toolset};
+use crate::wire::{Blob, Keep, Toolset};
 
 /// The most two machines' clocks may differ by: the arrival of one tick of
 /// the host's clock at the first machine and at the last. The window shows
@@ -203,6 +203,7 @@ pub fn run(plan: &Plan) -> Result<Report, String> {
             .map(|n| Picture { name: format!("dealt-{n}.jpg"), bytes: bytes(&mut rng, b"\xff\xd8\xff", plan.dealt) })
             .collect(),
         toolset: Toolset::Full,
+        keep: Keep::default(),
     };
     let names: Vec<String> = (1..=plan.players + 1).map(|n| format!("player {n}")).collect();
     let handed = (0..plan.players).map(|_| bytes(&mut rng, b"\x89PNG\r\n\x1a\n", plan.handed)).collect();

@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model};
 use zyme_impress::host::Options;
 use zyme_impress::join::HOST_GONE;
 use zyme_impress::rules::Timing;
-use zyme_impress::wire::{Stage, Toolset};
+use zyme_impress::wire::{Keep, Stage, Toolset};
 use zyme_io::Config;
 
 use super::*;
@@ -786,6 +786,83 @@ fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
     assert_eq!(Game::new(Some(config(&one))).toolset, Toolset::Promise);
     window::show(&app, &ann);
     assert_eq!(app.get_toolset(), 1, "the chooser shows the one chosen");
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
+}
+
+/// The host picks which pictures are saved ([506]): it reaches the joiner
+/// with the deal, the building and the lobby line name it, the results' base
+/// and note follow it, and each folder holds what it says.
+#[test]
+fn the_host_picks_which_pictures_are_saved() {
+    let (one, two) = (scratch("keep-host"), scratch("keep-joiner"));
+    let mut ann = named(&one, "ann");
+    let mut bo = named(&two, "bo");
+    pictures(&one.join("Zyme"), 15);
+    assert_eq!(ann.keep, Keep::Winner, "your own and the winner until the host chooses another");
+    // The joiner's own choice is for the rounds it hosts.
+    bo.set_keep(Keep::All);
+    table_of_two(&mut ann, &mut bo);
+    let app = window();
+    window::show(&app, &ann);
+    let offered: Vec<String> = app.get_keeps().iter().map(|name| name.to_string()).collect();
+    assert_eq!(offered, ["Only your own", "Your own and the winner", "Every composition"]);
+    assert_eq!(app.get_keep(), 1);
+
+    // Each round's choice, what the building says, whether the base says
+    // the winner is saved everywhere, and the pictures each folder gains:
+    // ann wins every round.
+    let rounds = [
+        (Keep::Own, "SAVES YOUR OWN", false, [1, 1]),
+        (Keep::Winner, "SAVES YOURS + THE WINNER", true, [1, 2]),
+        (Keep::All, "SAVES EVERY ONE", true, [2, 2]),
+    ];
+    let mut had = [0, 0];
+    for (round, (keep, says, everywhere, gained)) in (1u32..).zip(rounds) {
+        ann.set_keep(keep);
+        ann.start();
+        let mut games = [&mut ann, &mut bo];
+        until(&mut games, "the round dealt", |g| {
+            g.iter().all(|game| game.can_build() && game.seated.as_ref().is_some_and(|s| s.view.round == round))
+        });
+        for game in games.iter() {
+            assert_eq!(game.round_keep(), keep, "the choice reached every machine with the deal");
+            window::show(&app, game);
+            assert_eq!(app.get_round_keep(), says);
+            let line = window::round_line(game);
+            assert!(line.contains(&says.to_lowercase()), "{line}");
+        }
+        build_and_hand_in(&mut games);
+        show_and_rate(&app, &mut games, &["ann", "bo"], round, |maker| if maker == "ann" { 5 } else { 1 });
+        until(&mut games, "the results", |g| {
+            g.iter().all(|game| {
+                game.screen() == game::Screen::Results && game.seated.as_ref().is_some_and(|s| s.view.round == round)
+            })
+        });
+        window::show(&app, games[1]);
+        assert_eq!(app.get_winner_saved(), everywhere, "{keep:?}");
+        let note = app.get_results_note().to_string();
+        match keep {
+            Keep::Own => assert_eq!(note, "Only your own picture was kept, as you handed it in."),
+            Keep::Winner => assert!(note.starts_with("The winning picture is kept in"), "{note}"),
+            Keep::All => assert!(note.starts_with("Every picture of the round is kept in"), "{note}"),
+        }
+        let now = [kept(&one), kept(&two)];
+        assert_eq!([now[0] - had[0], now[1] - had[1]], gained, "{keep:?}");
+        had = now;
+    }
+    // bo's folder names ann's picture, saved under `all`, as the winner's.
+    let names: Vec<String> = fs::read_dir(two.join("Impress"))
+        .expect("kept")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.iter().filter(|n| n.starts_with("impress-win-")).count(), 2, "{names:?}");
+    // The host's choice is remembered in impress.json, the joiner's its own.
+    assert_eq!(Game::new(Some(config(&one))).keep, Keep::All);
+    ann.set_keep(Keep::Own);
+    assert_eq!(Game::new(Some(config(&one))).keep, Keep::Own);
+    assert_eq!(Game::new(Some(config(&two))).keep, Keep::All);
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
 }

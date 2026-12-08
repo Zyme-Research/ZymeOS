@@ -19,7 +19,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use zyme_impress::find::{Finder, Round};
-use zyme_impress::wire::{Stage, Toolset};
+use zyme_impress::wire::{Keep, Stage, Toolset};
 use zyme_io::{AppIo, Config};
 
 use crate::bench;
@@ -86,7 +86,12 @@ pub fn round_line(game: &Game) -> String {
     let Some(seated) = &game.seated else { return String::new() };
     let view = &seated.view;
     let theme = view.theme.as_deref().map(|t| format!(" · “{t}”")).unwrap_or_default();
-    let round = format!("Round {}{theme}", view.round);
+    // The round's toolset and the pictures it saves, once dealt here.
+    let rules = match (view.toolset, view.keep) {
+        (Some(toolset), Some(keep)) => format!(" · {} tools · {}", toolset.name(), keep.said().to_lowercase()),
+        _ => String::new(),
+    };
+    let round = format!("Round {}{theme}{rules}", view.round);
     match view.stage {
         Stage::Lobby => String::new(),
         Stage::Compose => {
@@ -174,7 +179,14 @@ fn show_results(app: &App, game: &Game) {
     app.set_winner_votes(showing::winner_votes(&votes).into());
     app.set_you_won(game.you_won());
     app.set_tally_line(showing::tally_line(&seated.view.players).into());
+    let keep = game.round_keep();
+    app.set_winner_saved(keep != Keep::Own);
     let note = match (&game.winner_kept, game.you_won()) {
+        // Only your own: nothing else was kept, whoever won.
+        _ if keep == Keep::Own => "Only your own picture was kept, as you handed it in.".to_owned(),
+        (Some(folder), _) if keep == Keep::All => {
+            format!("Every picture of the round is kept in {}, yours as you handed it in.", pretty(folder))
+        }
         (Some(folder), true) => {
             format!("You won, in a tie: the others' winning pictures are kept in {}.", pretty(folder))
         }
@@ -360,6 +372,7 @@ fn show_building(app: &App, game: &Game) {
     sync(app.get_layers(), layers, |rows| app.set_layers(rows));
     let toolset = game.bench.toolset;
     app.set_round_toolset(format!("{} TOOLS", toolset.name().to_uppercase()).into());
+    app.set_round_keep(view.keep.unwrap_or_default().said().into());
     app.set_layer_chips(toolset == Toolset::Full);
     sync(app.get_tool_buttons(), buttons(game.tool_buttons()), |rows| app.set_tool_buttons(rows));
     sync(app.get_option_buttons(), buttons(game.option_buttons()), |rows| app.set_option_buttons(rows));
@@ -436,6 +449,12 @@ fn show_folders(app: &App, game: &Game) {
     }
     app.set_toolset(Toolset::ALL.iter().position(|&each| each == game.toolset).map_or(0, |at| at as i32));
     app.set_toolset_line(game.toolset.line().into());
+    if app.get_keeps().row_count() == 0 {
+        let names: Vec<SharedString> = Keep::ALL.iter().map(|keep| keep.name().into()).collect();
+        app.set_keeps(ModelRc::new(VecModel::from(names)));
+    }
+    app.set_keep(Keep::ALL.iter().position(|&each| each == game.keep).map_or(0, |at| at as i32));
+    app.set_keep_line(game.keep.line().into());
     let Some(io) = &game.io else {
         app.set_input_folder("no home folder".into());
         app.set_output_folder("no home folder".into());
@@ -691,6 +710,11 @@ pub fn wire(app: &App, shared: &Shared) {
     app.on_choose_toolset(change(app, shared, |game, index: i32| {
         if let Some(&toolset) = usize::try_from(index).ok().and_then(|index| Toolset::ALL.get(index)) {
             game.set_toolset(toolset);
+        }
+    }));
+    app.on_choose_keep(change(app, shared, |game, index: i32| {
+        if let Some(&keep) = usize::try_from(index).ok().and_then(|index| Keep::ALL.get(index)) {
+            game.set_keep(keep);
         }
     }));
     // The prompts file, handed to its default app (Write, as any text file

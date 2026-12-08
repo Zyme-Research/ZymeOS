@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [506] #890 — Impress: the host chooses which compositions are saved: only your own, your own and the winner, or every one (7 December 2026)
+What: The host now chooses which finished pictures every machine saves: **Only your own**, **Your own and the winner** (the default, as before) or **Every composition**. The choice is stored as `keep` in `impress.json` (zyme-impress 0.10.0) and travels as a field of the deal on wire version 4, so a version-3 player is refused at hello. It is set under SAVED PICTURES in the host's lobby and in Settings. The building and the lobby line name it, and the plinth's base says SAVED ON EVERY MACHINE only when the winner is saved. Under `all`, other players' pictures are saved as `impress-<stamp>-<maker>.png`. Tests: a three-machine loopback round under each choice checks every output folder, plus a version-3 refusal and a window test of two `Game`s. Not yet looked at on a display.
+Where: fix/506-impress-keep
+Choices:
+- The heading is SAVED PICTURES. The building's label is "SAVES YOUR OWN" / "SAVES YOURS + THE WINNER" / "SAVES EVERY ONE", which sits beside "FULL TOOLS". The lobby line appends "Full tools · saves your own" once a round is dealt.
+- The three buttons are stacked one per line, not in a row, using a `stacked` switch on the shared `ToolsetChooser` (which also gained a `title`). At the window's 452 px minimum, the spec's labels don't fit on one row: the minimum-size test cut "Every composition" off. Shortening the labels would have broken the spec's wording.
+- File names under `all`: the winner is still `impress-win-<stamp>.png`, saved once, and anyone else's is `impress-<stamp>-<maker>.png`. To make a name file-safe (`join::file_safe`), letters and digits are kept, every other run becomes one `-`, and an empty result becomes "player".
+- `join::keep_winners` became `join::keep_results(rows, pictures, you, keep, folder)`, so the library decides what is saved and the loopback test exercises the same code the window uses. The settings functions are `zyme_impress::saving` / `keep_saving` (`keep_keep` read badly).
+- The wire version goes 3 → 4 and the crate version 0.9.0 → 0.10.0, with the components.md version column updated to match.
+Files: `crates/zyme-impress/src/{wire.rs,deal.rs,rules.rs,join.rs,lib.rs,game.rs,window.rs,rehearsal.rs,tests.rs,window_tests.rs}`, `crates/zyme-impress/ui/app.slint`, `crates/zyme-impress/docs/impress/index.md`, `crates/zyme-impress/Cargo.toml`, `Cargo.lock`, `apps/impress.md`, `components.md`
+
 ## [513] #902 — CI: optimise Deck and the workspace crates its tests drive, so test builds stop spending 20 minutes at opt-level 0 (8 December 2026)
 What: `zyme-deck`, `zyme-upscaler`, `zyme-io` and `zyme-matte` build at `opt-level = 3` in the dev profile, beside zyme-format and zyme-canvas. CI's "fmt, clippy, test" job: 23m07s on this PR (run 47994725071) against 36m55s before; Deck's main tests 218.66 s against 1227.79 s.
 Where: fix/513-deck-opt-level

@@ -216,8 +216,11 @@ component Chip inherits Rectangle {
     }
 }
 
-// The host's choice of toolset ([290]): one of three, and what it means.
+// The host's choice of toolset ([290]), or of the pictures saved ([506]):
+// one of three, and what it means.
 component ToolsetChooser inherits VerticalLayout {
+    in property <string> title: "TOOLS";
+    in property <bool> stacked;
     in property <[string]> names;
     in property <int> chosen;
     in property <string> line;
@@ -227,16 +230,28 @@ component ToolsetChooser inherits VerticalLayout {
 
     spacing: 6px;
     Label {
-        text: "TOOLS";
+        text: root.title;
         color: root.muted;
     }
-    HorizontalLayout {
+    if !root.stacked: HorizontalLayout {
         spacing: 6px;
         alignment: start;
         for name[index] in root.names: ZButton {
             text: name;
             active: root.chosen == index;
             clicked => { root.choose(index); }
+        }
+    }
+    // Names too long for one row at the window's narrowest: one a line.
+    if root.stacked: VerticalLayout {
+        spacing: 6px;
+        for name[index] in root.names: HorizontalLayout {
+            alignment: start;
+            ZButton {
+                text: name;
+                active: root.chosen == index;
+                clicked => { root.choose(index); }
+            }
         }
     }
     Text {
@@ -514,6 +529,15 @@ export component App inherits AppWindow {
     in property <string> toolset-line;
     // The round's own toolset, as its screen says it ("FULL TOOLS").
     in property <string> round-toolset;
+    // Which finished pictures a host saves on every machine ([506]), the
+    // one chosen for the rounds hosted here, and what it means.
+    in property <[string]> keeps;
+    in property <int> keep;
+    in property <string> keep-line;
+    // The round's own choice, as its screen says it ("SAVES YOUR OWN"),
+    // and whether it saves the winner on every machine.
+    in property <string> round-keep;
+    in property <bool> winner-saved: true;
     // What the round's toolset has, as Rust lists it (`src/bench.rs`):
     // the tool bar, the options bar for the tool in hand, the tool's
     // dials, the current layer's under their title, the buttons under
@@ -587,6 +611,8 @@ export component App inherits AppWindow {
     callback open-prompts();
     // The host's toolset chosen, by its place in `toolsets`.
     callback choose-toolset(int);
+    // The pictures saved chosen, by its place in `keeps`.
+    callback choose-keep(int);
     // The building: a key-down for the dispatcher, a picture placed from
     // the strip, a command by its id (a tool, a button, a menu item), a
     // dial moved and let go, a layer's row clicked (with Mod), its eye and
@@ -881,6 +907,14 @@ export component App inherits AppWindow {
                                 line: root.toolset-line;
                                 choose(index) => { root.choose-toolset(index); }
                             }
+                            ToolsetChooser {
+                                title: "SAVED PICTURES";
+                                stacked: true;
+                                names: root.keeps;
+                                chosen: root.keep;
+                                line: root.keep-line;
+                                choose(index) => { root.choose-keep(index); }
+                            }
                         }
 
                         Rectangle { height: 8px; }
@@ -1042,7 +1076,7 @@ export component App inherits AppWindow {
                                     text: (root.winners == 0 ? "NO WINNER" : root.winners > 1 ? "WINNERS" : "WINNER") + " · ROUND " + root.round;
                                     horizontal-stretch: 1;
                                 }
-                                if plinth-page.region >= 300px: BaseText {
+                                if plinth-page.region >= 300px && root.winner-saved: BaseText {
                                     text: "SAVED ON EVERY MACHINE";
                                     horizontal-alignment: right;
                                 }
@@ -1430,6 +1464,9 @@ export component App inherits AppWindow {
                             Label {
                                 text: root.round-toolset;
                                 color: CustomTheme.app-ground-ink;
+                            }
+                            Label {
+                                text: root.round-keep;
                             }
                             // Room for the menu bar's titles (`menubar`,
                             // last in the window so its menus draw over
@@ -1971,6 +2008,18 @@ export component App inherits AppWindow {
                         chosen: root.toolset;
                         line: "A round you host is built with: " + root.toolset-line;
                         choose(index) => { root.choose-toolset(index); }
+                    }
+                    Rectangle { height: 4px; }
+                    // The pictures saved ([506]): the host's choice, for the
+                    // next deal.
+                    ToolsetChooser {
+                        title: "SAVED PICTURES";
+                        stacked: true;
+                        muted: Theme.muted;
+                        names: root.keeps;
+                        chosen: root.keep;
+                        line: "A round you host saves: " + root.keep-line;
+                        choose(index) => { root.choose-keep(index); }
                     }
                     Rectangle { height: 4px; }
                     // The theme prompt ([289]): the host's choice, and the file

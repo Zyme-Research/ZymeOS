@@ -23,7 +23,7 @@ use zyme_impress::host::{Host, Options};
 use zyme_impress::join::{self, Event, Player, View};
 use zyme_impress::rules::{MAX_NAME, MIN_PLAYERS, STARS};
 use zyme_impress::themes;
-use zyme_impress::wire::{self, Blob, Row, Stage, Toolset};
+use zyme_impress::wire::{self, Blob, Keep, Row, Stage, Toolset};
 use zyme_io::{AppIo, Config, Draw};
 
 use crate::bench::{self, Bench};
@@ -76,6 +76,10 @@ pub struct Game {
     /// The toolset a round hosted here is built with ([290]): the host's
     /// choice, kept in `impress.json`, Full until another is chosen.
     pub toolset: Toolset,
+    /// Which finished pictures a round hosted here saves on every machine
+    /// ([506]): the host's choice, kept in `impress.json`, your own and the
+    /// winner until another is chosen.
+    pub keep: Keep,
     /// The rounds heard on the network, by host name.
     pub rounds: Vec<Round>,
     /// Why no rounds can be heard here, if they can't.
@@ -108,7 +112,8 @@ pub struct Game {
     shown_fresh: bool,
     /// The round's results, ranked, each with its thumbnail.
     pub results: Vec<Placed>,
-    /// Where this round's winning picture was kept, if it was (not when the
+    /// Where this round's results kept others' pictures, if they kept any
+    /// (the winner, or every one, as the round's [`Keep`] says; not when the
     /// winner is yours alone: it was kept as you handed it in).
     pub winner_kept: Option<PathBuf>,
 }
@@ -129,12 +134,14 @@ impl Game {
         let name = config.as_ref().and_then(zyme_impress::player_name);
         let prompts = config.as_ref().is_none_or(zyme_impress::prompts_on);
         let toolset = config.as_ref().map(zyme_impress::toolset).unwrap_or_default();
+        let keep = config.as_ref().map(zyme_impress::saving).unwrap_or_default();
         Game {
             config,
             io,
             name,
             prompts,
             toolset,
+            keep,
             rounds: Vec::new(),
             deaf: None,
             notice: None,
@@ -330,6 +337,18 @@ impl Game {
         }
     }
 
+    /// Chooses which finished pictures the rounds hosted here save on every
+    /// machine ([506]), from the next deal, and keeps the choice. A round
+    /// under way keeps its own.
+    pub fn set_keep(&mut self, keep: Keep) {
+        self.keep = keep;
+        if let Some(config) = &self.config
+            && let Err(e) = zyme_impress::keep_saving(config, keep)
+        {
+            self.status = format!("Couldn't keep the setting: {e}");
+        }
+    }
+
     /// Switches the theme prompt on or off for the rounds hosted here, from
     /// the next deal, and keeps the choice.
     pub fn set_prompts(&mut self, on: bool) {
@@ -502,19 +521,27 @@ impl Game {
         changed
     }
 
-    /// The stars counted: the results ranked, and the winning picture kept
-    /// in the output folder (yours was kept as you handed it in).
+    /// The stars counted: the results ranked, and what the round's [`Keep`]
+    /// says of others' pictures kept in the output folder (yours was kept as
+    /// you handed it in).
     fn counted(&mut self, rows: &[Row], pictures: &[Blob]) {
         self.shown = None;
         self.results = showing::rank(rows, pictures);
         self.winner_kept = None;
-        let Some(you) = self.seated.as_ref().map(|s| s.player.you()) else { return };
+        let Some(seated) = &self.seated else { return };
+        let (you, keep) = (seated.player.you(), self.round_keep());
         let keep_in = self.keep_in();
-        match join::keep_winners(rows, pictures, you, &keep_in) {
+        match join::keep_results(rows, pictures, you, keep, &keep_in) {
             Ok(kept) if !kept.is_empty() => self.winner_kept = Some(keep_in),
             Ok(_) => {}
-            Err(e) => self.status = format!("Couldn't keep the winning picture: {e}"),
+            Err(e) => self.status = format!("Couldn't keep the pictures: {e}"),
         }
+    }
+
+    /// Which finished pictures this round saves: as dealt, or the default
+    /// before a deal reached you.
+    pub fn round_keep(&self) -> Keep {
+        self.seated.as_ref().and_then(|s| s.view.keep).unwrap_or_default()
     }
 
     /// Five pictures dealt, to be built with `toolset`: a fresh canvas with
@@ -601,7 +628,8 @@ impl Game {
             return;
         };
         let theme = self.next_theme();
-        let dealt = deal::deal(&mut self.draw, &folder, &skip, theme).map(|deal| deal.with(self.toolset));
+        let dealt =
+            deal::deal(&mut self.draw, &folder, &skip, theme).map(|deal| deal.with(self.toolset).keeping(self.keep));
         let Some(host) = self.seated.as_ref().and_then(|s| s.host.as_ref()) else { return };
         match dealt.and_then(|deal| host.start(deal)) {
             Ok(()) => self.status.clear(),

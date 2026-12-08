@@ -7159,7 +7159,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-impress"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "fastrand",
  "i-slint-backend-testing",

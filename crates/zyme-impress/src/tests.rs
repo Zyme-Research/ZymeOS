@@ -15,7 +15,7 @@ use crate::find::Finder;
 use crate::host::{Host, Options};
 use crate::join::{Event, HOST_GONE, Player, Shown};
 use crate::rules::Timing;
-use crate::wire::{Row, Stage, Toolset};
+use crate::wire::{self, Frame, Keep, Row, Stage, ToHost, ToPlayer, Toolset};
 
 /// The longest any test waits for something to arrive.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -77,8 +77,8 @@ fn wait<T>(player: &Player, what: &str, want: impl Fn(&Event) -> Option<T>) -> T
 
 fn deal_of(player: &Player) -> (u32, Deal) {
     wait(player, "deal", |e| match e {
-        Event::Deal { round, theme, pictures, toolset, .. } => {
-            Some((*round, Deal { theme: theme.clone(), pictures: pictures.clone(), toolset: *toolset }))
+        Event::Deal { round, theme, pictures, toolset, keep, .. } => {
+            Some((*round, Deal { theme: theme.clone(), pictures: pictures.clone(), toolset: *toolset, keep: *keep }))
         }
         _ => None,
     })
@@ -226,10 +226,12 @@ fn a_whole_round_between_a_host_and_two_joiners() {
     assert_eq!(pictures.len(), rows.len());
     let bo_at = rows.iter().position(|r| r.name == "bo").expect("bo's row");
     assert_eq!(pictures[bo_at].to_vec(), png("bo"));
-    let kept = crate::join::keep_winners(&rows, &pictures, cy.you(), &dir.join("cy")).expect("kept");
+    let kept = crate::join::keep_results(&rows, &pictures, cy.you(), Keep::Winner, &dir.join("cy")).expect("kept");
     assert_eq!(kept.len(), 1);
     assert_eq!(fs::read(&kept[0]).expect("kept"), png("bo"));
-    assert!(crate::join::keep_winners(&rows, &pictures, bo.you(), &dir.join("bo")).expect("none").is_empty());
+    assert!(
+        crate::join::keep_results(&rows, &pictures, bo.you(), Keep::Winner, &dir.join("bo")).expect("none").is_empty()
+    );
 
     // The tally: a tie gave ann and bo one each, then bo won alone. The
     // host ends the game and every machine goes back to the lobby with it.
@@ -449,6 +451,132 @@ fn the_toolset_is_kept_in_the_apps_settings() {
     assert_eq!(crate::player_name(&config).as_deref(), Some("ann"));
     assert_eq!(crate::toolset(&config), Toolset::Promise);
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// The file names in `folder`, sorted, each with its bytes' maker (the tag
+/// after a PNG's signature, as [`png`] writes it).
+fn folder_of(folder: &Path) -> Vec<(String, String)> {
+    let mut kept: Vec<(String, String)> = fs::read_dir(folder)
+        .map(|dir| {
+            dir.flatten()
+                .map(|entry| {
+                    let bytes = fs::read(entry.path()).expect("kept");
+                    let tag = String::from_utf8_lossy(&bytes[8..]).into_owned();
+                    (entry.file_name().to_string_lossy().into_owned(), tag)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    kept.sort();
+    kept
+}
+
+/// What the host chose to save rides with the deal ([506]), and each of
+/// three machines keeps exactly that in its output folder: under `own` its
+/// own picture alone; under `winner` its own and the winner's (bo's, so bo
+/// keeps only its own); under `all` every picture once, others' named for
+/// their maker.
+#[test]
+fn the_host_chooses_which_pictures_every_machine_saves() {
+    let dir = scratch("keep");
+    let folder = input(&dir);
+    let host = host(Duration::from_secs(30));
+    let (ann, bo, cy) = (join(&host, "ann"), join(&host, "bo"), join(&host, "cy"));
+    let table = [(&ann, "ann"), (&bo, "bo"), (&cy, "cy")];
+    let mut draw = Draw::new();
+    assert_eq!(dealt(&mut draw, &folder).keep, Keep::Winner, "your own and the winner until the host says otherwise");
+    for keep in Keep::ALL {
+        let out = dir.join(keep.id());
+        host.start(dealt(&mut draw, &folder).keeping(keep)).expect("start");
+        let mut round = 0;
+        for (player, name) in table {
+            let (r, got) = deal_of(player);
+            assert_eq!(got.keep, keep, "{name} hears what the round saves");
+            round = r;
+            player.done(round, png(name), &out.join(name)).expect("hand in");
+        }
+        // bo wins alone.
+        show_and_vote(&table, round, |owner| if owner == "bo" { 5 } else { 2 });
+        for (player, name) in table {
+            let (rows, pictures) = wait(player, "results", |e| match e {
+                Event::Results { rows, pictures, .. } => Some((rows.clone(), pictures.clone())),
+                _ => None,
+            });
+            crate::join::keep_results(&rows, &pictures, player.you(), keep, &out.join(name)).expect("kept");
+        }
+        for (_, name) in table {
+            let kept = folder_of(&out.join(name));
+            let makers: Vec<&str> = kept.iter().map(|(_, maker)| maker.as_str()).collect();
+            let expected: Vec<&str> = match (keep, name) {
+                (Keep::Own, _) | (Keep::Winner, "bo") => vec![name],
+                (Keep::Winner, _) => {
+                    let mut both = vec![name, "bo"];
+                    both.sort_unstable();
+                    both
+                }
+                (Keep::All, _) => vec!["ann", "bo", "cy"],
+            };
+            let mut sorted = makers.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, expected, "{keep:?}: {name}'s folder holds {kept:?}");
+            for (file, maker) in &kept {
+                let named = if maker == name {
+                    !file.starts_with("impress-win-") && !file.contains(&format!("-{maker}."))
+                } else if maker == "bo" {
+                    file.starts_with("impress-win-")
+                } else {
+                    file.starts_with("impress-") && file.ends_with(&format!("-{maker}.png"))
+                };
+                assert!(named, "{keep:?}: {name} kept {maker}'s as {file}");
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A machine on wire version 3 doesn't know what the deal says to save,
+/// so it is refused at hello as any other version is.
+#[test]
+fn a_player_on_version_3_is_refused() {
+    let host = host(Duration::from_secs(30));
+    let _ann = join(&host, "ann");
+    let stream = std::net::TcpStream::connect(host.local()).expect("connect");
+    stream.set_read_timeout(Some(PATIENCE)).expect("timeout");
+    let mut writing = stream.try_clone().expect("clone");
+    wire::write(&mut writing, &Frame::bare(ToHost::Hello { name: "old".to_owned(), version: 3 })).expect("hello");
+    let mut reading = std::io::BufReader::new(stream);
+    let answer = wire::read::<ToPlayer>(&mut reading).expect("answer").head;
+    assert_eq!(answer, ToPlayer::Refused { reason: "This round is on another version of Impress.".to_owned() });
+    assert_eq!(wire::VERSION, 4);
+}
+
+#[test]
+fn what_is_saved_is_kept_in_the_apps_settings() {
+    let dir = scratch("keep-kept");
+    let config = Config::at(dir.join("config").join("io.json"), dir.join("Zyme"));
+    assert_eq!(crate::saving(&config), Keep::Winner, "your own and the winner is the default");
+    for keep in [Keep::Own, Keep::All, Keep::Winner, Keep::All] {
+        crate::keep_saving(&config, keep).expect("kept");
+        assert_eq!(crate::saving(&config), keep);
+    }
+    // Beside the toolset, which stays.
+    crate::keep_toolset(&config, Toolset::Minimal).expect("kept");
+    assert_eq!(crate::saving(&config), Keep::All);
+    assert_eq!(crate::toolset(&config), Toolset::Minimal);
+    // A word this version doesn't know reads as the default.
+    let file = zyme_io::settings::beside(config.file(), crate::SLUG).expect("file");
+    zyme_io::settings::store(&file, "keep", Some(zyme_io::settings::Value::String("some".to_owned()))).expect("odd");
+    assert_eq!(crate::saving(&config), Keep::Winner);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_maker_s_name_is_made_safe_for_a_file_name() {
+    use crate::join::file_safe;
+    assert_eq!(file_safe("ann"), "ann");
+    assert_eq!(file_safe("Ann Marie / 2"), "Ann-Marie-2");
+    assert_eq!(file_safe("../.."), "player");
+    assert_eq!(file_safe("zoë!"), "zoë");
 }
 
 /// A round of twelve over loopback, timed ([467]): found by its beacon,

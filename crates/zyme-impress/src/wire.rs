@@ -20,8 +20,10 @@ use serde::{Deserialize, Serialize};
 /// The wire's version: a host refuses a player who speaks another. 2 since
 /// [280]: a seat carries its wins, and the results every picture. 3 since
 /// [290]: the deal carries the round's toolset, which a machine on 2 would
-/// ignore and build with the wrong tools.
-pub const VERSION: u32 = 3;
+/// ignore and build with the wrong tools. 4 since [506]: the deal carries
+/// which finished pictures every machine saves ([`Keep`]), which a machine on
+/// 3 would ignore and save the wrong ones.
+pub const VERSION: u32 = 4;
 
 /// The TCP port a host listens on, if it's free (else any the system
 /// gives: the host shows which).
@@ -96,14 +98,16 @@ pub enum ToPlayer {
     /// The round's five pictures (the blobs, in the order of `names`) and
     /// its theme, empty when the host deals without one ([289]: an empty
     /// string was always a theme the frame could carry, so the version
-    /// stays), and the tools everyone builds with ([290]). Sent to the
-    /// round's players only.
+    /// stays), the tools everyone builds with ([290]) and which finished
+    /// pictures every machine saves ([506]). Sent to the round's players
+    /// only.
     Deal {
         round: u32,
         theme: String,
         names: Vec<String>,
         seconds: u32,
         toolset: Toolset,
+        keep: Keep,
     },
     /// The time the host's clock says is left to compose.
     Clock {
@@ -195,6 +199,67 @@ impl Toolset {
 
     pub fn from_id(id: &str) -> Option<Toolset> {
         Toolset::ALL.into_iter().find(|toolset| toolset.id() == id)
+    }
+}
+
+/// Which finished pictures every machine saves in its output folder at the
+/// end of a round ([506]): the host's choice and the same for every player,
+/// as the toolset is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keep {
+    /// Only the picture this machine handed in.
+    Own,
+    /// Your own, as handed in, and the winner (each, in a tie) at the
+    /// results: the default, by the author's ruling of 7 December 2026.
+    #[default]
+    Winner,
+    /// Every picture handed in that round, your own included once.
+    All,
+}
+
+impl Keep {
+    /// In the order the host's chooser offers them.
+    pub const ALL: [Keep; 3] = [Keep::Own, Keep::Winner, Keep::All];
+
+    /// Its name on the host's chooser.
+    pub fn name(self) -> &'static str {
+        match self {
+            Keep::Own => "Only your own",
+            Keep::Winner => "Your own and the winner",
+            Keep::All => "Every composition",
+        }
+    }
+
+    /// What it means, in a line, under the host's chooser.
+    pub fn line(self) -> &'static str {
+        match self {
+            Keep::Own => "Each machine saves only the picture it handed in, not even the winner's.",
+            Keep::Winner => "Each machine saves its own picture, and the winner at the results.",
+            Keep::All => "Every picture handed in is saved on every machine, each with its maker's name.",
+        }
+    }
+
+    /// How a round's screens say it, beside the toolset: "SAVES YOUR OWN".
+    pub fn said(self) -> &'static str {
+        match self {
+            Keep::Own => "SAVES YOUR OWN",
+            Keep::Winner => "SAVES YOURS + THE WINNER",
+            Keep::All => "SAVES EVERY ONE",
+        }
+    }
+
+    /// Its name in `impress.json` and on the wire: never changed.
+    pub fn id(self) -> &'static str {
+        match self {
+            Keep::Own => "own",
+            Keep::Winner => "winner",
+            Keep::All => "all",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Keep> {
+        Keep::ALL.into_iter().find(|keep| keep.id() == id)
     }
 }
 
@@ -314,7 +379,14 @@ mod tests {
     #[test]
     fn a_deal_carries_its_toolset() {
         for toolset in Toolset::ALL {
-            let head = ToPlayer::Deal { round: 1, theme: String::new(), names: Vec::new(), seconds: 300, toolset };
+            let head = ToPlayer::Deal {
+                round: 1,
+                theme: String::new(),
+                names: Vec::new(),
+                seconds: 300,
+                toolset,
+                keep: Keep::default(),
+            };
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
             assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""toolset":"{}""#, toolset.id())));
@@ -323,6 +395,28 @@ mod tests {
         }
         assert_eq!(Toolset::default(), Toolset::Full);
         assert_eq!(Toolset::from_id("z"), None);
+    }
+
+    /// And which pictures are saved, the same way ([506]).
+    #[test]
+    fn a_deal_carries_what_is_saved() {
+        for keep in Keep::ALL {
+            let head = ToPlayer::Deal {
+                round: 1,
+                theme: String::new(),
+                names: Vec::new(),
+                seconds: 300,
+                toolset: Toolset::Full,
+                keep,
+            };
+            let mut bytes = Vec::new();
+            write(&mut bytes, &Frame::bare(head.clone())).expect("write");
+            assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""keep":"{}""#, keep.id())));
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(Keep::from_id(keep.id()), Some(keep));
+        }
+        assert_eq!(Keep::default(), Keep::Winner);
+        assert_eq!(Keep::from_id("some"), None);
     }
 
     #[test]

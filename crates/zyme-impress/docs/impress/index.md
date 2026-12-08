@@ -8,7 +8,7 @@ The first time Impress opens it asks your name: what the others at the table see
 
 Then there are two ways in:
 
-- **Host a round**: your machine holds the round and you play in it too. Your lobby shows the address to give out, the folder the pictures will come from and how many it holds. A round needs at least five pictures there; under five, the count shows in the alarm colour. Under **Tools** you choose what everyone builds with: **Full**, **Promise** or **Minimal** (see "The three toolsets" below). **Start** opens once two players are in.
+- **Host a round**: your machine holds the round and you play in it too. Your lobby shows the address to give out, the folder the pictures will come from and how many it holds. A round needs at least five pictures there; under five, the count shows in the alarm colour. Under **Tools** you choose what everyone builds with: **Full**, **Promise** or **Minimal** (see "The three toolsets" below). Under **Saved pictures** you choose which finished pictures every machine keeps (see "What's kept" below). **Start** opens once two players are in.
 - **Join one**: rounds hosted on your network are listed with the host's name and how many are in, usually within a few seconds. Click one to join. If none shows (some networks hide machines from each other, and only one Impress per machine can listen for rounds), type the host's address under **Join by address**, as the host's lobby shows it.
 
 In the lobby everyone sees who is in. Until the host starts, it says who you're waiting for. **Leave** takes you back; if the host leaves, the round closes for everyone.
@@ -17,7 +17,7 @@ If the connection drops, the round is full, or the host can't be reached, Impres
 
 ## Making your picture
 
-When the host starts, everyone sees the same thing: a square canvas, the five pictures in a strip under it, the theme (if the host has themes on) and the clock, which counts down the host's five minutes and turns to the alarm colour in the last 30 seconds. Beside the round's number the top says which toolset the round is in: **FULL TOOLS**, **PROMISE TOOLS** or **MINIMAL TOOLS**. The host chose it, and it's the same for everyone.
+When the host starts, everyone sees the same thing: a square canvas, the five pictures in a strip under it, the theme (if the host has themes on) and the clock, which counts down the host's five minutes and turns to the alarm colour in the last 30 seconds. Beside the round's number the top says which toolset the round is in: **FULL TOOLS**, **PROMISE TOOLS** or **MINIMAL TOOLS**, and which pictures it keeps: **SAVES YOUR OWN**, **SAVES YOURS + THE WINNER** or **SAVES EVERY ONE**. The host chose both, and they're the same for everyone.
 
 In every toolset:
 
@@ -79,7 +79,7 @@ Once every picture is in, they're shown one at a time, full-window, on every mac
 
 After the last picture, everyone sees the same results: every picture with its maker's name, its average and how many voted, highest first. The winner is marked (in a tie, each of them), and so is yours. At the right are the wins so far for everyone at the table.
 
-The winning picture is kept in your output folder (`~/Impress` at first) as `impress-win-` and the date. If yours won, it isn't kept twice: it was kept when you handed it in.
+What is kept in your output folder (`~/Impress` at first) is the host's choice; see "What's kept" below. With the winner kept, the base under it says SAVED ON EVERY MACHINE, and the line under that says where.
 
 Then the host chooses:
 
@@ -88,12 +88,21 @@ Then the host chooses:
 
 Everyone else waits for the host.
 
+## What's kept
+
+Your own picture is always kept in your output folder when you hand it in, as `impress-` and the date. Beyond that, the host chooses, for everyone at the table:
+
+- **Only your own**: nothing else. Not even the winner's.
+- **Your own and the winner** (the choice at first): at the results, the winning picture too (each, in a tie), as `impress-win-` and the date. If yours won, it isn't kept twice.
+- **Every composition**: at the results, every picture handed in that round, each once. The winner's is `impress-win-` and the date; anyone else's is `impress-`, the date and its maker's name, so a round's folder reads at a glance.
+
 ## Settings
 
 - **Your name**: press Enter to keep it. A round you're already in knows you by the old one.
 - **Input folder**: where a round you host draws its five pictures from (`~/Zyme` at first, with its subfolders).
-- **Output folder**: where your own picture, and each round's winner, is kept (`~/Impress` at first).
+- **Output folder**: where your own picture, and whatever else the host's round keeps, is kept (`~/Impress` at first).
 - **Tools**: the toolset a round you host is built with: Full (at first), Promise or Minimal. It's the same choice as in your lobby, and changing it here between rounds takes effect at the next deal. It only matters when you host: a round you join uses its host's.
+- **Saved pictures**: which finished pictures a round you host keeps on every machine: only your own, your own and the winner (at first), or every composition (see "What's kept"). The same choice as in your lobby, taking effect at the next deal. It only matters when you host.
 - **Theme prompt**: whether a round you host comes with a theme. It's on at first. **Turn off** and your rounds are dealt five pictures and no theme, for everyone at the table; **Turn on** brings it back from the next round. It only matters when you host: a round you join follows its host.
 - **impress-prompts.txt**: **Open…** opens the list of themes in Write. It's plain text with one theme on each line, and it starts with the 40 that come with Impress. Change them, take some out or write your own, then save: a round you host draws its theme from whatever is in the file, starting with the next round. Blank lines are skipped, and a line longer than 80 characters is cut there. If the file is empty or missing, the 40 that come with Impress are used.
 
@@ -104,6 +113,6 @@ Everyone else waits for the host.
 - Compose lasts five minutes on the host's clock, or until everyone has hit **Done**. When time's up, whatever is on your canvas is handed in.
 - Your own picture is kept in your output folder (`~/Impress` at first) when you hand it in.
 - The pictures are shown in one shuffled order for everyone, and rated as each shows. You can't rate your own.
-- The highest average wins, a tie shares the win, and the winner is kept on every machine. The host goes on to the next round or ends the game.
+- The highest average wins and a tie shares the win. The winner is kept on every machine, unless the host keeps only each player's own or every picture. The host goes on to the next round or ends the game.
 - Every machine at a table needs the same version of Impress: one on another version is told so when it tries to join.
 - Someone who joins during a round waits for the next one. If a player's machine drops, the round goes on while two remain. If the host drops, the round is over for everyone.

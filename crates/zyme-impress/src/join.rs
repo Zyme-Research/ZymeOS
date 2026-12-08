@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::deal::Picture;
 use crate::link;
-use crate::wire::{self, Blob, Frame, PlayerId, Row, Seat, Stage, ToHost, ToPlayer, Toolset, VERSION, is_png};
+use crate::wire::{self, Blob, Frame, Keep, PlayerId, Row, Seat, Stage, ToHost, ToPlayer, Toolset, VERSION, is_png};
 
 /// How long joining waits for the host to answer.
 pub const CONNECT: Duration = Duration::from_secs(5);
@@ -28,13 +28,15 @@ pub enum Event {
         round: u32,
         stage: Stage,
     },
-    /// The round's five pictures, theme and toolset: compose starts.
+    /// The round's five pictures, theme, toolset and which finished
+    /// pictures are saved: compose starts.
     Deal {
         round: u32,
         theme: String,
         pictures: Vec<Picture>,
         seconds: u32,
         toolset: Toolset,
+        keep: Keep,
     },
     /// The time the host says is left.
     Clock {
@@ -153,7 +155,7 @@ impl Player {
         if !is_png(&png) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a picture is handed in as a PNG"));
         }
-        let kept = keep(&png, keep_in, "impress")?;
+        let kept = keep(&png, keep_in, "impress", "")?;
         self.send(Frame::with(ToHost::Done { round }, vec![Blob::from(png)]))?;
         Ok(kept)
     }
@@ -175,26 +177,56 @@ impl Drop for Player {
     }
 }
 
-/// Keeps `png` in `keep_in` as `<prefix>-<stamp>.png`, never over a file
-/// already there.
-fn keep(png: &[u8], keep_in: &Path, prefix: &str) -> io::Result<PathBuf> {
+/// Keeps `png` in `keep_in` as `<prefix>-<stamp><suffix>.png`, never over
+/// a file already there.
+fn keep(png: &[u8], keep_in: &Path, prefix: &str, suffix: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(keep_in)?;
-    let stamp = zyme_io::unclaimed(&zyme_io::stamp_now(), |s| keep_in.join(format!("{prefix}-{s}.png")).exists());
-    let kept = keep_in.join(format!("{prefix}-{stamp}.png"));
+    let named = |stamp: &str| keep_in.join(format!("{prefix}-{stamp}{suffix}.png"));
+    let stamp = zyme_io::unclaimed(&zyme_io::stamp_now(), |s| named(s).exists());
+    let kept = named(&stamp);
     zyme_io::write_whole(&kept, png)?;
     Ok(kept)
 }
 
-/// Keeps the round's winning picture (each, in a tie) in `keep_in`, every
-/// player's output folder, as `impress-win-<stamp>.png`. Your own is left
-/// out: it was kept as it was handed in ([`Player::done`]). `pictures` are
-/// the results' own, in the order of `rows`. Returns where each was kept.
-pub fn keep_winners(rows: &[Row], pictures: &[Blob], you: PlayerId, keep_in: &Path) -> io::Result<Vec<PathBuf>> {
+/// Keeps what the round's [`Keep`] says of its results in `keep_in`, every
+/// player's output folder ([506]). Your own is always left out: it was kept
+/// as it was handed in ([`Player::done`]). Under [`Keep::Winner`] the winner
+/// (each, in a tie) as `impress-win-<stamp>.png`; under [`Keep::All`] the
+/// winner so and every other picture as `impress-<stamp>-<maker>.png`, the
+/// maker's name made safe for a file name; under [`Keep::Own`] nothing.
+/// `pictures` are the results' own, in the order of `rows`. Returns where
+/// each was kept.
+pub fn keep_results(
+    rows: &[Row],
+    pictures: &[Blob],
+    you: PlayerId,
+    choice: Keep,
+    keep_in: &Path,
+) -> io::Result<Vec<PathBuf>> {
     rows.iter()
         .zip(pictures)
-        .filter(|(row, png)| row.winner && row.by != you && is_png(png))
-        .map(|(_, png)| keep(png, keep_in, "impress-win"))
+        .filter(|(row, png)| row.by != you && is_png(png))
+        .filter_map(|(row, png)| match (choice, row.winner) {
+            (Keep::Own, _) | (Keep::Winner, false) => None,
+            (Keep::Winner | Keep::All, true) => Some(keep(png, keep_in, "impress-win", "")),
+            (Keep::All, false) => Some(keep(png, keep_in, "impress", &format!("-{}", file_safe(&row.name)))),
+        })
         .collect()
+}
+
+/// A player's name as part of a file name: letters and digits kept, every
+/// run of anything else one `-`, and "player" when nothing is left.
+pub fn file_safe(name: &str) -> String {
+    let mut safe = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_alphanumeric() {
+            safe.push(c);
+        } else if !safe.is_empty() && !safe.ends_with('-') {
+            safe.push('-');
+        }
+    }
+    let safe = safe.trim_end_matches('-');
+    if safe.is_empty() { "player".to_owned() } else { safe.to_owned() }
 }
 
 fn listen(mut reading: BufReader<TcpStream>, heard: &Sender<Event>) {
@@ -211,9 +243,9 @@ fn event(frame: Frame<ToPlayer>) -> Option<Event> {
     let mut blobs = frame.blobs.into_iter();
     Some(match frame.head {
         ToPlayer::Players { players, round, stage } => Event::Players { players, round, stage },
-        ToPlayer::Deal { round, theme, names, seconds, toolset } => {
+        ToPlayer::Deal { round, theme, names, seconds, toolset, keep } => {
             let pictures = names.into_iter().zip(blobs).map(|(name, bytes)| Picture { name, bytes }).collect();
-            Event::Deal { round, theme, pictures, seconds, toolset }
+            Event::Deal { round, theme, pictures, seconds, toolset, keep }
         }
         ToPlayer::Clock { round, left_ms } => Event::Clock { round, left: Duration::from_millis(left_ms) },
         ToPlayer::TimeUp { round } => Event::TimeUp { round },
@@ -240,6 +272,8 @@ pub struct View {
     pub pictures: Vec<Picture>,
     /// The tools this round is built with, once dealt to you ([290]).
     pub toolset: Option<Toolset>,
+    /// Which finished pictures this round saves, once dealt to you ([506]).
+    pub keep: Option<Keep>,
     /// The time left, as the host last said it.
     pub left: Option<Duration>,
     pub showing: Option<Shown>,
@@ -262,6 +296,7 @@ impl View {
             theme: None,
             pictures: Vec::new(),
             toolset: None,
+            keep: None,
             left: None,
             showing: None,
             results: Vec::new(),
@@ -283,9 +318,10 @@ impl View {
                 self.stage = *stage;
                 self.round = *round;
             }
-            Event::Deal { round, theme, pictures, seconds, toolset } => {
+            Event::Deal { round, theme, pictures, seconds, toolset, keep } => {
                 self.round = *round;
                 self.toolset = Some(*toolset);
+                self.keep = Some(*keep);
                 // An empty theme is a round dealt without one.
                 self.theme = (!theme.is_empty()).then(|| theme.clone());
                 self.pictures.clone_from(pictures);

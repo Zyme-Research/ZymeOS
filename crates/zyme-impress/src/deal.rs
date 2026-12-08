@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use zyme_io::Draw;
 
-use crate::wire::{Blob, Toolset};
+use crate::wire::{Blob, Keep, Toolset};
 
 /// The pictures in a deal.
 pub const PICTURES: usize = 5;
@@ -34,12 +34,21 @@ pub struct Deal {
     /// The tools the round is built with ([290]): Full until the host
     /// says otherwise ([`Deal::with`]).
     pub toolset: Toolset,
+    /// Which finished pictures every machine saves ([506]): your own and
+    /// the winner until the host says otherwise ([`Deal::keeping`]).
+    pub keep: Keep,
 }
 
 impl Deal {
     /// The deal, to be built with `toolset`.
     pub fn with(mut self, toolset: Toolset) -> Deal {
         self.toolset = toolset;
+        self
+    }
+
+    /// The deal, saving `keep` at the end of the round.
+    pub fn keeping(mut self, keep: Keep) -> Deal {
+        self.keep = keep;
         self
     }
 }
@@ -73,7 +82,7 @@ pub fn deal(draw: &mut Draw, folder: &Path, skip: &[PathBuf], theme: String) -> 
         return Err(format!("Couldn't draw {PICTURES} different pictures from {}.", folder.display()));
     }
     let pictures = paths.iter().map(|path| picture(path)).collect::<Result<_, _>>()?;
-    Ok(Deal { theme, pictures, toolset: Toolset::default() })
+    Ok(Deal { theme, pictures, toolset: Toolset::default(), keep: Keep::default() })
 }
 
 fn picture(path: &Path) -> Result<Picture, String> {

@@ -20,7 +20,9 @@
 //!   theme from [`themes`], the host's prompts file, or none when the host
 //!   has switched the prompt off ([`prompts_on`]), and the toolset the
 //!   round is built with ([`toolset`], [`wire::Toolset`]: Full, Promise or
-//!   Minimal, the host's choice, sent with the deal).
+//!   Minimal, the host's choice, sent with the deal), and which finished
+//!   pictures every machine saves ([`saving`], [`wire::Keep`]: only your own,
+//!   your own and the winner, or every one, sent with the deal too).
 //! - [`rehearsal`]: a whole round of twelve played headless over loopback
 //!   and timed, one dropping and one joining late ([467]): the test's and
 //!   `zyme-impress --rehearse`'s.
@@ -93,6 +95,26 @@ pub fn toolset(config: &Config) -> wire::Toolset {
 pub fn keep_toolset(config: &Config, toolset: wire::Toolset) -> io::Result<()> {
     let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
     settings::store(&file, TOOLSET, Some(Value::String(toolset.id().to_owned())))
+}
+
+/// The key in `impress.json` for which finished pictures a round hosted
+/// here saves on every machine ([506]), by [`wire::Keep::id`].
+const KEEP: &str = "keep";
+
+/// Which finished pictures a round hosted here saves: the host's choice,
+/// your own and the winner until another is chosen (or when the file names
+/// one this version doesn't have).
+pub fn saving(config: &Config) -> wire::Keep {
+    settings::beside(config.file(), SLUG)
+        .and_then(|file| settings::read(&file))
+        .and_then(|kept| kept.get(KEEP).and_then(Value::as_str).and_then(wire::Keep::from_id))
+        .unwrap_or_default()
+}
+
+/// Keeps which finished pictures a round hosted here saves.
+pub fn keep_saving(config: &Config, keep: wire::Keep) -> io::Result<()> {
+    let file = settings::beside(config.file(), SLUG).ok_or_else(|| io::Error::other("no settings folder"))?;
+    settings::store(&file, KEEP, Some(Value::String(keep.id().to_owned())))
 }
 
 /// Keeps the player's name for next time.
