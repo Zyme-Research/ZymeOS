@@ -12,8 +12,9 @@
 //! Each lives where Wayfire reads it ([`BINDS`]): the start menu's (Super+Space
 //! and only that, [360]), the Keys sheet's (Super+/, [393]) and the launch
 //! keys, one for every app in the start menu but Hello ([361]), and the
-//! screenshot keys (Print and Super+Shift+S, [503]), each its own binding
-//! running `zyme-screenshot`, as
+//! screenshot keys (Print and Super+Shift+S, [503]; Shift+Print and
+//! Super+Shift+A for an area, [504]), each its own binding running
+//! `zyme-screenshot`, as
 //! `[command] binding_<name>` (the base keeps the
 //! `command_<name>` they run), closing a window as `[core] close_top_view`
 //! (two binds, Alt+F4 and Ctrl+Q ([215]), written as that one activator's
@@ -58,7 +59,7 @@ pub struct Bind {
 /// The session's binds, in the page's order. The defaults are the base's
 /// (a test holds them to it). Binds that share a section and key are that
 /// key's alternatives, in this order ([`Keys::activator`]).
-pub const BINDS: [Bind; 44] = [
+pub const BINDS: [Bind; 46] = [
     Bind { id: "start", name: "Start menu", section: "command", key: "binding_start", default: "<super> KEY_SPACE" },
     Bind { id: "keys", name: "Keys sheet", section: "command", key: "binding_keys", default: "<super> KEY_SLASH" },
     Bind { id: "screenshot", name: "Screenshot", section: "command", key: "binding_screenshot", default: "KEY_SYSRQ" },
@@ -68,6 +69,20 @@ pub const BINDS: [Bind; 44] = [
         section: "command",
         key: "binding_screenshot_second",
         default: "<super> <shift> KEY_S",
+    },
+    Bind {
+        id: "screenshot_area",
+        name: "Area screenshot",
+        section: "command",
+        key: "binding_screenshot_area",
+        default: "<shift> KEY_SYSRQ",
+    },
+    Bind {
+        id: "screenshot_area_second",
+        name: "Area screenshot (second key)",
+        section: "command",
+        key: "binding_screenshot_area_second",
+        default: "<super> <shift> KEY_A",
     },
     Bind { id: "close", name: "Close window", section: "core", key: "close_top_view", default: "<alt> KEY_F4" },
     Bind {
@@ -171,7 +186,7 @@ pub fn bind(id: &str) -> Option<&'static Bind> {
 }
 
 /// Where a bind stands on the shell's Keys sheet ([393]): the session's own
-/// (the start menu, the sheet and the two screenshot keys), the launch keys, the workspaces',
+/// (the start menu, the sheet and the four screenshot keys), the launch keys, the workspaces',
 /// the windows' and a laptop's. Worked out from where Wayfire reads the
 /// bind, so a bind added to [`BINDS`] finds its group without a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,7 +205,10 @@ impl Group {
     /// The bind's group.
     pub fn of(bind: &Bind) -> Group {
         match (bind.id, bind.section) {
-            ("start" | "keys" | "screenshot" | "screenshot_second", _) => Group::Session,
+            (
+                "start" | "keys" | "screenshot" | "screenshot_second" | "screenshot_area" | "screenshot_area_second",
+                _,
+            ) => Group::Session,
             (_, "vswitch") => Group::Workspaces,
             (_, "core" | "fast-switcher" | "grid") => Group::Windows,
             ("mute", _) => Group::Laptop,
@@ -860,6 +878,25 @@ mod tests {
     }
 
     #[test]
+    fn shift_print_and_super_shift_a_take_an_area() {
+        let command = section(BASE, "command");
+        assert!(command.contains(
+            "\nbinding_screenshot_area = <shift> KEY_SYSRQ\ncommand_screenshot_area = zyme-screenshot --area\n"
+        ));
+        assert!(command.contains(
+            "\nbinding_screenshot_area_second = <super> <shift> KEY_A\ncommand_screenshot_area_second = zyme-screenshot --area\n"
+        ));
+        let keys = Keys::default();
+        assert_eq!(keys.combo(bind("screenshot_area").expect("a bind")).label(), "Shift+Print");
+        assert_eq!(keys.combo(bind("screenshot_area_second").expect("a bind")).label(), "Super+Shift+A");
+        assert_eq!(keys.check("screenshot_area", &combo("<shift> KEY_SYSRQ")), Ok(None), "Shift+Print types nothing");
+        assert_eq!(
+            keys.check("files", &combo("<super> <shift> KEY_A")),
+            Err("Super+Shift+A is already Area screenshot (second key).".to_owned())
+        );
+    }
+
+    #[test]
     fn every_bind_has_one_group_on_the_keys_sheet() {
         let grouped: Vec<&str> = Group::ALL.iter().flat_map(|group| group.binds()).map(|bind| bind.id).collect();
         assert_eq!(grouped.len(), BINDS.len(), "each bind once");
@@ -867,7 +904,10 @@ mod tests {
             assert_eq!(grouped.iter().filter(|id| **id == bind.id).count(), 1, "{} once", bind.id);
         }
         let ids = |group: Group| group.binds().map(|bind| bind.id).collect::<Vec<_>>();
-        assert_eq!(ids(Group::Session), ["start", "keys", "screenshot", "screenshot_second"]);
+        assert_eq!(
+            ids(Group::Session),
+            ["start", "keys", "screenshot", "screenshot_second", "screenshot_area", "screenshot_area_second"]
+        );
         assert_eq!(ids(Group::Windows), ["close", "close_second", "switch", "snap_left", "snap_right"]);
         assert_eq!(ids(Group::Laptop), ["brightness_up", "brightness_down", "volume_up", "volume_down", "mute"]);
         assert_eq!(Group::Workspaces.binds().count(), 10);

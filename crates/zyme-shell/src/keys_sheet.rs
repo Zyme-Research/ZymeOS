@@ -6,9 +6,10 @@
 //! file, with no restart.
 //!
 //! Two columns: the session's own keys and the launch keys on the left
-//! (four and twenty rows), the workspaces', the windows' and a laptop's on
-//! the right (ten, five and five), so the two stand about as tall and the
-//! sheet fits a 768px screen between the bars.
+//! (six and twenty rows), the workspaces', the windows' and a laptop's on
+//! the right (ten, five and five), so the two stand about as tall (the left
+//! five rows taller since [504]'s area keys) and the sheet fits a 768px
+//! screen between the bars.
 
 use slint::{ModelRc, SharedString, VecModel};
 use zyme_settings::keys::{Group, Keys};
@@ -83,7 +84,9 @@ mod tests {
                 Row { keys: "Super+Space".into(), what: "Start menu" },
                 Row { keys: "Super+/".into(), what: "Keys sheet" },
                 Row { keys: "Print".into(), what: "Screenshot" },
-                Row { keys: "Super+Shift+S".into(), what: "Screenshot (second key)" }
+                Row { keys: "Super+Shift+S".into(), what: "Screenshot (second key)" },
+                Row { keys: "Shift+Print".into(), what: "Area screenshot" },
+                Row { keys: "Super+Shift+A".into(), what: "Area screenshot (second key)" }
             ]
         );
     }
@@ -106,6 +109,6 @@ mod tests {
         let keys = Keys::default();
         let height = |groups: &[Group]| column(&keys, groups).iter().map(|(_, rows)| rows.len() + 1).sum::<usize>();
         let (left, right) = (height(COLUMNS[0]), height(COLUMNS[1]));
-        assert!(left.abs_diff(right) <= 3, "left {left}, right {right}");
+        assert!(left.abs_diff(right) <= 5, "left {left}, right {right}");
     }
 }

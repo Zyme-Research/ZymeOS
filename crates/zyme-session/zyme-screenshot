@@ -1,6 +1,8 @@
 #!/bin/sh
-# zyme-screenshot ([503]): a picture of the whole screen, every output, as
-# Print and Super+Shift+S take it (the base's `[command]`, wayfire.ini).
+# zyme-screenshot ([503], [504]): a picture of the screen, as Print and
+# Super+Shift+S take it (the whole screen, every output), or of an area
+# dragged out with the pointer, as Shift+Print and Super+Shift+A take it
+# (`--area`); both run from the base's `[command]`, wayfire.ini.
 #
 # The shot is written to ~/Screenshots (made if missing: zyme-io's
 # `~/<App>` output convention) as screenshot_YYYYMMDD_HHMMSS.png in local
@@ -8,13 +10,33 @@
 # Z, Promise or Viz. No notification: the session has no daemon to show one.
 # Its path is printed, for a terminal.
 #
-# grim captures through wlr-screencopy, which Wayfire serves; wl-copy keeps
+# grim captures through wlr-screencopy, which Wayfire serves; slurp draws the
+# selection over every output (wlr-layer-shell) and prints its geometry for
+# `grim -g`, in its own colours. Esc or a right-click during the drag cancels
+# it: slurp exits non-zero, and nothing is written or copied. wl-copy keeps
 # serving the clipboard in the background after this exits.
 set -eu
 
-if [ "$#" -gt 0 ]; then
-    echo "usage: zyme-screenshot (no arguments: the whole screen)" >&2
+usage() {
+    echo "usage: zyme-screenshot [--area]  (no argument: the whole screen)" >&2
     exit 2
+}
+
+area=
+case "$#:${1:-}" in
+    0:) ;;
+    1:--area) area=yes ;;
+    *) usage ;;
+esac
+
+# The area first, so a cancelled drag leaves no folder or file behind, and
+# the name's time is when the drag ended.
+geometry=
+if [ -n "$area" ]; then
+    if ! geometry=$(slurp); then
+        echo "zyme-screenshot: cancelled, nothing taken" >&2
+        exit 1
+    fi
 fi
 
 dir="${HOME:?}/Screenshots"
@@ -29,6 +51,10 @@ while [ -e "$file" ]; do
     n=$((n + 1))
 done
 
-grim "$file"
+if [ -n "$area" ]; then
+    grim -g "$geometry" "$file"
+else
+    grim "$file"
+fi
 wl-copy --type image/png <"$file"
 printf '%s\n' "$file"

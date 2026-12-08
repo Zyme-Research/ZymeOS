@@ -10,6 +10,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [504] #888 — Session: drag out an area to screenshot, on Shift+Print and Super+Shift+A (7 December 2026)
+What: `zyme-screenshot --area` (zyme-session 0.26.0) has `slurp` draw a selection, then captures only that area with `grim -g`. Like [503]'s full-screen shot, it goes to `~/Screenshots/screenshot_YYYYMMDD_HHMMSS.png` and the clipboard. Esc or a right-click during the drag saves and copies nothing. Shift+Print and Super+Shift+A run it from the base's `[command]`, the deb depends on `slurp`, and the Docs pages, Settings' bind list and the Keys sheet now include the area keys. Not yet seen in a booted session.
+Where: fix/504-area-screenshot
+Choices:
+- `slurp` runs with its default colours. The theme's ground lives in `settings.json`, which a shell script can't read simply.
+- slurp runs before anything is made, so a cancelled drag leaves no folder or file and the file name's time is when the drag ended. A cancel prints "cancelled, nothing taken" on stderr and exits 1. Any argument other than a lone `--area` is still refused (exit 2).
+- Two more separate bindings, `binding_screenshot_area = <shift> KEY_SYSRQ` and `binding_screenshot_area_second = <super> <shift> KEY_A`, in the same form as [503]'s. In Settings' `BINDS` they are "Area screenshot" and "Area screenshot (second key)" in the SESSION group, so the Keys sheet's left column grows to six and twenty rows, five taller than the right: the balance test now allows five rather than three, and the sheet still fits a 768px screen (its UI test passes). Shift+Print passes the bind check because Print types nothing.
+- Version bumps: zyme-session 0.25.0 → 0.26.0 (a new mode, keys and depend) and zyme-settings 0.43.0 → 0.44.0 (two new binds on its page), as [503] did. zyme-shell is unchanged apart from its tests. Settings' window test grows from 460 to 520 px tall, so Terminal's row stays in view.
+Files: `crates/zyme-session/{zyme-screenshot,wayfire.ini,Cargo.toml,docs/screenshots/index.md}`, `crates/zyme-settings/{src/keys.rs,src/tests.rs,docs/settings/index.md,Cargo.toml}`, `crates/zyme-shell/src/keys_sheet.rs`, `components.md`, `Cargo.lock`
+
 ## [503] #887 — Session: full-screen screenshots on Print and Super+Shift+S, saved to ~/Screenshots (7 December 2026)
 What: `zyme-session` 0.25.0 ships `zyme-screenshot`, a shell script that takes the whole screen (every output) through `grim`. Each shot goes to `~/Screenshots/screenshot_YYYYMMDD_HHMMSS.png` and onto the clipboard as `image/png` through `wl-copy`, with no notification. Print and Super+Shift+S run it from the base's `[command]`; the deb now depends on `grim` and `wl-clipboard` and ships a Docs page, `screenshots`.
 Where: fix/503-full-screen-screenshots

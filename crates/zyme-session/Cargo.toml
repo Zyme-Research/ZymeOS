@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.25.0"
+version = "0.26.0"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -32,9 +32,10 @@ zyme-filing.workspace = true
 # Screenshots ([503]): zyme-screenshot, run by Print and Super+Shift+S,
 # captures through grim (trixie 1.4.1, wlr-screencopy) and puts the shot on
 # the clipboard through wl-clipboard's wl-copy (trixie 2.2.1); its Docs page
-# goes in the `screenshots` group.
+# goes in the `screenshots` group. Its `--area` ([504]), run by Shift+Print
+# and Super+Shift+A, has slurp (trixie 1.5.0) draw the selection.
 [package.metadata.deb]
-depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo, wireplumber, grim, wl-clipboard"
+depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo, wireplumber, grim, wl-clipboard, slurp"
 section = "x11"
 assets = [
     ["target/release/zyme-session", "usr/bin/", "755"],

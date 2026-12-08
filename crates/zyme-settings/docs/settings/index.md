@@ -29,6 +29,7 @@ Settings itself has no keys of note. The desktop's keys, as they start out (chan
 - `Super + Space` opens the start menu. `Super` on its own does nothing.
 - `Super + /` shows every one of these keys as it's set now, over the middle of the screen; **Change keys…** there opens this page.
 - `Print` or `Super + Shift + S` takes a picture of the whole screen, saved in **Screenshots** in your home folder and put on the clipboard. See [Screenshots](screenshots).
+- `Shift + Print` or `Super + Shift + A` takes a picture of just the area you drag out, saved and copied the same way.
 - `Alt + F4` or `Ctrl + Q` closes the window.
 - `Alt + Tab` switches windows.
 - `Super + Left` and `Super + Right` snap a window to half the screen.

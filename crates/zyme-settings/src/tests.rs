@@ -2983,6 +2983,8 @@ mod keys {
                 "Super+/",
                 "Print",
                 "Super+Shift+S",
+                "Shift+Print",
+                "Super+Shift+A",
                 "Alt+F4",
                 "Ctrl+Q",
                 "Alt+Tab",
@@ -3143,7 +3145,7 @@ mod keys {
         attach(&app, Rc::clone(&page));
         assert!(app.get_tiled_offered());
         app.invoke_choose(area("keys"));
-        assert_eq!(app.get_binds().row_count(), 44);
+        assert_eq!(app.get_binds().row_count(), 46);
         assert_eq!(app.get_binds().row_data(0).map(|row| row.combo), Some("Super+Space".into()));
         assert!(!app.get_keys_changed(), "Restore defaults has nothing to do");
 
@@ -3160,13 +3162,13 @@ mod keys {
         app.invoke_keys_capture("z".into());
         app.invoke_keys_pressed("e".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+E is already Open Files.");
-        assert_eq!(app.get_binds().row_data(11).map(|row| row.combo), Some("Super+Z".into()));
+        assert_eq!(app.get_binds().row_data(13).map(|row| row.combo), Some("Super+Z".into()));
 
         // Snap right to Super+Left, which is Snap left's: refused and named.
         app.invoke_keys_capture("snap_right".into());
         app.invoke_keys_pressed("\u{F702}".into(), false, false, false, true);
         assert_eq!(app.get_keys_notice(), "Super+Left is already Snap left.");
-        assert_eq!(app.get_binds().row_data(8).map(|row| row.combo), Some("Super+Right".into()));
+        assert_eq!(app.get_binds().row_data(10).map(|row| row.combo), Some("Super+Right".into()));
 
         app.invoke_keys_placement("cascade".into());
         assert_eq!(app.get_placement(), "cascade");
@@ -3193,14 +3195,14 @@ mod keys {
         let app = opened();
         let page = Rc::new(RefCell::new(Page::new(Some(scratch.store()))));
         attach(&app, Rc::clone(&page));
-        app.window().set_size(slint::LogicalSize::new(760.0, 460.0));
+        app.window().set_size(slint::LogicalSize::new(760.0, 520.0));
         app.show().expect("show");
         app.invoke_choose(area("keys"));
 
         // The binds are taller than the window: the page fills the
         // column under its padding and scrolls, as Input's does.
         let scroll = ElementHandle::find_by_element_id(&app, "App::keys-scroll").next().expect("the page");
-        assert!((scroll.size().height - 412.0).abs() < 1.0, "the column's height less its padding");
+        assert!((scroll.size().height - 472.0).abs() < 1.0, "the column's height less its padding");
 
         // A click on Terminal's combo waits for keys and takes the keyboard.
         let combo = ElementHandle::find_by_accessible_label(&app, "Super+T").next().expect("Terminal's combo");
