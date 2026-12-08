@@ -71,7 +71,9 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(&dir)
             .unwrap_or_else(|_| panic!("{} reads", dir.display()))
             .filter_map(Result::ok)
-            .filter_map(|entry| entry.path().file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "svg"))
+            .filter_map(|path| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned))
             .collect();
         names.sort();
         names
@@ -130,5 +132,42 @@ mod tests {
         let mark = fs::read_to_string(ui().join("corner-mark.slint")).expect("corner-mark.slint reads");
         assert!(mark.contains(&format!("\"{d}\"")), "the corner mark draws logo.svg's path");
         assert!(!is_app("logo"), "not an app's icon");
+    }
+
+    /// Original's desktop icons ([512], cut B): 2px round outlines on a
+    /// 48-unit viewbox, the Paper board's paths, each written out as a mask
+    /// beside Tight bevel's, and `ZDesktopIcon` picking the set by the look.
+    #[test]
+    fn the_original_desktop_icons_are_cut_b() {
+        let cut_b = [
+            ("folder", &["M6 12a2 2 0 0 1 2-2H18L22 14H40a2 2 0 0 1 2 2V36a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z"][..]),
+            ("trash", &["M8 14H40", "M19 14V9H29V14", "M12 14L14 40H34L36 14", "M20 22V32M28 22V32"][..]),
+            (
+                "trash-full",
+                &["M9 15L39 9", "M19 13L18 8L27 6L28 11", "M12 18L14 40H34L36 18", "M20 24V33M28 24V33"][..],
+            ),
+        ];
+        let names: Vec<&str> = cut_b.iter().map(|&(name, _)| name).collect();
+        assert_eq!(svgs("desktop/original"), names, "the three, and nothing else");
+        assert_eq!(svgs("desktop"), names, "the same names as Tight bevel's");
+        for (name, paths) in cut_b {
+            let svg = fs::read_to_string(ui().join(format!("icons/desktop/original/{name}.svg"))).expect("svg reads");
+            let mask = fs::read_to_string(ui().join(format!("icons/desktop/original/cut/{name}.svg"))).expect("mask");
+            assert!(svg.contains(r#"viewBox="0 0 48 48""#) && mask.contains(r#"viewBox="0 0 48 48""#), "{name}");
+            assert_eq!(svg.matches("<path").count(), paths.len(), "{name}: only the board's paths");
+            for d in paths {
+                let drawn = format!(
+                    r#"d="{d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round""#
+                );
+                assert!(svg.contains(&drawn), "{name}: {d}, 2px, round, no fill");
+                assert!(mask.contains(&format!(r#"d="{d}""#)), "{name}'s mask: {d}");
+            }
+        }
+        let slint = fs::read_to_string(ui().join("icons.slint")).expect("icons.slint reads");
+        assert!(
+            slint.contains("if Theme.bevel: ZDesktopPlainIcon")
+                && slint.contains("if !Theme.bevel: ZDesktopOriginalIcon")
+        );
+        assert!(slint.contains(r#"@image-url("icons/desktop/original/cut/trash-full.svg")"#));
     }
 }

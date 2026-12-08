@@ -139,10 +139,12 @@ component DesktopTile inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            // The Plain set's folder and Trash (4 December 2026), flat ink
-            // at 48px, the same in both looks. The Files launcher is the
-            // plain folder: Files' own icon is a folder, and its name, its
-            // place first and its menu (no Move to Trash) set it apart.
+            // The folder and Trash, flat ink at 48px: under Original the
+            // lighter 2px outlines ([512], cut B), under Tight bevel the
+            // Plain set's (4 December 2026), `ZDesktopIcon` following the
+            // look. The Files launcher is the plain folder: Files' own icon
+            // is a folder, and its name, its place first and its menu (no
+            // Move to Trash) set it apart.
             if root.item.folder || root.item.launcher || root.item.trash: ZDesktopIcon {
                 name: root.item.trash ? (root.item.full ? "trash-full" : "trash") : "folder";
             }

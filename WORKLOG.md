@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [512] #896 — Desktop: lighter 2px outline desktop icons under the Original look (cut B) (8 December 2026)
+What: Under Original (and a custom theme) the desktop's folder, Files' launcher and the Trash, empty and full, draw as cut B's 2px round outlines from new 48-unit sources in `ui/icons/desktop/original/`, written out as masks by `build/gen-icons`; Tight bevel keeps the Plain drawings, and `ZDesktopIcon` follows the look live. zyme-app 0.49.0, zyme-shell 0.38.0. Seen in offscreen renders, not yet in a booted session.
+Where: feature/512-original-desktop-icons
+Choices:
+- The folder is `original/`, its masks in `original/cut/`; `gen-icons` reads each source's viewbox, so one `cut()` serves the 24-unit and 48-unit sets.
+- `ZDesktopIcon` reads the look from the `Theme` global (`Theme.bevel`), as the rest of `@zyme` does: it is now a 48px box holding `ZDesktopPlainIcon` under Tight bevel or `ZDesktopOriginalIcon` otherwise, so a test can see which set is drawn.
+- Tests: `ui_tests::the_desktop_icons_follow_the_look` counts each set's drawn icons through Original, Tight bevel, Custom and back; `zyme_app::icons`' `the_original_desktop_icons_are_cut_b` checks the sources hold the board's paths at 2px, round, unfilled, and their masks. `the_shell_rendered`'s `desktop` shot already covered the icons, so only its comment changed.
+- Apps pinned to the desktop ([511]) keep their Plain icon in both looks: they are app icons, outside this Spec.
+- zyme-shell is bumped with zyme-app (0.38.0), as #631 did for the cut icons, since the shell's desktop is where the change shows.
+Files: `build/gen-icons`, `crates/zyme-app/ui/icons/desktop/original/`, `crates/zyme-app/ui/icons.slint`, `crates/zyme-app/src/icons.rs`, `crates/zyme-shell/{src/ui_tests.rs,ui/desktop-icons.slint}`, `crates/zyme-{app,shell}/Cargo.toml`, `Cargo.lock`, `core/shell.md`, `components.md`, `decisions-log.md`
+
 ## [511] #895 — Desktop: pin an app from the start menu (Add to desktop) (8 December 2026)
 What: Right-click an app in the start menu ▸ Add to desktop (after Pin to taskbar, above Show documentation; Remove from desktop once there, the menu staying open) puts it on the desktop as its Plain icon at 48px (its glyph where it has none), kept in a new `desktop` area of `settings.json` (`zyme_settings::desktop`). It opens or raises its app as a taskbar pin does; its menu is Open, Remove from desktop, Show documentation, and Delete removes it too. zyme-shell 0.37.0, zyme-settings 0.46.0. Not yet seen in a booted session.
 Where: feature/511-desktop-app-pins

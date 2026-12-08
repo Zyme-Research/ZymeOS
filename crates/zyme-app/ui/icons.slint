@@ -309,10 +309,12 @@ export component ZIcon inherits Rectangle {
     }
 }
 
-// The desktop's icons, the Plain set's, in both looks ([366], `core/shell.md`
-// §7): flat ink at 48px, bare on the wallpaper. `name` is a base name in
-// `icons/desktop/`: `folder` (Files' launcher too), `trash`, `trash-full`.
-// Drawn from `icons/desktop/cut/`, where a seam would be a hole.
+// The desktop's icons, flat ink at 48px, bare on the wallpaper (`core/shell.md`
+// §7). `name` is a base name in `icons/desktop/`: `folder` (Files' launcher
+// too), `trash`, `trash-full`. Under Tight bevel the Plain set's
+// (`icons/desktop/`, [366]); under Original and a custom theme the lighter
+// 2px outlines ([512], cut B, `icons/desktop/original/`), following the look
+// live. Each is drawn from its `cut/` masks, where a seam would be a hole.
 export global ZDesktopIcons {
     // Whether `name` is one of the desktop's icons.
     pure public function known(name: string) -> bool {
@@ -322,17 +324,46 @@ export global ZDesktopIcons {
     }
 }
 
-export component ZDesktopIcon inherits Image {
+component ZDesktopPlainIcon inherits Image {
+    in property <string> name;
+
+    accessible-role: none;
+    source:
+        root.name == "folder" ? @image-url("icons/desktop/cut/folder.svg")
+        : root.name == "trash" ? @image-url("icons/desktop/cut/trash.svg")
+        : root.name == "trash-full" ? @image-url("icons/desktop/cut/trash-full.svg")
+        : @image-url("");
+}
+
+component ZDesktopOriginalIcon inherits Image {
+    in property <string> name;
+
+    accessible-role: none;
+    source:
+        root.name == "folder" ? @image-url("icons/desktop/original/cut/folder.svg")
+        : root.name == "trash" ? @image-url("icons/desktop/original/cut/trash.svg")
+        : root.name == "trash-full" ? @image-url("icons/desktop/original/cut/trash-full.svg")
+        : @image-url("");
+}
+
+export component ZDesktopIcon inherits Rectangle {
     in property <string> name;
     in property <color> ink: Theme.ink;
 
     width: 48px;
     height: self.width;
     accessible-role: none;
-    colorize: root.ink;
-    source:
-        root.name == "folder" ? @image-url("icons/desktop/cut/folder.svg")
-        : root.name == "trash" ? @image-url("icons/desktop/cut/trash.svg")
-        : root.name == "trash-full" ? @image-url("icons/desktop/cut/trash-full.svg")
-        : @image-url("");
+
+    if Theme.bevel: ZDesktopPlainIcon {
+        width: 100%;
+        height: 100%;
+        name: root.name;
+        colorize: root.ink;
+    }
+    if !Theme.bevel: ZDesktopOriginalIcon {
+        width: 100%;
+        height: 100%;
+        name: root.name;
+        colorize: root.ink;
+    }
 }

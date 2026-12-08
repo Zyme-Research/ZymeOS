@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-12-08 — Original's desktop icons are lighter 2px outlines; Tight bevel keeps Plain
+
+*The author's rulings of 7 and 8 December 2026, in #894 ([510]) and #896 ([512]). Paper, "Icons — Original desktop (draft)", cut B.*
+
+- **Partly revises [decided]: "The desktop's icons are Plain too"** ([477], #867, 4 December 2026: the Plain drawings in both looks). **[decided]** **Under Original (and a custom theme) the desktop's folder, Files' launcher and the Trash, empty and full, are 2px outlines at 48px: outline only, round ends and joins, the folder's corners at a 2px radius (cut B).** Tight bevel keeps the Plain drawings, and the small Plain icons elsewhere don't change. Chosen from three cuts on Paper without a booted trial, so no switch between cuts was built. → `core/shell.md` §7, [512] (#896)
+
+---
+
 ## 2026-12-07 — Impress: the host picks the canvas's shape, landscape 4:3 by default
 
 *The author's ruling of 7 December 2026, in #892 ([508]).*

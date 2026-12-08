@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.48.0"
+version = "0.49.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -7358,7 +7358,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "chrono",
  "dirs",

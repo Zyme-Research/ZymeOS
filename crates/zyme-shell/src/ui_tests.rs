@@ -790,6 +790,38 @@ fn the_shell_follows_a_change_of_look_while_open() {
     assert!(!glyph());
 }
 
+/// The desktop's folder, Files' launcher and the Trash, empty and full
+/// ([512]): Original's 2px outlines (cut B) under Original and a custom
+/// theme, the Plain set's under Tight bevel, redrawn as the look changes.
+#[test]
+fn the_desktop_icons_follow_the_look() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Desktop::new().expect("the desktop");
+    ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+    let launcher = DesktopItem { launcher: true, icon: "files".into(), ..icon("Files", 0, 0, false) };
+    let trash = |full: bool, row: i32| DesktopItem { trash: true, full, ..icon("Trash", 0, row, false) };
+    let rows = vec![launcher, trash(false, 1), trash(true, 2), folder("Folder", 1, 0), icon("a.txt", 1, 1, false)];
+    ui.global::<ShellState>().set_desktop(ModelRc::new(VecModel::from(rows)));
+    let drawn =
+        |kind: &str| ElementHandle::find_by_element_type_name(&ui, kind).filter(|e| e.size().width > 0.0).count();
+    let sets = || (drawn("ZDesktopOriginalIcon"), drawn("ZDesktopPlainIcon"));
+
+    assert_eq!(sets(), (4, 0), "Original: the launcher, both Trashes and the folder, never a file");
+    tight_bevel(&ui.global::<Theme>());
+    assert_eq!(sets(), (0, 4), "Tight bevel keeps the Plain set");
+    ui.global::<Theme>().set_look(ThemeLook::Custom);
+    assert_eq!(sets(), (4, 0), "a custom theme takes Original's");
+    ui.global::<Theme>().set_look(ThemeLook::Original);
+    assert_eq!(sets(), (4, 0), "and back");
+    assert_eq!(
+        ElementHandle::find_by_element_type_name(&ui, "ZDesktopOriginalIcon").next().map(|e| e.size().width),
+        Some(48.0),
+        "at 48px"
+    );
+}
+
 #[test]
 fn the_battery_shows_beside_the_clock_only_where_there_is_one() {
     use i_slint_backend_testing::ElementHandle;
@@ -2827,8 +2859,8 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(640.0, 400.0) });
     shot("crowded");
 
-    // The desktop's icons (the Plain set's, in both looks) on a wallpaper
-    // that isn't the ground: Files' launcher, the Trash empty and full, a
+    // The desktop's icons (Original's 2px outlines, [512]; Tight bevel's
+    // the Plain set's) on a wallpaper that isn't the ground: Files' launcher, the Trash empty and full, a
     // folder and a selected one.
     let launcher =
         DesktopItem { launcher: true, icon: "files".into(), glyph: "Fi".into(), ..icon("Files", 0, 0, false) };
