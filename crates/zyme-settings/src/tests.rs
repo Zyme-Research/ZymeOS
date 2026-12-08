@@ -3346,6 +3346,47 @@ mod pull {
         assert_eq!(page.status, "Reached the server, but it lists no pictures.");
     }
 
+    /// A local sharded server: its `pool.json` and nothing else, so a shard
+    /// read would 404. Its address, and every path asked of it.
+    fn serve_pool(pool: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = format!("http://{}/pictures/", listener.local_addr().expect("address"));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().filter_map(Result::ok) {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                let _ = reader.read_line(&mut line);
+                let path = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let (status, body) =
+                    if path == "/pictures/pool.json" { ("200 OK", pool) } else { ("404 Not Found", "") };
+                if let Ok(mut log) = log.lock() {
+                    log.push(path);
+                }
+                let mut stream = &stream;
+                let _ =
+                    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body.as_bytes());
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn a_sharded_server_is_counted_from_its_pool_alone() {
+        let (server, asked) = serve_pool(r#"{"v": 1, "count": 398389, "shards": ["00", "01", "ff"]}"#);
+        assert_eq!(count(&server, Duration::from_secs(5)), Ok(398389));
+        assert_eq!(*asked.lock().expect("log"), ["/pictures/pool.json"], "no shard read");
+        let mut page = Page::new(None);
+        page.test(&server);
+        page.tested(count(&server, Duration::from_secs(5)));
+        assert_eq!(page.status, "Found 398389 pictures.");
+    }
+
     #[test]
     fn the_window_saves_resets_and_says_what_a_test_found() {
         let scratch = Scratch::new("window");

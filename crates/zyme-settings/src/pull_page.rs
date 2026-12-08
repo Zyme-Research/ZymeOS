@@ -111,11 +111,12 @@ impl Page {
     }
 }
 
-/// Reads `url`'s list as Files' Pull does: how many pictures it has, or why
-/// it couldn't be read, in plain words. Blocks: run it off the UI thread.
+/// Reads `url` as Files' Pull does: how many pictures it has, or why it
+/// couldn't be read, in plain words. A sharded server's count is its
+/// `pool.json`'s, no shard read. Blocks: run it off the UI thread.
 pub fn count(url: &str, timeout: Duration) -> Result<usize, String> {
     let agent = zyme_io::pull::agent(timeout);
-    zyme_io::pull::list(&agent, &zyme_io::pull::base(url)).map(|entries| entries.len())
+    zyme_io::pull::read(&agent, &zyme_io::pull::base(url)).map(|server| server.count())
 }
 
 /// Puts the section's state into the window.

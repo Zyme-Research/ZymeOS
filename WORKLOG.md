@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [505] #889 — Files: Pull reads a sharded server, so a pull from the public pool never downloads the whole list (7 December 2026)
+What: `zyme_io::pull::read` (zyme-io 0.17.0) checks for a `pool.json` first, then falls back to `index.json`, then the listing. A sharded server becomes `Server::Sharded(Pool { count, shards })`, and `shard` reads one shard's `index.json`. Files' Pull (0.38.0) draws shards in a random order, takes a few new pictures from each, and reads no shard list it doesn't need. Each picture lands flat under its server name, and its `fetched` URL includes the shard. Settings ▸ Network's Test (0.45.0) reports a sharded server's size from `pool.json`'s `count`. Flat servers work as before. Tests cover a sharded server on 127.0.0.1 in zyme-files and zyme-settings.
+Where: fix/505-sharded-pull
+Choices:
+- Pictures are spread across shards, not drawn shard by shard for each picture. The shards go in a random order, and each gives at most a count's eighth (`SPREAD = 8`, at least one), picked at random from its new names. So 50 pictures read about eight shard lists of ~1,600 names, and 1 picture reads one. Drawing a fresh shard for every picture would read up to 50 lists for a pull of 50.
+- The first shard list that can't be read is reported once as `Failed` and stops the reading. The pictures already taken are still fetched; if none were taken, the pull ends there. This avoids 256 failures, or 256 timeouts, against a server that has gone away after `pool.json`.
+- A shard name must be exactly two ASCII letters or digits, and repeats are dropped. A `pool.json` without a numeric `count` or a `shards` array isn't treated as a pool, so the server is read as flat. `v` is ignored.
+- `Started.new` for a sharded pull counts the new names in the shards that were read. It is below the count asked only when every shard ran out, so the "only N were new" note still means what it says. A cancel during the shard reads stops further reads.
+- Versions bumped: zyme-io 0.16.0 → 0.17.0 (new API), zyme-files 0.37.0 → 0.38.0 and zyme-settings 0.44.0 → 0.45.0 (new behaviour). components.md is updated to match. A flat server now gets one extra request per pull, for `pool.json`, which returns 404.
+Files: `crates/zyme-io/src/pull.rs`, `crates/zyme-files/src/pull.rs`, `crates/zyme-settings/src/{pull_page.rs,tests.rs}`, `apps/files.md`, `apps/settings.md`, `components.md`, the three `Cargo.toml`s, `Cargo.lock`
+
 ## [504] #888 — Session: drag out an area to screenshot, on Shift+Print and Super+Shift+A (7 December 2026)
 What: `zyme-screenshot --area` (zyme-session 0.26.0) has `slurp` draw a selection, then captures only that area with `grim -g`. Like [503]'s full-screen shot, it goes to `~/Screenshots/screenshot_YYYYMMDD_HHMMSS.png` and the clipboard. Esc or a right-click during the drag saves and copies nothing. Shift+Print and Super+Shift+A run it from the base's `[command]`, the deb depends on `slurp`, and the Docs pages, Settings' bind list and the Keys sheet now include the area keys. Not yet seen in a booted session.
 Where: fix/504-area-screenshot

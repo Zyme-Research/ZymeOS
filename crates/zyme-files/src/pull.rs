@@ -1,16 +1,20 @@
 //! Pulling pictures from the server into the open folder, by hand
 //! (`decisions-log.md`, 22 October 2026; `apps/files.md`).
 //!
-//! The server is one big flat folder of images, served with a directory
-//! listing and nothing else, at the address saved in Settings ▸ Network
+//! The server is at the address saved in Settings ▸ Network
 //! (`settings.json`'s `pull.server`, read as each pull starts), [`SERVER`]
-//! until one is. A pull reads its `index.json` if it has one and its listing
-//! otherwise (`zyme_io::pull`, which Settings' Test reads it with too), picks that
-//! many images at random whose file names aren't anywhere in the folder or
-//! its subfolders (matched without regard to case: no hashes), and downloads
-//! them into the folder's top level, each beside its place and renamed in, so
-//! the folder never holds half a picture. Nothing is remembered: a picture
-//! you delete can come back on a later pull.
+//! until one is, read through `zyme_io::pull` (which Settings' Test reads it
+//! with too). A **flat** server is one folder of images: a pull reads its
+//! `index.json` if it has one and its listing otherwise, and picks that many
+//! images at random ([`pick`]). A **sharded** one has a `pool.json` naming
+//! folders of images by their first two characters ([505]): a pull draws
+//! shards at random and takes a few pictures from each until it has enough
+//! ([`pick_sharded`]), reading no more shard lists than that. Either way only
+//! names that aren't anywhere in the folder or its subfolders are taken
+//! (matched without regard to case: no hashes), and each is downloaded into
+//! the folder's top level under its server name, beside its place and
+//! renamed in, so the folder never holds half a picture. Nothing is
+//! remembered: a picture you delete can come back on a later pull.
 //!
 //! A pull runs on a thread of its own and reports [`Event`]s; the UI thread
 //! records each landed picture's provenance (`tags::Fetched`). A cancel is
@@ -28,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use zyme_io::pull::Entry;
-use zyme_io::pull::{base, list, percent_encode};
+use zyme_io::pull::{Server, base, percent_encode, read, shard};
 
 /// The server until another is saved in Settings: for now the recursion
 /// server's favourites folder, standing in for the VPS.
@@ -38,6 +42,11 @@ pub const SERVER: &str = zyme_settings::pull::DEFAULT;
 /// most (#428): a count past what the server has pulls what it has.
 pub const DEFAULT_COUNT: u32 = 50;
 pub const MIN_COUNT: u32 = 1;
+
+/// A sharded pull takes at most a count's eighth from any one shard, so even a
+/// small pull comes from several corners of the pool, and a large one reads
+/// only about eight shard lists (about 1,600 names each in the public pool).
+const SPREAD: usize = 8;
 
 /// No single image larger than this is fetched.
 const MAX_IMAGE: u64 = 64 << 20;
@@ -78,17 +87,37 @@ pub fn run(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mu
 fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut impl FnMut(Event)) -> bool {
     let base = base(server);
     let agent = zyme_io::pull::agent(Duration::from_secs(60));
-    let listing = match list(&agent, &base) {
-        Ok(listing) => listing,
+    let server = match read(&agent, &base) {
+        Ok(server) => server,
         Err(err) => {
             say(Event::Failed(err));
             return false;
         }
     };
     let present = present_names(dir);
-    let (wanted, new) = pick(listing, &present, count, &mut fastrand::Rng::new());
+    let mut rng = fastrand::Rng::new();
+    // Each picture with the folder on the server it's in.
+    let (wanted, new): (Vec<(String, Entry)>, usize) = match server {
+        Server::Flat(listing) => {
+            let (wanted, new) = pick(listing, &present, count, &mut rng);
+            (wanted.into_iter().map(|entry| (base.clone(), entry)).collect(), new)
+        }
+        Server::Sharded(pool) => {
+            let picked = pick_sharded(pool.shards, &present, count, &mut rng, &mut |name| {
+                if cancel.load(Ordering::Relaxed) { None } else { Some(shard(&agent, &base, name)) }
+            });
+            if let Some(err) = picked.failed {
+                say(Event::Failed(err));
+                if picked.wanted.is_empty() {
+                    return cancel.load(Ordering::Relaxed);
+                }
+            }
+            let wanted = picked.wanted.into_iter().map(|(name, entry)| (format!("{base}{name}/"), entry)).collect();
+            (wanted, picked.new)
+        }
+    };
     say(Event::Started { wanted: wanted.len(), new });
-    for entry in wanted {
+    for (folder, entry) in wanted {
         if cancel.load(Ordering::Relaxed) {
             return true;
         }
@@ -97,7 +126,7 @@ fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut i
         if to.exists() {
             continue;
         }
-        let url = format!("{base}{}", percent_encode(&entry.file));
+        let url = format!("{folder}{}", percent_encode(&entry.file));
         match fetch(&agent, &url, &to, cancel) {
             Ok(()) => say(Event::Landed(Landed { dir: dir.to_owned(), file: entry.file, url })),
             Err(Fetch::Cancelled) => return true,
@@ -128,6 +157,55 @@ pub fn pick(
     rng.shuffle(&mut new);
     new.truncate(count);
     (new, available)
+}
+
+/// What [`pick_sharded`] took: each picture with its shard, how many new
+/// names the shards it read held, and why it stopped reading, if a shard
+/// couldn't be read.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sharded {
+    pub wanted: Vec<(String, Entry)>,
+    pub new: usize,
+    pub failed: Option<String>,
+}
+
+/// `count` new pictures from a sharded server, at random across the pool:
+/// shards are drawn in a random order and each gives at most a [`SPREAD`]th
+/// of the count, picked at random from its names not in `present`, until
+/// the count is met or the shards run out. `read` fetches one shard's list,
+/// and only while more pictures are wanted; `None` from it (a cancel) stops
+/// the reading, and so does the first shard it can't read, keeping what was
+/// taken. `new` counts every new name in the shards read, so it is short of
+/// `count` only when the whole pool was.
+pub fn pick_sharded(
+    mut shards: Vec<String>,
+    present: &HashSet<String>,
+    count: usize,
+    rng: &mut fastrand::Rng,
+    read: &mut impl FnMut(&str) -> Option<Result<Vec<Entry>, String>>,
+) -> Sharded {
+    let per = count.div_ceil(SPREAD).max(1);
+    let mut picked = Sharded::default();
+    let mut seen = HashSet::new();
+    rng.shuffle(&mut shards);
+    for name in shards {
+        if picked.wanted.len() >= count {
+            break;
+        }
+        let listing = match read(&name) {
+            None => break,
+            Some(Ok(listing)) => listing,
+            Some(Err(err)) => {
+                picked.failed = Some(err);
+                break;
+            }
+        };
+        let (taken, new) = pick(listing, present, per.min(count - picked.wanted.len()), rng);
+        picked.new += new;
+        let taken = taken.into_iter().filter(|entry| seen.insert(entry.file.to_lowercase()));
+        picked.wanted.extend(taken.map(|entry| (name.clone(), entry)));
+    }
+    picked
 }
 
 /// Every file name in `dir` and its subfolders, lowercased, for the check
@@ -210,15 +288,57 @@ pub mod test_server {
     use std::collections::BTreeMap;
     use std::io::{self, BufRead, Write};
     use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
     use zyme_io::pull::{percent_decode, percent_encode};
 
     /// A local HTTP folder: a Python-style directory listing of `files`, and
     /// each file's bytes. No `index.json`. Returns its address.
     pub fn serve(files: &[&str]) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let address = format!("http://{}/pictures/", listener.local_addr().expect("address"));
         let files: BTreeMap<String, Vec<u8>> =
             files.iter().map(|name| ((*name).to_owned(), name.as_bytes().repeat(100))).collect();
+        let (address, _) = listen(move |name| {
+            if name.is_empty() {
+                let links: String = files
+                    .keys()
+                    .map(|name| format!("<li><a href=\"{}\">{name}</a></li>\n", percent_encode(name)))
+                    .collect();
+                Some(
+                    format!("<html><body><ul><li><a href=\"../\">..</a></li>\n{links}</ul></body></html>").into_bytes(),
+                )
+            } else {
+                files.get(name).cloned()
+            }
+        });
+        address
+    }
+
+    /// A local sharded server: a `pool.json` naming `shards`, each shard's
+    /// `index.json` and its files' bytes, and no listing. Returns its address
+    /// and every path asked of it, in order, below the address.
+    pub fn serve_sharded(shards: &[(&str, &[&str])]) -> (String, Arc<Mutex<Vec<String>>>) {
+        let count: usize = shards.iter().map(|(_, files)| files.len()).sum();
+        let names: Vec<&str> = shards.iter().map(|(name, _)| *name).collect();
+        let mut paths: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        paths.insert(
+            "pool.json".to_owned(),
+            serde_json::json!({"v": 1, "count": count, "shards": names}).to_string().into_bytes(),
+        );
+        for (shard, files) in shards {
+            paths.insert(format!("{shard}/index.json"), serde_json::json!({"images": files}).to_string().into_bytes());
+            for file in *files {
+                paths.insert(format!("{shard}/{file}"), file.as_bytes().repeat(100));
+            }
+        }
+        listen(move |path| paths.get(path).cloned())
+    }
+
+    /// Serves `/pictures/` on 127.0.0.1, answering each path below it (decoded,
+    /// empty for the folder itself) with `route`'s bytes, or a 404.
+    fn listen(route: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = format!("http://{}/pictures/", listener.local_addr().expect("address"));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
         std::thread::spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
                 let mut reader = io::BufReader::new(&stream);
@@ -232,21 +352,13 @@ pub mod test_server {
                     line.clear();
                 }
                 let path = request.split_whitespace().nth(1).unwrap_or("/");
-                let name = percent_decode(path.trim_start_matches("/pictures/"));
-                let (status, body) = if path == "/pictures/" {
-                    let links: String = files
-                        .keys()
-                        .map(|name| format!("<li><a href=\"{}\">{name}</a></li>\n", percent_encode(name)))
-                        .collect();
-                    (
-                        "200 OK",
-                        format!("<html><body><ul><li><a href=\"../\">..</a></li>\n{links}</ul></body></html>")
-                            .into_bytes(),
-                    )
-                } else if let Some(bytes) = files.get(&name) {
-                    ("200 OK", bytes.clone())
-                } else {
-                    ("404 Not Found", b"not found".to_vec())
+                let name = path.strip_prefix("/pictures/").map(percent_decode);
+                if let (Some(name), Ok(mut log)) = (&name, log.lock()) {
+                    log.push(name.clone());
+                }
+                let (status, body) = match name.as_deref().and_then(&route) {
+                    Some(bytes) => ("200 OK", bytes),
+                    None => ("404 Not Found", b"not found".to_vec()),
                 };
                 let mut stream = &stream;
                 let _ =
@@ -254,14 +366,14 @@ pub mod test_server {
                 let _ = stream.write_all(&body);
             }
         });
-        address
+        (address, asked)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use test_server::serve;
+    use test_server::{serve, serve_sharded};
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zyme-pull-{}-{name}", std::process::id()));
@@ -345,6 +457,104 @@ mod tests {
         assert!(matches!(again.first(), Some(Event::Started { wanted: 2, new: 2 })), "only what's new: {again:?}");
         assert_eq!(pictures(&dir).len(), 4, "two more at the top, one in the subfolder");
         assert_eq!(present_names(&dir).len(), 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn landed(events: &[Event]) -> Vec<&Landed> {
+        events.iter().filter_map(|event| if let Event::Landed(landed) = event { Some(landed) } else { None }).collect()
+    }
+
+    /// 16 shards of 10, named as the pool's are: the shard, then a number.
+    fn pool_files() -> Vec<(String, Vec<String>)> {
+        (0..16)
+            .map(|i| {
+                let shard = format!("{i:x}0");
+                let files = (0..10).map(|n| format!("{shard}{n:02}.jpg")).collect();
+                (shard, files)
+            })
+            .collect()
+    }
+
+    /// `name`'s list in `pool`, as `pick_sharded`'s reader gives it.
+    fn listed(pool: &[(String, Vec<String>)], name: &str) -> Option<Result<Vec<Entry>, String>> {
+        let (_, files) = pool.iter().find(|(shard, _)| shard == name)?;
+        Some(Ok(files.iter().map(|file| Entry { file: file.clone() }).collect()))
+    }
+
+    #[test]
+    fn a_sharded_pick_is_spread_and_reads_only_what_it_needs() {
+        let pool = pool_files();
+        let shards: Vec<String> = pool.iter().map(|(shard, _)| shard.clone()).collect();
+        let mut read = Vec::new();
+        let picked = pick_sharded(shards.clone(), &HashSet::new(), 16, &mut fastrand::Rng::with_seed(1), &mut |name| {
+            read.push(name.to_owned());
+            listed(&pool, name)
+        });
+        assert_eq!(picked.wanted.len(), 16);
+        assert_eq!(picked.failed, None);
+        assert_eq!(read.len(), 8, "two from each of eight shards, no more lists read: {read:?}");
+        assert_ne!(read, shards[..8], "the shards in a random order");
+        assert!(picked.wanted.iter().all(|(shard, entry)| entry.file.starts_with(shard.as_str())));
+        assert_eq!(picked.new, 80, "every new name in the shards read");
+
+        // One picture reads one shard; a pool nearly all here gives what's left.
+        let mut reads = 0;
+        let one = pick_sharded(shards.clone(), &HashSet::new(), 1, &mut fastrand::Rng::with_seed(2), &mut |name| {
+            reads += 1;
+            listed(&pool, name)
+        });
+        assert_eq!((one.wanted.len(), reads), (1, 1));
+        let present: HashSet<String> = pool.iter().flat_map(|(_, files)| files.iter().skip(1).cloned()).collect();
+        let rest = pick_sharded(shards.clone(), &present, 50, &mut fastrand::Rng::with_seed(3), &mut |name| {
+            listed(&pool, name)
+        });
+        assert_eq!((rest.wanted.len(), rest.new), (16, 16), "the shards ran out");
+
+        // A shard that can't be read stops the reading, keeping what was taken.
+        let mut calls = 0;
+        let broken = pick_sharded(shards, &HashSet::new(), 16, &mut fastrand::Rng::with_seed(4), &mut |name| {
+            calls += 1;
+            if calls == 3 {
+                return Some(Err("no".to_owned()));
+            }
+            listed(&pool, name)
+        });
+        assert_eq!((broken.wanted.len(), broken.failed.as_deref()), (4, Some("no")));
+    }
+
+    #[test]
+    fn pulls_from_a_sharded_server_into_the_top_of_the_folder() {
+        let pool = pool_files();
+        let shards: Vec<(&str, Vec<&str>)> =
+            pool.iter().map(|(shard, files)| (shard.as_str(), files.iter().map(String::as_str).collect())).collect();
+        let shards: Vec<(&str, &[&str])> = shards.iter().map(|(shard, files)| (*shard, files.as_slice())).collect();
+        let (server, asked) = serve_sharded(&shards);
+        let dir = scratch("sharded");
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+        run(&server, &dir, 8, &cancel, &mut |event| events.push(event));
+        assert!(matches!(events.first(), Some(Event::Started { wanted: 8, new: 80 })), "{events:?}");
+        assert_eq!(events.last(), Some(&Event::Finished { cancelled: false }));
+        let arrived = landed(&events);
+        assert_eq!(arrived.len(), 8);
+        assert_eq!(pictures(&dir).len(), 8, "flat in the folder");
+        for landed in &arrived {
+            let shard = &landed.file[..2];
+            assert_eq!(landed.url, format!("{server}{shard}/{}", landed.file), "the URL has the shard");
+            assert_eq!(fs::read(dir.join(&landed.file)).expect("landed"), landed.file.as_bytes().repeat(100));
+        }
+        let lists: Vec<String> =
+            asked.lock().expect("log").iter().filter(|path| path.ends_with("index.json")).cloned().collect();
+        assert_eq!(lists.len(), 8, "one shard list per picture's shard, never the whole pool: {lists:?}");
+        assert_eq!(asked.lock().expect("log").first().map(String::as_str), Some("pool.json"));
+
+        // A second pull takes none of those again.
+        let before = present_names(&dir);
+        let mut again = Vec::new();
+        run(&server, &dir, 200, &cancel, &mut |event| again.push(event));
+        assert!(matches!(again.first(), Some(Event::Started { wanted: 152, new: 152 })), "{again:?}");
+        assert!(landed(&again).iter().all(|landed| !before.contains(&landed.file.to_lowercase())));
+        assert_eq!(pictures(&dir).len(), 160);
         let _ = fs::remove_dir_all(&dir);
     }
 

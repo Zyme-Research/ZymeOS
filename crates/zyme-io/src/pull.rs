@@ -2,10 +2,14 @@
 //! Pull fetches from and Settings ▸ Network's **Test** counts, so both read a
 //! server the same way.
 //!
-//! A server is one flat folder of images served with a directory listing:
-//! its `index.json` if it has one ([`parse_index`]), its listing otherwise
-//! ([`parse_listing`]). Only plain image names are taken, nothing that could
-//! climb out of the folder. Behind a feature because it links an HTTP client
+//! A server is one of two shapes ([`read`]). **Sharded** when it has a
+//! `pool.json` ([`parse_pool`]): its images in folders named by their first
+//! two characters, each folder with an `index.json` of its own ([`shard`]),
+//! so a pull reads only the folders it takes from, never the whole list (the
+//! public pool, about 400,000 images, [505]). **Flat** otherwise: one folder
+//! of images, its `index.json` if it has one ([`parse_index`]), its listing
+//! otherwise ([`parse_listing`]). Only plain image names and two-character
+//! shard names are taken, nothing that could climb out of the folder. Behind a feature because it links an HTTP client
 //! (`ureq`, rustls with its own roots), which the rest of this crate's users
 //! don't want.
 
@@ -30,7 +34,50 @@ pub fn base(server: &str) -> String {
     if server.ends_with('/') { server.to_owned() } else { format!("{server}/") }
 }
 
-/// The server's images: its `index.json` if it has one, else its listing.
+/// A sharded server's `pool.json`: how many images it holds, and its shards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pool {
+    pub count: usize,
+    /// Each shard's folder name: two letters or digits, no repeats.
+    pub shards: Vec<String>,
+}
+
+/// What a server is, read from its top folder.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Server {
+    /// One folder: every image it lists.
+    Flat(Vec<Entry>),
+    /// Shards, each read on its own with [`shard`].
+    Sharded(Pool),
+}
+
+impl Server {
+    /// How many images the server has: a sharded one's from its `pool.json`.
+    pub fn count(&self) -> usize {
+        match self {
+            Server::Flat(entries) => entries.len(),
+            Server::Sharded(pool) => pool.count,
+        }
+    }
+}
+
+/// Reads the server at `base` (ending in `/`, [`base`]): its `pool.json` if it
+/// has one, else its flat list ([`list`]). Why not, in plain words ([`plain`]).
+pub fn read(agent: &ureq::Agent, base: &str) -> Result<Server, String> {
+    if let Some(pool) = get_text(agent, &format!("{base}pool.json")).ok().as_deref().and_then(parse_pool) {
+        return Ok(Server::Sharded(pool));
+    }
+    list(agent, base).map(Server::Flat)
+}
+
+/// One shard's images, from its `index.json`. `name` is one of the pool's
+/// [`Pool::shards`], so it is safe to join on.
+pub fn shard(agent: &ureq::Agent, base: &str, name: &str) -> Result<Vec<Entry>, String> {
+    let text = get_text(agent, &format!("{base}{name}/index.json")).map_err(|err| plain(&err))?;
+    parse_index(&text).ok_or_else(|| format!("Couldn't read the server: shard {name}'s list isn't readable."))
+}
+
+/// A flat server's images: its `index.json` if it has one, else its listing.
 /// `base` ends in `/` ([`base`]). Why not, in plain words ([`plain`]).
 pub fn list(agent: &ureq::Agent, base: &str) -> Result<Vec<Entry>, String> {
     if let Some(entries) = get_text(agent, &format!("{base}index.json")).ok().as_deref().and_then(parse_index) {
@@ -114,6 +161,25 @@ pub fn parse_index(text: &str) -> Option<Vec<Entry>> {
             .map(|file| Entry { file })
             .collect(),
     )
+}
+
+/// Reads a `pool.json`: `{"count": N, "shards": ["00", ...]}`. Shard names
+/// that aren't two letters or digits are dropped, and a repeat counts once;
+/// no `count` or no `shards` array isn't a pool.
+pub fn parse_pool(text: &str) -> Option<Pool> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let count = usize::try_from(value.get("count")?.as_u64()?).ok()?;
+    let mut seen = HashSet::new();
+    let shards = value
+        .get("shards")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|name| name.len() == 2 && name.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .filter(|name| seen.insert(*name))
+        .map(str::to_owned)
+        .collect();
+    Some(Pool { count, shards })
 }
 
 /// Reads a server's directory listing (Python's, nginx's, Apache's, Caddy's):
@@ -227,6 +293,23 @@ mod tests {
         assert_eq!(files, ["torn paper.jpg", "a.png"]);
         assert_eq!(percent_encode("torn paper.jpg"), "torn%20paper.jpg");
         assert_eq!(percent_decode("torn%20paper.jpg"), "torn paper.jpg");
+    }
+
+    #[test]
+    fn reads_a_pool_and_keeps_only_safe_shard_names() {
+        assert_eq!(
+            parse_pool(
+                r#"{"v": 1, "count": 398389, "shards": ["00", "0a", "ff", "..", "a", "abc", "a/", "%2", 7, "00"]}"#
+            ),
+            Some(Pool { count: 398389, shards: vec!["00".to_owned(), "0a".to_owned(), "ff".to_owned()] })
+        );
+        assert_eq!(parse_pool(r#"{"count": 0, "shards": []}"#), Some(Pool { count: 0, shards: Vec::new() }));
+        assert_eq!(parse_pool(r#"{"shards": ["00"]}"#), None, "no count");
+        assert_eq!(parse_pool(r#"{"count": 3}"#), None, "no shards");
+        assert_eq!(parse_pool(r#"{"images": ["a.jpg"]}"#), None, "an index isn't a pool");
+        assert_eq!(parse_pool("<html>"), None);
+        assert_eq!(Server::Sharded(Pool { count: 12, shards: Vec::new() }).count(), 12);
+        assert_eq!(Server::Flat(vec![Entry { file: "a.jpg".to_owned() }]).count(), 1);
     }
 
     #[test]
