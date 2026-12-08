@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [492] #871 — Settings: Pull's default server is the public image server, not the author's tailnet host (7 December 2026)
+What: `zyme_settings::pull::DEFAULT` is `https://pull.zymeresearch.com/favorites/`, the public image server's favourites folder, where it was a host on the author's tailnet. Settings ▸ Network preloads it and Files' Pull fetches from it, so a pull works on any machine with a network.
+Where: fix/871-pull-default-public-server
+Choices:
+- The server was up when this was worked (its `index.json` lists 961 pictures, read by `zyme_io::pull::list` as it is), so the Spec's empty-default fallback and Pull's "no server is set" wording weren't needed and aren't built.
+- No version bump: the default's value changed, not `zyme-settings`' behaviour or API. A machine with nothing saved follows the new default; one that saved the old address by hand keeps it until Reset.
+- A test holds the default to an `https://` folder address that isn't a tailnet host.
+- The old host stays in `WORKLOG-2026-10.md`, the decisions log's history and #288, as the issue accepts. A decisions-log entry records the move to the public server.
+- This issue and #880 both carry `[492]`; the entry keeps the issue's own title.
+Files: `crates/zyme-settings/src/pull.rs`, `crates/zyme-files/src/pull.rs`, `apps/settings.md`, `decisions-log.md`
+
 ## [505] #889 — Files: Pull reads a sharded server, so a pull from the public pool never downloads the whole list (7 December 2026)
 What: `zyme_io::pull::read` (zyme-io 0.17.0) checks for a `pool.json` first, then falls back to `index.json`, then the listing. A sharded server becomes `Server::Sharded(Pool { count, shards })`, and `shard` reads one shard's `index.json`. Files' Pull (0.38.0) draws shards in a random order, takes a few new pictures from each, and reads no shard list it doesn't need. Each picture lands flat under its server name, and its `fetched` URL includes the shard. Settings ▸ Network's Test (0.45.0) reports a sharded server's size from `pool.json`'s `count`. Flat servers work as before. Tests cover a sharded server on 127.0.0.1 in zyme-files and zyme-settings.
 Where: fix/505-sharded-pull

@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-07 — Pull's server is public: an R2 bucket at pull.zymeresearch.com
+
+*The author's ruling of 6–7 December 2026, getting the repository ready to be made public.*
+
+- **Revised [decided]: "The favourites funnel on the zymebox is the one server for now"** (a stand-in for a server to come). **[decided]** **Pull's default server is `https://pull.zymeresearch.com/favorites/`**, a Cloudflare R2 bucket behind the author's domain. *The stand-in was a host on the author's tailnet: nobody else could reach it, and it named the tailnet in a repo about to be public.* → `apps/settings.md`, [492] (#871)
+- **[decided]** **The public pictures are published from the recursion server by hand**, named by the hash of their metadata-stripped bytes and tagged afresh with their parents' public names, so no run or file name of the author's leaves the server. The saved pictures go up first, in one flat folder.
+- **[leaning]** **The whole pool follows in 256 folders by name prefix**, once Pull reads that shape ([505], #889).
+
+---
+
 ## 2026-12-04 — The desktop's icons are Plain too; the Files launcher is a plain folder
 
 *The author's ruling of 4 December 2026, after seeing the Plain icons in the live ISO: Original's launcher still held "Fi" and Tight bevel's still carried Pebble's mark. Paper, "Icons — 03 Desktop".*

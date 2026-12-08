@@ -34,8 +34,8 @@ use std::time::Duration;
 pub use zyme_io::pull::Entry;
 use zyme_io::pull::{Server, base, percent_encode, read, shard};
 
-/// The server until another is saved in Settings: for now the recursion
-/// server's favourites folder, standing in for the VPS.
+/// The server until another is saved in Settings: the public image
+/// server's favourites folder.
 pub const SERVER: &str = zyme_settings::pull::DEFAULT;
 
 /// How many a pull asks for at first, and the fewest it takes. There is no

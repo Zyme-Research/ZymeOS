@@ -17,9 +17,9 @@ use crate::{Settings, Store};
 /// The area's name in `settings.json`.
 pub const AREA: &str = "pull";
 
-/// The server until another is saved: for now the recursion server's
-/// favourites folder, standing in for the VPS.
-pub const DEFAULT: &str = "https://tailnet-host.example:8443/favorites/";
+/// The server until another is saved: the public image server's favourites
+/// folder, a flat folder with an `index.json`.
+pub const DEFAULT: &str = "https://pull.zymeresearch.com/favorites/";
 
 /// The area as stored.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,5 +102,12 @@ mod tests {
         assert!(check("https://").is_err());
         assert!(check("https:///x").is_err());
         assert!(check("https://a b/").is_err());
+    }
+
+    #[test]
+    fn the_default_is_an_address_anyone_can_reach() {
+        assert_eq!(check(DEFAULT).as_deref(), Ok(DEFAULT));
+        assert!(DEFAULT.starts_with("https://") && DEFAULT.ends_with('/'));
+        assert!(!DEFAULT.contains(".ts.net"), "not a tailnet host");
     }
 }
