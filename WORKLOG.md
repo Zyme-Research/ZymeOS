@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [503] #887 — Session: full-screen screenshots on Print and Super+Shift+S, saved to ~/Screenshots (7 December 2026)
+What: `zyme-session` 0.25.0 ships `zyme-screenshot`, a shell script that takes the whole screen (every output) through `grim`. Each shot goes to `~/Screenshots/screenshot_YYYYMMDD_HHMMSS.png` and onto the clipboard as `image/png` through `wl-copy`, with no notification. Print and Super+Shift+S run it from the base's `[command]`; the deb now depends on `grim` and `wl-clipboard` and ships a Docs page, `screenshots`.
+Where: fix/503-full-screen-screenshots
+Choices:
+- A POSIX shell script, not Rust, as the Spec allows; [504] can add an area argument to it. Any argument is refused for now (exit 2), and a second shot in the same second is saved as `_2`, then `_3`, rather than overwriting the first. It prints the saved path, for a terminal.
+- Two separate bindings, `binding_screenshot = KEY_SYSRQ` and `binding_screenshot_second = <super> <shift> KEY_S`, each running the script, rather than one activator with `|`. Each bind then has its own line, in the same form as the other launch keys.
+- Both keys are in Settings' `BINDS` (zyme-settings 0.43.0) as "Screenshot" and "Screenshot (second key)" in the SESSION group, so the Keys sheet (Super+/) and Windows & keys list them and can change them. Print is allowed alone, like the media keys, and reads as "Print". The sheet's left column grows by two rows.
+- The Docs group is `screenshots` (`/usr/share/zyme/docs/screenshots/index.md`). The keys are added to Settings' Keys list and the shell's Docs page too.
+- Version bumps: zyme-session 0.24.0 → 0.25.0 (new script, keys and depends), zyme-settings 0.42.0 → 0.43.0 (two new binds on its page). zyme-shell is unchanged apart from a comment and its test.
+Files: `crates/zyme-session/{zyme-screenshot,wayfire.ini,Cargo.toml,docs/screenshots/index.md}`, `crates/zyme-settings/{src/keys.rs,src/tests.rs,docs/settings/index.md,Cargo.toml}`, `crates/zyme-shell/{src/keys_sheet.rs,docs/shell/index.md}`, `components.md`, `Cargo.lock`
+
 ## [502] #883 — Impress: the results as Plinth, a picture opened, and the tool icons (6 December 2026)
 What: Impress 0.9.0's results are the author's design A, Plinth. The winning picture stands large on a lime base ("SAVED ON EVERY MACHINE"), a tie's two or three side by side. Beside it are the name, mean and stars ("that's you!" on the winner's machine), the rest in a scrolling list, and the foot. A click on any picture opens it over the results (A′): ← → and the arrow keys step through in rank order, and Esc, ✕ or the scrim close it. The tools column shows the Plain icons through `ZToolKey`, and the opt-in render test now shoots every screen, ties and a table of 12 included.
 Where: feature/502-impress-plinth

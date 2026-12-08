@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.24.0"
+version = "0.25.0"
 description = "Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -29,15 +29,21 @@ zyme-filing.workspace = true
 # person (`zyme_filing::drives`).
 # A laptop's keys ([200]): the volume and mute keys run wireplumber's wpctl
 # (trixie 0.5.8); brightness runs `zyme-shell --brightness`, through logind.
+# Screenshots ([503]): zyme-screenshot, run by Print and Super+Shift+S,
+# captures through grim (trixie 1.4.1, wlr-screencopy) and puts the shot on
+# the clipboard through wl-clipboard's wl-copy (trixie 2.2.1); its Docs page
+# goes in the `screenshots` group.
 [package.metadata.deb]
-depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo, wireplumber"
+depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, polkitd, sudo, wireplumber, grim, wl-clipboard"
 section = "x11"
 assets = [
     ["target/release/zyme-session", "usr/bin/", "755"],
+    ["zyme-screenshot", "usr/bin/", "755"],
     ["wayfire.ini", "usr/share/zyme-session/", "644"],
     ["zyme.desktop", "usr/share/wayland-sessions/", "644"],
     ["zyme-session.sh", "etc/profile.d/", "644"],
     ["zyme-mimeapps.list", "etc/xdg/", "644"],
     ["50-zyme-drives.rules", "usr/share/polkit-1/rules.d/", "644"],
+    ["docs/screenshots/*", "usr/share/zyme/docs/screenshots/", "644"],
 ]
 conf-files = ["/etc/profile.d/zyme-session.sh", "/etc/xdg/zyme-mimeapps.list"]

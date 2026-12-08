@@ -1,0 +1,34 @@
+#!/bin/sh
+# zyme-screenshot ([503]): a picture of the whole screen, every output, as
+# Print and Super+Shift+S take it (the base's `[command]`, wayfire.ini).
+#
+# The shot is written to ~/Screenshots (made if missing: zyme-io's
+# `~/<App>` output convention) as screenshot_YYYYMMDD_HHMMSS.png in local
+# time, and put on the clipboard as image/png, so it pastes straight into
+# Z, Promise or Viz. No notification: the session has no daemon to show one.
+# Its path is printed, for a terminal.
+#
+# grim captures through wlr-screencopy, which Wayfire serves; wl-copy keeps
+# serving the clipboard in the background after this exits.
+set -eu
+
+if [ "$#" -gt 0 ]; then
+    echo "usage: zyme-screenshot (no arguments: the whole screen)" >&2
+    exit 2
+fi
+
+dir="${HOME:?}/Screenshots"
+mkdir -p "$dir"
+
+stamp=$(date +%Y%m%d_%H%M%S)
+file="$dir/screenshot_$stamp.png"
+# Two shots in one second: the second is _2, the next _3.
+n=2
+while [ -e "$file" ]; do
+    file="$dir/screenshot_${stamp}_$n.png"
+    n=$((n + 1))
+done
+
+grim "$file"
+wl-copy --type image/png <"$file"
+printf '%s\n' "$file"

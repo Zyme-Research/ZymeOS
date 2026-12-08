@@ -6,7 +6,7 @@
 //! file, with no restart.
 //!
 //! Two columns: the session's own keys and the launch keys on the left
-//! (two and eighteen rows), the workspaces', the windows' and a laptop's on
+//! (four and twenty rows), the workspaces', the windows' and a laptop's on
 //! the right (ten, five and five), so the two stand about as tall and the
 //! sheet fits a 768px screen between the bars.
 
@@ -81,7 +81,9 @@ mod tests {
             first.1,
             [
                 Row { keys: "Super+Space".into(), what: "Start menu" },
-                Row { keys: "Super+/".into(), what: "Keys sheet" }
+                Row { keys: "Super+/".into(), what: "Keys sheet" },
+                Row { keys: "Print".into(), what: "Screenshot" },
+                Row { keys: "Super+Shift+S".into(), what: "Screenshot (second key)" }
             ]
         );
     }
