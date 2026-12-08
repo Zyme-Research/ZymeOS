@@ -10,6 +10,15 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [513] #902 — CI: optimise Deck and the workspace crates its tests drive, so test builds stop spending 20 minutes at opt-level 0 (8 December 2026)
+What: `zyme-deck`, `zyme-upscaler`, `zyme-io` and `zyme-matte` build at `opt-level = 3` in the dev profile, beside zyme-format and zyme-canvas. CI's "fmt, clippy, test" job: 23m07s on this PR (run 47994725071) against 36m55s before; Deck's main tests 218.66 s against 1227.79 s.
+Where: fix/513-deck-opt-level
+Choices:
+- The comment above the per-package tables now names the two groups: the image-heavy path crates the apps share (format, canvas) and the crates whose tests dominate CI time (deck, upscaler, io, matte).
+- All four crates kept: the test build grew 5m35s → 8m35s and Clippy 4m22s → 5m10s in all, which the log can't split per crate, against ~17 min saved on Deck's tests alone, so neither zyme-io nor zyme-matte visibly outweighs what it saves.
+- No version bumps, no test or workflow changes: no crate's behaviour or API changed.
+Files: `Cargo.toml`, `core/distro.md`, `WORKLOG.md`
+
 ## [492] #871 — Settings: Pull's default server is the public image server, not the author's tailnet host (7 December 2026)
 What: `zyme_settings::pull::DEFAULT` is `https://pull.zymeresearch.com/favorites/`, the public image server's favourites folder, where it was a host on the author's tailnet. Settings ▸ Network preloads it and Files' Pull fetches from it, so a pull works on any machine with a network.
 Where: fix/871-pull-default-public-server

@@ -85,10 +85,17 @@ debug = "line-tables-only"
 [profile.dev.build-override]
 debug = "line-tables-only"
 
-# Debug builds optimise every dependency, and the image-heavy path crates the
-# apps share, so `cargo run` flattens and decodes near release speed while the
-# app crates themselves stay quick to compile. Path crates aren't covered by
-# "*", so each is named.
+# Debug builds optimise every dependency, so `cargo run` decodes near release
+# speed while the app crates themselves stay quick to compile. Path crates
+# aren't covered by "*", so each is named, for one of two reasons:
+#
+# - zyme-format and zyme-canvas are the image-heavy path crates the apps share:
+#   flattening and decoding at opt-level 0 makes a debug app crawl.
+# - zyme-deck, zyme-upscaler, zyme-io and zyme-matte are the crates whose tests
+#   dominate CI time: Deck's tests drive the other three on full 2400 x 3000
+#   pictures, and canvas generics instantiated inside zyme-deck compile at
+#   Deck's level. At opt-level 0 its one test binary took 20 of CI's 37
+#   minutes ([513], `core/distro.md` "CI"). opt-level 1 measured slower than 3.
 [profile.dev.package."*"]
 opt-level = 3
 
@@ -96,4 +103,16 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.zyme-canvas]
+opt-level = 3
+
+[profile.dev.package.zyme-deck]
+opt-level = 3
+
+[profile.dev.package.zyme-upscaler]
+opt-level = 3
+
+[profile.dev.package.zyme-io]
+opt-level = 3
+
+[profile.dev.package.zyme-matte]
 opt-level = 3
