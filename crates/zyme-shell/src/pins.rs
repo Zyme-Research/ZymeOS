@@ -18,6 +18,7 @@
 use std::io;
 
 use zyme_settings::Store;
+use zyme_settings::desktop::{AREA as DESKTOP, Desktop};
 use zyme_settings::taskbar::{AREA, Taskbar};
 
 use crate::apps::AppInfo;
@@ -171,6 +172,25 @@ pub fn set(store: &Store, app: &AppInfo, pinned: bool) -> io::Result<bool> {
             taskbar.unpin(&app.desktop);
         }
         refused = settings.set_area(AREA, &taskbar).err();
+    })?;
+    refused.map_or(Ok(wrote), |err| Err(io::Error::other(err)))
+}
+
+/// Adds `desktop_ids` to the desktop ([511]), after the others, or removes
+/// them: the `desktop` area read afresh, changed and written whole, as the
+/// taskbar's is. Returns whether anything was written.
+pub fn set_on_desktop(store: &Store, desktop_ids: &[String], on: bool) -> io::Result<bool> {
+    let mut refused = None;
+    let wrote = store.change(|settings| {
+        let mut desktop = Desktop::read(settings);
+        for id in desktop_ids {
+            if on {
+                desktop.pin(id);
+            } else {
+                desktop.unpin(id);
+            }
+        }
+        refused = settings.set_area(DESKTOP, &desktop).err();
     })?;
     refused.map_or(Ok(wrote), |err| Err(io::Error::other(err)))
 }

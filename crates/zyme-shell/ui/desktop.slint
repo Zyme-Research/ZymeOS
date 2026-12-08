@@ -128,7 +128,7 @@ export component Desktop inherits Window {
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
-            app-menu(app, x, y) => { pins.open(app.id, app.pinned, app.docs, x, y); }
+            app-menu(app, x, y) => { pins.open-app(app.id, app.pinned, app.on-desktop, app.docs, x, y); }
         }
 
         // "Show documentation" ([264]), last so it draws over everything:
@@ -155,7 +155,8 @@ export component Desktop inherits Window {
         }
 
         // The menu of an app in the start menu and of a pin on the taskbar
-        // ([307]): Pin to taskbar or Unpin from taskbar, which leaves the
+        // ([307]): Pin to taskbar or Unpin from taskbar, and from the start
+        // menu Add to desktop or Remove from desktop ([511]), which leave the
         // start menu as it is, and "Show documentation" where there's an
         // entry (the app's own from the start menu, the taskbar's on a pin).
         pins := PinMenu {
@@ -171,6 +172,7 @@ export component Desktop inherits Window {
                 }
             }
             toggled(id, pinned) => { ShellState.set-pinned(id, pinned); }
+            desktop-toggled(id, on) => { ShellState.set-on-desktop(id, on); }
             show(entry) => {
                 if ShellState.start-open {
                     ShellState.set-start-open(false);

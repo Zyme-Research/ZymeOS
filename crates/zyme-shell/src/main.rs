@@ -180,6 +180,7 @@ fn entry(app: &AppInfo, pinned: bool) -> AppEntry {
         icon: app.icon.as_str().into(),
         docs: app.docs.as_deref().unwrap_or_default().into(),
         pinned,
+        on_desktop: false,
     }
 }
 
@@ -201,6 +202,7 @@ fn foreign_entry(app_id: &str) -> AppEntry {
         icon: SharedString::new(),
         docs: SharedString::new(),
         pinned: false,
+        on_desktop: false,
     }
 }
 
@@ -219,10 +221,14 @@ fn crossing(windows: &[Window]) -> ModelRc<OpenWindow> {
 }
 
 /// The start menu's list: the apps whose name holds `query`, each saying
-/// whether it's pinned to the taskbar.
-fn matching(apps: &[AppInfo], query: &str, bar: &Bar) -> Vec<AppEntry> {
+/// whether it's pinned to the taskbar and whether it's on the desktop
+/// (`desktop`, the `desktop` area's `.desktop` ids, [511]).
+fn matching(apps: &[AppInfo], query: &str, bar: &Bar, desktop: &[String]) -> Vec<AppEntry> {
     let query = query.to_lowercase();
-    apps.iter().filter(|app| app.name.to_lowercase().contains(&query)).map(|app| entry(app, bar.pinned(app))).collect()
+    apps.iter()
+        .filter(|app| app.name.to_lowercase().contains(&query))
+        .map(|app| AppEntry { on_desktop: desktop.contains(&app.desktop), ..entry(app, bar.pinned(app)) })
+        .collect()
 }
 
 /// The taskbar clock, in local time. A zone set in Settings ▸ Date & Time
@@ -490,6 +496,9 @@ struct Shell {
     results: Rc<VecModel<AppEntry>>,
     /// What's typed in the start menu, for listing again when a pin changes.
     query: RefCell<String>,
+    /// The apps pinned to the desktop as last read ([511]), `.desktop` ids;
+    /// none before the first read.
+    desktop_pins: RefCell<Option<Vec<String>>>,
     /// Every process the shell started that hasn't been reaped yet.
     children: RefCell<Vec<(SharedString, Child)>>,
     /// The compositor's window list; without it the taskbar follows `children`.
@@ -650,6 +659,9 @@ impl Shell {
             },
             // The trash isn't a folder anything else can open: only Files.
             Open::Trash => self.start(&SharedString::from(FILES_APP), &["--trash"]),
+            // A pinned app ([511]) opens as its taskbar pin does: started,
+            // or its oldest window raised.
+            Open::App(id) => self.press_pin(&SharedString::from(id)),
             Open::Folder(dir) if self.registry.iter().any(|app| app.id == FILES_APP) => {
                 self.start(&SharedString::from(FILES_APP), &[dir.as_os_str()]);
             }
@@ -667,28 +679,34 @@ impl Shell {
         // a cut or copy in a zyme-files window enables Paste here.
         let can_paste = self.desktop.borrow().can_paste();
         let trash_full = self.desktop.borrow().trash_full();
-        let docs = self.desktop_docs();
+        let docs = SharedString::from(self.desktop_docs());
         self.surfaces.each(|state| {
             state.set_desktop_selected(selected);
             state.set_desktop_launcher_selected(summary.launcher);
             state.set_desktop_trash_selected(summary.trash);
+            state.set_desktop_apps_selected(i32::try_from(summary.apps).unwrap_or(i32::MAX));
             state.set_desktop_trash_full(trash_full);
             state.set_desktop_renaming(summary.renaming);
             state.set_desktop_can_paste(can_paste);
-            state.set_desktop_docs(docs.into());
+            state.set_desktop_docs(docs.clone());
         });
     }
 
     /// "Show documentation" in the icon menu ([266]): the one selected
-    /// icon's entry, when it's one of Zyme's kinds of file with a page; ""
+    /// icon's entry, when it's one of Zyme's kinds of file with a page, or
+    /// a pinned app with one, as the start menu offers it ([511]); ""
     /// otherwise.
-    fn desktop_docs(&self) -> &'static str {
+    fn desktop_docs(&self) -> String {
+        if let Some(app) = self.desktop.borrow().selected_app() {
+            return app.docs.clone().unwrap_or_default();
+        }
         let roles = || zyme_io::Config::open().and_then(|config| config.read().ok()).unwrap_or_default();
         self.desktop
             .borrow()
             .docs_entry(roles, zyme_io::home().as_deref())
             .filter(|entry| zyme_app::docs::exists(entry))
             .unwrap_or_default()
+            .to_owned()
     }
 
     fn press_icon(&self, index: usize, toggle: bool, extend: bool) {
@@ -738,8 +756,14 @@ impl Shell {
     }
 
     /// Move to trash (Delete, or the icon menu): the selected entries go to
-    /// the platform's trash. The launcher and the Trash stay.
+    /// the platform's trash. The launcher and the Trash stay. Selected
+    /// pinned apps come off the desktop ([511], Remove from desktop): taken
+    /// out of `settings.json`'s `desktop` area, nothing of theirs trashed.
     fn trash_icons(&self) {
+        let apps = self.desktop.borrow().selected_apps();
+        if !apps.is_empty() {
+            self.write_desktop_pins(&apps, false);
+        }
         let trashed = self.desktop.borrow_mut().trash();
         if let Err(err) = trashed {
             eprintln!("zyme-shell: {err}");
@@ -949,6 +973,44 @@ impl Shell {
         self.follow_wallpaper();
     }
 
+    /// "Add to desktop" or "Remove from desktop" in the start menu ([511]):
+    /// as for the taskbar's pins.
+    fn set_on_desktop(&self, id: &SharedString, on: bool) {
+        let Some(app) = self.registry.iter().find(|app| *id == app.id.as_str()) else {
+            eprintln!("zyme-shell: {id} isn't installed");
+            return;
+        };
+        self.write_desktop_pins(std::slice::from_ref(&app.desktop), on);
+    }
+
+    /// Puts these `.desktop` ids on the desktop or takes them off it in
+    /// `settings.json`, then follows it at once, so the start menu and the
+    /// desktop agree.
+    fn write_desktop_pins(&self, desktop_ids: &[String], on: bool) {
+        let store = self.wallpaper.borrow().store().cloned();
+        let Some(store) = store else {
+            eprintln!("zyme-shell: nowhere to keep the desktop's pins (no config folder)");
+            return;
+        };
+        if let Err(err) = pins::set_on_desktop(&store, desktop_ids, on) {
+            eprintln!("zyme-shell: could not keep the desktop's pins: {err}");
+        }
+        self.follow_wallpaper();
+    }
+
+    /// The desktop's pins as stored now ([511]): the icons and the start
+    /// menu's list follow when they changed.
+    fn follow_desktop_pins(&self) {
+        let pins = self.wallpaper.borrow().desktop_pins();
+        if self.desktop_pins.borrow().as_ref() == Some(&pins) {
+            return;
+        }
+        self.desktop.borrow_mut().set_apps(desktop::pinned_apps(&self.registry, &pins));
+        self.desktop_pins.replace(Some(pins));
+        self.show_results();
+        self.sync_desktop();
+    }
+
     /// The windows to show changed, or the pins did: the taskbar's cells
     /// are made again, and handed over when they're not the same.
     fn show_taskbar(&self) {
@@ -959,7 +1021,8 @@ impl Shell {
     }
 
     fn show_results(&self) {
-        self.results.set_vec(matching(&self.registry, &self.query.borrow(), &self.bar.borrow()));
+        let desktop = self.desktop_pins.borrow().clone().unwrap_or_default();
+        self.results.set_vec(matching(&self.registry, &self.query.borrow(), &self.bar.borrow(), &desktop));
     }
 
     fn query_changed(&self, query: &str) {
@@ -1042,6 +1105,7 @@ impl Shell {
             self.show_taskbar();
             self.show_results();
         }
+        self.follow_desktop_pins();
         let ground = self.wallpaper.borrow().ground();
         if self.ground.replace(Some(ground)) != Some(ground) {
             let [r, g, b] = ground;
@@ -1245,6 +1309,8 @@ impl Shell {
             let shell = Rc::downgrade(self);
             state.on_set_pinned(move |id, pinned| with(&shell, |shell| shell.set_pinned(&id, pinned)));
             let shell = Rc::downgrade(self);
+            state.on_set_on_desktop(move |id, on| with(&shell, |shell| shell.set_on_desktop(&id, on)));
+            let shell = Rc::downgrade(self);
             state.on_taskbar_menu(move |open| with(&shell, |shell| shell.surfaces.taskbar_menu(open)));
             state.on_show_docs(|entry| {
                 if let Err(err) = zyme_app::docs::show(&entry) {
@@ -1416,11 +1482,12 @@ fn main() -> Result<(), PlatformError> {
 
     let shell = Rc::new(Shell {
         surfaces,
-        results: Rc::new(VecModel::from(matching(&registry, "", &Bar::default()))),
+        results: Rc::new(VecModel::from(matching(&registry, "", &Bar::default(), &[]))),
         registry,
         cells: Rc::default(),
         bar: RefCell::default(),
         query: RefCell::default(),
+        desktop_pins: RefCell::default(),
         children: RefCell::default(),
         windows,
         workspaces,

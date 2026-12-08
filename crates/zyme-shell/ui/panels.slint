@@ -191,11 +191,12 @@ export component MenuPanel inherits Window {
             launch(id) => { ShellState.launch(id); }
             power-shown: ShellState.power-shown;
             power(id) => { ShellState.power(id); }
-            app-menu(app, x, y) => { apps.open(app.id, app.pinned, app.docs, x, y); }
+            app-menu(app, x, y) => { apps.open-app(app.id, app.pinned, app.on-desktop, app.docs, x, y); }
         }
 
-        // An app's menu: Pin to taskbar or Unpin from taskbar ([307]),
-        // which leaves the start menu open, and "Show documentation"
+        // An app's menu: Pin to taskbar or Unpin from taskbar ([307]) and
+        // Add to desktop or Remove from desktop ([511]), which leave the
+        // start menu open, and "Show documentation"
         // ([264]) for an app with a page. This surface holds the keyboard,
         // so Escape and a press outside close it as anywhere.
         apps := PinMenu {
@@ -205,6 +206,7 @@ export component MenuPanel inherits Window {
             height: parent.height;
             closed => { menu.refocus(); }
             toggled(id, pinned) => { ShellState.set-pinned(id, pinned); }
+            desktop-toggled(id, on) => { ShellState.set-on-desktop(id, on); }
             show(entry) => {
                 ShellState.set-start-open(false);
                 ShellState.show-docs(entry);

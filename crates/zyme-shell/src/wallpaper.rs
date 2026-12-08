@@ -27,6 +27,7 @@ use std::path::Path;
 
 use image::imageops::{self, FilterType};
 use zyme_settings::background::{AREA, Background, Drawn, Fit, Ground, LogoLook, LogoSize, Rgb};
+use zyme_settings::desktop::Desktop;
 use zyme_settings::displays::Displays;
 use zyme_settings::keys::Keys;
 use zyme_settings::taskbar::Taskbar;
@@ -131,6 +132,12 @@ impl Follower {
     /// in the order pinned: none with no store.
     pub fn pins(&self) -> Vec<String> {
         self.follow.as_ref().map(|follow| Taskbar::read(follow.settings()).pins).unwrap_or_default()
+    }
+
+    /// The apps pinned to the desktop as stored now ([511]), `.desktop` ids
+    /// in the order added: none with no store.
+    pub fn desktop_pins(&self) -> Vec<String> {
+        self.follow.as_ref().map(|follow| Desktop::read(follow.settings()).pins).unwrap_or_default()
     }
 
     /// The session's binds as stored now, for the Keys sheet ([393]): the

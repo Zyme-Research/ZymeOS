@@ -5,6 +5,7 @@ Every app, by name, in one list. Open it with the Zyme logo at the left of the [
 - **Type** to narrow the list; `Up` and `Down` pick an app and `Enter` starts it. A click starts one too. In the Tight bevel look, `Down` past the last app goes on to the Power keys.
 - **A long list scrolls.** The menu never grows past the space between the top bar and the taskbar. When your apps don't fit, the list scrolls inside it (mouse wheel, touchpad, or drag the thin bar at its right edge), and `Up` and `Down` keep the picked app in view. Power stays at the bottom, always showing.
 - **Right-click** an app and choose **Pin to taskbar** to keep it on the [taskbar](shell/taskbar), one click away; the menu stays open, so you can pin another. An app that's already pinned offers **Unpin from taskbar** instead.
+- **Right-click** an app and choose **Add to desktop** to put it on the desktop as an icon: double-click it (or select it and press `Enter`) to open the app, or bring its window forward if it's open. An app already on the desktop offers **Remove from desktop** instead.
 - **Right-click** an app and choose **Show documentation** to read its page.
 - `Esc`, `Super + Space` or a click anywhere else closes the menu.
 - The key that opens it can be changed in [Settings](settings).

@@ -922,7 +922,15 @@ fn docs_asked(state: &ShellState<'_>) -> Rc<RefCell<Vec<String>>> {
 }
 
 fn app(id: &str, name: &str, docs: &str) -> AppEntry {
-    AppEntry { id: id.into(), name: name.into(), glyph: "Ap".into(), icon: "".into(), docs: docs.into(), pinned: false }
+    AppEntry {
+        id: id.into(),
+        name: name.into(),
+        glyph: "Ap".into(),
+        icon: "".into(),
+        docs: docs.into(),
+        pinned: false,
+        on_desktop: false,
+    }
 }
 
 /// A taskbar cell for an app with a window and no pin.
@@ -1481,11 +1489,14 @@ mod pinning {
 
     use super::*;
     use crate::apps::AppInfo;
+    use crate::desktop::{self, Icons, Open};
     use crate::pins::tests::installed;
     use crate::pins::{self, Bar, Press};
     use crate::toplevels::Window;
     use crate::wallpaper::Follower;
     use crate::{MenuPanel, matching};
+    use zyme_filing::clipboard::Clipboard;
+    use zyme_thumbs::Thumbnailer;
 
     /// A folder of its own for a `settings.json`, gone after: never the
     /// real config folder.
@@ -1506,6 +1517,11 @@ mod pinning {
         /// The pins as the file has them.
         fn pins(&self) -> Vec<String> {
             Taskbar::read(&self.store().read().expect("read")).pins
+        }
+
+        /// The desktop's pins as the file has them ([511]).
+        fn desktop_pins(&self) -> Vec<String> {
+            zyme_settings::desktop::Desktop::read(&self.store().read().expect("read")).pins
         }
 
         /// The file written by someone else: Settings, or a hand.
@@ -1593,7 +1609,7 @@ mod pinning {
             bar.set_windows(self.windows.borrow().clone());
             let state = self.ui.global::<ShellState>();
             state.set_taskbar(ModelRc::new(VecModel::from(bar.cells(&self.registry))));
-            state.set_results(ModelRc::new(VecModel::from(matching(&self.registry, "", &bar))));
+            state.set_results(ModelRc::new(VecModel::from(matching(&self.registry, "", &bar, &[]))));
         }
 
         fn set_pinned(&self, id: &str, pinned: bool) {
@@ -2382,6 +2398,304 @@ mod pinning {
         assert_eq!(shown_labels(&menu, "Pin to taskbar").0, 0);
         assert!(click_label(&menu, "Unpin from taskbar"));
         assert_eq!(took(&asked), ["pinned zyme-z false"]);
+
+        // The desktop's item ([511]), on the session's surface too.
+        let log = Rc::clone(&asked);
+        state.on_set_on_desktop(move |id, on| log.borrow_mut().push(format!("desktop {id} {on}")));
+        right_click(menu.window(), 100.0, row_middle(&menu, "Zed"));
+        assert!(click_label(&menu, "Add to desktop"));
+        assert_eq!(took(&asked), ["desktop zyme-z true"], "and the start menu isn't closed");
+        state.set_results(ModelRc::new(VecModel::from(vec![AppEntry {
+            on_desktop: true,
+            ..app("zyme-z", "Zed", "z")
+        }])));
+        right_click(menu.window(), 100.0, row_middle(&menu, "Zed"));
+        assert_eq!(shown_labels(&menu, "Add to desktop").0, 0);
+        assert!(click_label(&menu, "Remove from desktop"));
+        assert_eq!(took(&asked), ["desktop zyme-z false"]);
+    }
+
+    /// The desktop's pins ([511]), through the UI, with the shell's side
+    /// stood in for as `Stand` stands in for the taskbar's: the same
+    /// `Icons`, `pins::set_on_desktop`, `desktop::pinned_apps` and settings
+    /// follower the shell uses, over a scratch `settings.json` and Desktop
+    /// folder.
+    struct Desk {
+        ui: Desktop,
+        registry: Vec<AppInfo>,
+        settings: RefCell<Follower>,
+        bar: RefCell<Bar>,
+        icons: RefCell<Icons>,
+        windows: RefCell<Vec<Window>>,
+        started: RefCell<Vec<String>>,
+        raised: RefCell<Vec<u64>>,
+    }
+
+    /// Never anything in the trash here.
+    fn trash_empty() -> bool {
+        true
+    }
+
+    impl Desk {
+        /// The shell started in `look` on the scratch folder: what's stored is shown.
+        fn start(scratch: &Scratch, look: ThemeLook) -> Rc<Desk> {
+            let ui = Desktop::new().expect("the desktop");
+            ui.global::<Theme>().set_look(look);
+            ui.window().set_size(LogicalSize::new(1280.0, 800.0));
+            let (send, _) = futures_channel::mpsc::unbounded();
+            let dir = scratch.0.join("Desktop");
+            let board = Clipboard::at(&scratch.0.join("clipboard"));
+            let icons = Icons::new(Some(dir), trash_empty, board, Thumbnailer::new(send));
+            let z = "[Desktop Entry]\nType=Application\nName=Zed\nExec=zyme-z\nX-Zyme-Glyph=Zz\nX-Zyme-Icon=z\n";
+            let desk = Rc::new(Desk {
+                ui,
+                registry: vec![installed("files", "Files", "Fi"), crate::apps::parse("zyme-z", z).expect("Zed")],
+                settings: RefCell::new(Follower::new(Some(scratch.store()))),
+                bar: RefCell::default(),
+                icons: RefCell::new(icons),
+                windows: RefCell::default(),
+                started: RefCell::default(),
+                raised: RefCell::default(),
+            });
+            let state = desk.ui.global::<ShellState>();
+            state.set_desktop(desk.icons.borrow().rows());
+            let weak = Rc::downgrade(&desk);
+            state.on_set_on_desktop(move |id, put| reach(&weak, |desk| desk.set_on_desktop(&id, put)));
+            let weak = Rc::downgrade(&desk);
+            state.on_desktop_grid(move |cols, rows| {
+                reach(&weak, |desk| desk.icons.borrow_mut().set_grid(cols.unsigned_abs(), rows.unsigned_abs()));
+            });
+            let weak = Rc::downgrade(&desk);
+            state.on_desktop_press(move |index, toggle, extend| {
+                reach(&weak, |desk| {
+                    desk.icons.borrow_mut().press(usize::try_from(index).unwrap_or(usize::MAX), toggle, extend);
+                    desk.sync();
+                });
+            });
+            let weak = Rc::downgrade(&desk);
+            state.on_desktop_clear(move || {
+                reach(&weak, |desk| {
+                    desk.icons.borrow_mut().clear();
+                    desk.sync();
+                });
+            });
+            let weak = Rc::downgrade(&desk);
+            state.on_desktop_open_selected(move || {
+                reach(&weak, |desk| {
+                    let openings = desk.icons.borrow().openings();
+                    openings.into_iter().for_each(|opening| desk.open(opening));
+                });
+            });
+            let weak = Rc::downgrade(&desk);
+            state.on_desktop_trash(move || reach(&weak, Desk::trash));
+            desk.follow();
+            desk
+        }
+
+        /// The shell's tick: the pins as stored now.
+        fn follow(&self) {
+            self.settings.borrow_mut().poll((0, 0));
+            let (pins, desktop) = (self.settings.borrow().pins(), self.settings.borrow().desktop_pins());
+            self.bar.borrow_mut().set_pins(pins);
+            self.bar.borrow_mut().set_windows(self.windows.borrow().clone());
+            self.icons.borrow_mut().set_apps(desktop::pinned_apps(&self.registry, &desktop));
+            let results = matching(&self.registry, "", &self.bar.borrow(), &desktop);
+            self.ui.global::<ShellState>().set_results(ModelRc::new(VecModel::from(results)));
+            self.sync();
+        }
+
+        /// What the icon menu and the keys need, as the shell hands it over.
+        fn sync(&self) {
+            let icons = self.icons.borrow();
+            let summary = icons.summary();
+            let state = self.ui.global::<ShellState>();
+            state.set_desktop_selected(i32::try_from(summary.selected).unwrap_or(i32::MAX));
+            state.set_desktop_launcher_selected(summary.launcher);
+            state.set_desktop_trash_selected(summary.trash);
+            state.set_desktop_apps_selected(i32::try_from(summary.apps).unwrap_or(i32::MAX));
+            let docs = icons.selected_app().and_then(|app| app.docs.clone()).unwrap_or_default();
+            state.set_desktop_docs(docs.into());
+        }
+
+        fn set_on_desktop(&self, id: &str, on: bool) {
+            let app = self.registry.iter().find(|app| app.id == id).expect("an installed app");
+            let store = self.settings.borrow().store().cloned().expect("a store");
+            pins::set_on_desktop(&store, std::slice::from_ref(&app.desktop), on).expect("written");
+            self.follow();
+        }
+
+        /// Remove from desktop, or Delete: the pins come off, the files
+        /// would go to the trash.
+        fn trash(&self) {
+            let apps = self.icons.borrow().selected_apps();
+            let store = self.settings.borrow().store().cloned().expect("a store");
+            pins::set_on_desktop(&store, &apps, false).expect("written");
+            self.follow();
+            self.icons.borrow_mut().trash().expect("nothing to trash");
+            self.sync();
+        }
+
+        /// A pinned app opens as its taskbar pin does.
+        fn open(&self, opening: Open) {
+            let Open::App(id) = opening else { panic!("only apps are opened here") };
+            let press = self.bar.borrow().press(&id);
+            match press {
+                Press::Start => {
+                    self.started.borrow_mut().push(id.clone());
+                    let next = u64::try_from(self.windows.borrow().len()).unwrap_or_default() + 1;
+                    self.windows.borrow_mut().push(Window {
+                        id: next,
+                        app_id: id,
+                        title: String::new(),
+                        activated: true,
+                    });
+                    self.follow();
+                }
+                Press::Raise(window) => self.raised.borrow_mut().push(window),
+            }
+        }
+
+        /// The desktop's icons as drawn: name, cell, and whether it's an app.
+        fn shown(&self) -> Vec<(String, i32, i32, bool)> {
+            use slint::Model;
+            let rows = self.ui.global::<ShellState>().get_desktop();
+            rows.iter().map(|row| (row.name.to_string(), row.col, row.row, row.app)).collect()
+        }
+
+        fn key(&self, key: Key) {
+            send(&self.ui, WindowEvent::KeyPressed { text: key.into() });
+            send(&self.ui, WindowEvent::KeyReleased { text: key.into() });
+        }
+    }
+
+    fn reach(desk: &std::rc::Weak<Desk>, act: impl FnOnce(&Desk)) {
+        if let Some(desk) = desk.upgrade() {
+            act(&desk);
+        }
+    }
+
+    /// The middle of the start menu's row for the app named `name`: the
+    /// lowest of its labels, as the menu stands on the taskbar and the
+    /// desktop's icons start at the top.
+    fn menu_row(component: &impl ComponentHandle, name: &str) -> f32 {
+        ElementHandle::find_by_accessible_label(component, name)
+            .filter(|e| e.size().width > 0.0 && e.accessible_role() != Some(AccessibleRole::Button))
+            .map(|e| e.absolute_position().y + e.size().height / 2.0)
+            .max_by(f32::total_cmp)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+    }
+
+    /// Adds Zed to the desktop from the start menu's right-click, which
+    /// stays open, then closes the start menu.
+    fn add_zed(desk: &Desk, scratch: &Scratch) {
+        let (ui, state) = (&desk.ui, desk.ui.global::<ShellState>());
+        state.set_start_open(true);
+        right_click(ui.window(), 100.0, menu_row(ui, "Zed"));
+        assert!(click_label(ui, "Add to desktop"));
+        assert_eq!(scratch.desktop_pins(), ["zyme-z"], "kept in settings.json");
+        assert!(state.get_start_open(), "the start menu stays open");
+        state.set_start_open(false);
+    }
+
+    /// The whole of it, in `look` with its bar `bar` tall: Add to desktop
+    /// in the start menu, after Pin to taskbar and above Show
+    /// documentation, puts Zed on the desktop at the first free cell after
+    /// the launcher and the Trash, drawn as an app; the item then reads
+    /// Remove from desktop; the pin survives a restart; Enter starts Zed,
+    /// then raises its window; the icon's menu is Open, Remove from
+    /// desktop, Show documentation, and takes it off; Delete does too, as
+    /// does the start menu's Remove from desktop.
+    fn an_app_added_to_the_desktop(look: ThemeLook, bar: f32, name: &str) {
+        i_slint_backend_testing::init_no_event_loop();
+        let scratch = Scratch::new(name);
+        let zed = ("Zed".to_owned(), 0, 2, true);
+
+        {
+            let desk = Desk::start(&scratch, look);
+            let ui = &desk.ui;
+            assert_eq!(desk.shown().len(), 2, "the launcher and the Trash, nothing pinned");
+            assert!(!scratch.store().file().exists(), "and nothing is written until something is");
+
+            ui.global::<ShellState>().set_start_open(true);
+            right_click(ui.window(), 100.0, menu_row(ui, "Zed"));
+            assert_eq!(shown_labels(ui, "Add to desktop").0, 1);
+            assert!(item_span(ui, "Pin to taskbar").1 <= item_span(ui, "Add to desktop").0, "after Pin to taskbar");
+            assert!(item_span(ui, "Add to desktop").1 <= item_span(ui, "Show documentation").0, "above it");
+            escape(ui.window());
+            add_zed(&desk, &scratch);
+            assert_eq!(desk.shown()[2], zed, "after the launcher and the Trash");
+            assert!(scratch.pins().is_empty(), "not the taskbar's");
+
+            ui.global::<ShellState>().set_start_open(true);
+            right_click(ui.window(), 100.0, menu_row(ui, "Zed"));
+            assert_eq!(shown_labels(ui, "Add to desktop").0, 0);
+            assert_eq!(shown_labels(ui, "Remove from desktop").0, 1);
+            escape(ui.window());
+            assert_eq!(scratch.desktop_pins(), ["zyme-z"], "Escape chose nothing");
+        }
+
+        // The shell again, from the same files.
+        let desk = Desk::start(&scratch, look);
+        let ui = &desk.ui;
+        let state = ui.global::<ShellState>();
+        let asked = docs_asked(&state);
+        assert_eq!(desk.shown()[2], zed, "the pin survives a restart, in its cell");
+
+        // Selected, Enter starts it; again, it raises its window.
+        let (x, y) = cell_centre_in(bar, 0, 2);
+        press(ui, x, y);
+        release(ui, x, y);
+        assert_eq!(state.get_desktop_apps_selected(), 1);
+        desk.key(Key::Return);
+        assert_eq!(*desk.started.borrow(), ["zyme-z"]);
+        desk.key(Key::Return);
+        assert_eq!(*desk.raised.borrow(), [1], "its window, not a second Zed");
+        assert_eq!(desk.started.borrow().len(), 1);
+
+        // Its menu: Open, Remove from desktop, Show documentation; nothing
+        // a file's.
+        right_click(ui.window(), x, y);
+        let offered =
+            [("Open", 1), ("Remove from desktop", 1), ("Show documentation", 1), ("Move to trash", 0), ("Copy", 0)];
+        for (label, count) in offered.into_iter().chain([("Cut", 0), ("Rename", 0)]) {
+            assert_eq!(shown_labels(ui, label).0, count, "{label}");
+        }
+        assert!(item_span(ui, "Open").1 <= item_span(ui, "Remove from desktop").0);
+        assert!(item_span(ui, "Remove from desktop").1 <= item_span(ui, "Show documentation").0);
+        assert!(click_label(ui, "Show documentation"));
+        assert_eq!(*asked.borrow(), ["z"], "the app's own page");
+        right_click(ui.window(), x, y);
+        assert!(click_label(ui, "Remove from desktop"));
+        assert!(scratch.desktop_pins().is_empty(), "gone from settings.json");
+        assert_eq!(desk.shown().len(), 2, "and from the desktop");
+
+        // Delete takes it off too.
+        add_zed(&desk, &scratch);
+        assert_eq!(desk.shown()[2], zed, "the first free cell again");
+        press(ui, x, y);
+        release(ui, x, y);
+        desk.key(Key::Delete);
+        assert!(scratch.desktop_pins().is_empty());
+        assert_eq!(desk.shown().len(), 2);
+
+        // And the start menu's Remove from desktop.
+        add_zed(&desk, &scratch);
+        state.set_start_open(true);
+        right_click(ui.window(), 100.0, menu_row(ui, "Zed"));
+        assert!(click_label(ui, "Remove from desktop"));
+        assert!(scratch.desktop_pins().is_empty());
+        assert_eq!(desk.shown().len(), 2);
+        assert!(state.get_start_open(), "the start menu stays open");
+    }
+
+    #[test]
+    fn an_app_added_to_the_desktop_from_the_start_menu_opens_and_comes_off() {
+        an_app_added_to_the_desktop(ThemeLook::Original, ORIGINAL_BAR, "desk");
+    }
+
+    #[test]
+    fn an_app_added_to_the_desktop_from_the_start_menu_opens_and_comes_off_in_tight_bevel() {
+        an_app_added_to_the_desktop(ThemeLook::TightBevel, BAR, "desk-bevel");
     }
 }
 

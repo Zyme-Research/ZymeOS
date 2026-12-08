@@ -1,5 +1,6 @@
 // What sits on the desktop itself, over the wallpaper: the
-// launcher, pinned first, the Trash after it, then whatever is in the
+// launcher, pinned first, the Trash after it, the apps pinned to the
+// desktop from the start menu ([511]), then whatever is in the
 // Desktop folder. Rust
 // owns the list and the selection (src/desktop.rs); this lays them out and
 // reports presses. A press selects (Ctrl toggles, Shift selects a run), a
@@ -7,10 +8,13 @@
 // the shared menu (zyme-app's ZMenu): on bare wallpaper, New folder and
 // Paste; on an icon (selecting it first if it wasn't), Open, Copy, Cut,
 // Rename and Move to trash for the selection, or only Open for the launcher, or
+// Open and Remove from desktop for pinned apps (Show documentation after,
+// for one app with a page), or
 // Open and Empty trash for the Trash (asked first, in a second menu standing
 // where the first one was: "Empty trash" or Cancel). One of Zyme's kinds of
 // file alone (a piece, a board, a brush, a folder with a role, a cutout
 // library) adds "Show documentation", last, under a line ([266]).
+// Delete takes pinned apps off the desktop and trashes the files.
 // Enter, Ctrl+C, Ctrl+X, Ctrl+V, F2 and Delete do the same while the desktop
 // has the keyboard; Ctrl+A selects every icon, and the arrows move the
 // selection to the nearest icon that way (Shift grows it, as a band would).
@@ -40,7 +44,7 @@
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
-import { ZDesktopIcon } from "@zyme/icons.slint";
+import { ZDesktopIcon, ZIcon, ZIcons } from "@zyme/icons.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -142,6 +146,14 @@ component DesktopTile inherits Rectangle {
             if root.item.folder || root.item.launcher || root.item.trash: ZDesktopIcon {
                 name: root.item.trash ? (root.item.full ? "trash-full" : "trash") : "folder";
             }
+            // An app pinned to the desktop ([511]): its Plain icon at 48px,
+            // flat ink and bare, as the folder and the Trash are.
+            if root.item.app && ZIcons.known(root.item.icon): ZIcon {
+                width: 48px;
+                name: root.item.icon;
+                ink: Theme.ink;
+                ground: ShellState.wallpaper-colour;
+            }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {
                 width: parent.width;
@@ -149,13 +161,15 @@ component DesktopTile inherits Rectangle {
                 source: root.item.thumb;
                 image-fit: contain;
             }
-            // Other files show their kind as type, the way apps show a glyph.
-            if !root.item.folder && !root.item.launcher && !root.item.trash && !root.item.has-thumb: Text {
+            // Other files show their kind as type, the way apps show a glyph;
+            // a pinned app with no icon shows its glyph, in ink.
+            if !root.item.folder && !root.item.launcher && !root.item.trash && !root.item.has-thumb
+                && !(root.item.app && ZIcons.known(root.item.icon)): Text {
                 text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
                 font-size: Theme.text-md;
                 font-weight: 500;
-                color: Theme.muted;
+                color: root.item.app ? Theme.ink : Theme.muted;
             }
         }
         // One line, cut short at the end, as in zyme-files' grid.
@@ -359,6 +373,21 @@ export component DesktopIcons inherits Rectangle {
     property <[ZMenuItem]> launcher-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
     ];
+    // Pinned apps aren't files: they open, and come off the desktop
+    // ([511]); nothing goes to the trash. One app with a page adds Show
+    // documentation, last, under a line.
+    property <[ZMenuItem]> app-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { separator: true },
+        { id: "trash", label: "Remove from desktop", shortcut: "Delete", enabled: true },
+    ];
+    property <[ZMenuItem]> app-docs-items: [
+        { id: "open", label: "Open", shortcut: "Enter", enabled: true },
+        { separator: true },
+        { id: "trash", label: "Remove from desktop", shortcut: "Delete", enabled: true },
+        ZDocs.line,
+        ZDocs.item,
+    ];
     property <[ZMenuItem]> trash-items: [
         { id: "open", label: "Open", shortcut: "Enter", enabled: true },
         { separator: true },
@@ -384,6 +413,10 @@ export component DesktopIcons inherits Rectangle {
     // Only the pinned icons are selected: the menu is theirs alone.
     property <bool> pinned-only: ShellState.desktop-selected
         == (ShellState.desktop-launcher-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
+    // Pinned apps, and no files, are selected ([511]).
+    property <bool> apps-only: ShellState.desktop-apps-selected > 0
+        && ShellState.desktop-selected == ShellState.desktop-apps-selected
+            + (ShellState.desktop-launcher-selected ? 1 : 0) + (ShellState.desktop-trash-selected ? 1 : 0);
 
     // When a name stops being edited, the keyboard comes back to the desktop.
     property <bool> renaming: ShellState.desktop-renaming;
@@ -510,6 +543,7 @@ export component DesktopIcons inherits Rectangle {
         // Or Rust's, for files dragged from another program.
         target: (root.drag-index >= 0 && !item.selected && (item.folder || item.trash)
             && !ShellState.desktop-launcher-selected && !ShellState.desktop-trash-selected
+            && ShellState.desktop-apps-selected == 0
             && item.col == root.over-col && item.row == root.over-row)
             || index == ShellState.desktop-drop-target;
         x: root.margin + item.col * root.pitch + (self.lifted ? root.drag-dx : 0);
@@ -582,6 +616,8 @@ export component DesktopIcons inherits Rectangle {
         width: parent.width;
         height: parent.height;
         items: !root.on-icon ? root.wallpaper-items
+            : root.apps-only && ShellState.desktop-docs != "" ? root.app-docs-items
+            : root.apps-only ? root.app-items
             : root.pinned-only && !ShellState.desktop-launcher-selected ? root.trash-items
             : root.pinned-only ? root.launcher-items
             : ShellState.desktop-docs != "" ? root.icon-docs-items

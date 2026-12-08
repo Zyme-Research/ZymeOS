@@ -1,6 +1,6 @@
 # The desktop
 
-The desktop is what's around your windows: the [top bar](shell/top-bar) along the top, the [taskbar](shell/taskbar) along the foot of the screen with the [start menu](shell/start-menu) at its left end, and the wallpaper between them, with Files, the Trash and whatever is in your Desktop folder on it.
+The desktop is what's around your windows: the [top bar](shell/top-bar) along the top, the [taskbar](shell/taskbar) along the foot of the screen with the [start menu](shell/start-menu) at its left end, and the wallpaper between them, with Files, the Trash, any apps you've added from the start menu and whatever is in your Desktop folder on it.
 
 Right-click any piece of it and choose **Show documentation** to read about that piece here.
 
@@ -18,5 +18,5 @@ Right-click any piece of it and choose **Show documentation** to read about that
 - **Double-click** an icon to open it: a folder in [Files](files), a picture in [Look](look), text in [Write](write), a `.zyme` piece in [Z](z).
 - **Drag** icons where you want them; they snap to a grid and never overlap. Drag on bare wallpaper to select several.
 - **Drop** a file onto a folder or the Trash to move it there. Hold `Ctrl` before you start dragging to copy instead.
-- **Right-click** bare wallpaper for New folder and Paste, or an icon for Open, Copy, Cut, Rename and Move to trash.
+- **Right-click** bare wallpaper for New folder and Paste, or an icon for Open, Copy, Cut, Rename and Move to trash. An app you added to the desktop offers Open and **Remove from desktop** instead, and `Delete` takes it off too; nothing goes to the Trash.
 - The colour or picture behind is chosen in [Settings](settings).

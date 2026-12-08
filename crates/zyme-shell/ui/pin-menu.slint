@@ -1,31 +1,51 @@
 // The right-click menu of an app in the start menu and of a pin on the
 // taskbar ([307]): "Pin to taskbar", or "Unpin from taskbar" for an app
-// that is pinned, and "Show documentation" last under its line where there
-// is an entry to open. The shared ZMenu underneath, so ZDocsMenu's overlay
-// rules: place it last, filling the window (or the part of it that takes
-// input), and call `open` with the pointer in window coordinates.
+// that is pinned; in the start menu only, "Add to desktop", or "Remove from
+// desktop" for an app already there ([511]); and "Show documentation" last
+// under its line where there is an entry to open. The shared ZMenu
+// underneath, so ZDocsMenu's overlay rules: place it last, filling the
+// window (or the part of it that takes input), and call `open` (a pin) or
+// `open-app` (the start menu) with the pointer in window coordinates.
 //
 // `close-on-leave` closes it when the pointer leaves it, as ZDocsMenu's
 // does, for the taskbar's own surface, which gets no keyboard and hears no
 // press on another surface.
-import { ZDocs, ZMenu } from "@zyme/controls.slint";
+import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
 
 export component PinMenu inherits Rectangle {
     in property <bool> close-on-leave;
     out property <bool> is-open: menu.is-open;
     // What it was opened for: the app's id, whether it's pinned now, and
-    // its documentation entry ("" for none).
+    // its documentation entry ("" for none); from the start menu, also
+    // whether it's on the desktop now.
     out property <string> app;
     out property <bool> pinned;
+    out property <bool> desktop-shown;
+    out property <bool> on-desktop;
     out property <string> entry;
-    // The item chosen: pin the app (true) or unpin it.
+    // The item chosen: pin the app (true) or unpin it; put it on the
+    // desktop (true) or take it off.
     callback toggled(app: string, pinned: bool);
+    callback desktop-toggled(app: string, on: bool);
     callback show(entry: string);
     callback closed();
 
+    // A pin on the taskbar: no desktop item.
     public function open(app: string, pinned: bool, entry: string, x: length, y: length) {
         root.app = app;
         root.pinned = pinned;
+        root.desktop-shown = false;
+        root.on-desktop = false;
+        root.entry = entry;
+        menu.open(x, y);
+    }
+
+    // An app in the start menu: the desktop item too.
+    public function open-app(app: string, pinned: bool, on-desktop: bool, entry: string, x: length, y: length) {
+        root.app = app;
+        root.pinned = pinned;
+        root.desktop-shown = true;
+        root.on-desktop = on-desktop;
         root.entry = entry;
         menu.open(x, y);
     }
@@ -33,6 +53,9 @@ export component PinMenu inherits Rectangle {
     public function close() {
         menu.close();
     }
+
+    property <ZMenuItem> pin-item: { id: "pin", label: root.pinned ? "Unpin from taskbar" : "Pin to taskbar", enabled: true };
+    property <ZMenuItem> desktop-item: { id: "desktop", label: root.on-desktop ? "Remove from desktop" : "Add to desktop", enabled: true };
 
     // Enabled only while open, so it never takes a press from what's under.
     leave := TouchArea {
@@ -48,15 +71,17 @@ export component PinMenu inherits Rectangle {
             y: 0;
             width: root.width;
             height: root.height;
-            items: root.entry != ""
-                ? [{ id: "pin", label: root.pinned ? "Unpin from taskbar" : "Pin to taskbar", enabled: true }, ZDocs.line, ZDocs.item]
-                : [{ id: "pin", label: root.pinned ? "Unpin from taskbar" : "Pin to taskbar", enabled: true }];
+            items: root.desktop-shown
+                ? (root.entry != "" ? [root.pin-item, root.desktop-item, ZDocs.line, ZDocs.item] : [root.pin-item, root.desktop-item])
+                : (root.entry != "" ? [root.pin-item, ZDocs.line, ZDocs.item] : [root.pin-item]);
             closed => { root.closed(); }
             chosen(id) => {
                 if id == ZDocs.id {
                     root.show(root.entry);
                 } else if id == "pin" {
                     root.toggled(root.app, !root.pinned);
+                } else if id == "desktop" {
+                    root.desktop-toggled(root.app, !root.on-desktop);
                 }
             }
         }

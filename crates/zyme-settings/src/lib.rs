@@ -8,6 +8,7 @@
 //! much of the desktop shows through the shell's bars), [`title_bars`]
 //! (whether Zyme's apps draw their own title bars, [317]), [`taskbar`] (the apps
 //! pinned to the shell's taskbar, which the shell writes and follows),
+//! [`desktop`] (the apps pinned to the desktop as icons, likewise, [511]),
 //! [`pull`] (where Files' Pull fetches from, which Files reads), [`tags`]
 //! (which tag each of Files' number keys is on, which Files writes and
 //! follows, [396]), [`mode`]
@@ -24,6 +25,7 @@
 //! change and follows the rest.
 
 pub mod background;
+pub mod desktop;
 pub mod displays;
 pub mod gallery;
 pub mod input;

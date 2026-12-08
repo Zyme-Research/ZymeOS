@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [511] #895 — Desktop: pin an app from the start menu (Add to desktop) (8 December 2026)
+What: Right-click an app in the start menu ▸ Add to desktop (after Pin to taskbar, above Show documentation; Remove from desktop once there, the menu staying open) puts it on the desktop as its Plain icon at 48px (its glyph where it has none), kept in a new `desktop` area of `settings.json` (`zyme_settings::desktop`). It opens or raises its app as a taskbar pin does; its menu is Open, Remove from desktop, Show documentation, and Delete removes it too. zyme-shell 0.37.0, zyme-settings 0.46.0. Not yet seen in a booted session.
+Where: feature/511-desktop-app-pins
+Choices:
+- The area's field is `pins` (`"desktop": { "pins": ["zyme-files"] }`), as `taskbar.pins`. In the layout file a pin's cell is kept under a new `apps` map by `.desktop` id, beside `library` and `trash` (version stays 1; an older shell ignores the field).
+- Order: launcher, Trash, pinned apps in the order added, then `~/Desktop`'s files. At the shell's start the pins are laid out in that order with nothing written; a pin added while it runs takes the first free cell, column-first, and the layout is saved.
+- A selection mixing pins and files: Delete (or the menu's Move to trash) takes the pins off the desktop and trashes the files. Copy, Cut and drags out carry only the files, and a drag holding a pin goes into no folder.
+- Show documentation on a pinned app opens the app's own entry, the one the start menu offers. Its glyph, where it has no icon, is drawn in ink rather than a file's muted.
+- `PinMenu` gains `open-app` (the start menu's, with the desktop item) beside `open` (the taskbar's, without). The user docs (`shell/start-menu`, `shell/index`) say how to add and remove one.
+Files: `crates/zyme-settings/src/{desktop.rs,lib.rs}`, `crates/zyme-shell/src/{desktop.rs,arrange.rs,pins.rs,wallpaper.rs,main.rs,ui_tests.rs}`, `crates/zyme-shell/ui/{desktop-icons.slint,pin-menu.slint,desktop.slint,panels.slint,state.slint,theme.slint}`, `crates/zyme-shell/docs/shell/{start-menu.md,index.md}`, `crates/zyme-{shell,settings}/Cargo.toml`, `Cargo.lock`, `core/shell.md`, `components.md`
+
 ## [509] #893 — Impress: the results show every tied winner and every name whole (8 December 2026)
 What: A tie now stands one winner at a time at the plinth's full size, in the canvas's shape, with a row of every tied winner's thumbnail under it; a click or ← and → (only with no picture open) switches which stands, however many tie. Names are never elided on the results, the opening or the lobby: the side's names shrink 2 px at a time and wrap past 18 px, the rest's names shrink to 11 px then break, the WINS line has a line of its own and wraps. The reported cut-off picture did not reproduce: rendered on Qt at 1280 × 800 and at the minimum, in both looks, every tied picture stood whole. What was cut was the names (the side's, elided, and anyone past a third winner reduced to "and 2 more") and the WINS line, elided at the minimum. zyme-impress 0.11.1.
 Where: fix/509-impress-results-ties

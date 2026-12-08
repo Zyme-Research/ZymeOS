@@ -7,7 +7,9 @@
 //! own rather than a name a file could also have. The launcher's is
 //! `library`, kept from when it opened the library (retired in [47]) so a
 //! saved cell stays where it was; a layout from before that was the Pool's,
-//! `pool`, which is read in its place and not written again.
+//! `pool`, which is read in its place and not written again. The apps
+//! pinned to the desktop ([511]) aren't files either: theirs is `apps`, by
+//! `.desktop` id.
 //!
 //! Placing is a pure function of three things: the cells the layout holds,
 //! the order icons arrived in, and the grid the screen has room for.
@@ -133,6 +135,10 @@ struct File {
     trash: Option<[u32; 2]>,
     #[serde(default)]
     cells: BTreeMap<String, [u32; 2]>,
+    /// The apps pinned to the desktop ([511]), by `.desktop` id: not files,
+    /// so a map of their own, as the launcher's and the Trash's are fields.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    apps: BTreeMap<String, [u32; 2]>,
 }
 
 pub struct Arrangement {
@@ -173,6 +179,9 @@ impl Arrangement {
                     if let Some([col, row]) = file.trash {
                         saved.insert(Item::Trash, Cell::new(col, row));
                     }
+                    for (app, [col, row]) in file.apps {
+                        saved.insert(Item::App(app), Cell::new(col, row));
+                    }
                     for (name, [col, row]) in file.cells {
                         // A name, never a path: nothing outside the folder.
                         if Path::new(&name).file_name().is_some_and(|plain| plain == name.as_str()) {
@@ -202,6 +211,14 @@ impl Arrangement {
         let known: HashSet<Item> = self.order.iter().cloned().collect();
         self.order.extend(present.into_iter().filter(|item| !known.contains(item)));
         self.place()
+    }
+
+    /// The icons there are, in layout order, as if they had all arrived
+    /// together in that order: at the start, once what the shell starts
+    /// with is all known (the pinned apps after the Trash, [511]).
+    pub fn sync_afresh(&mut self, items: impl IntoIterator<Item = Item>) -> bool {
+        self.order.clear();
+        self.sync(items)
     }
 
     /// The screen has room for `grid`. True when anything moved.
@@ -340,6 +357,9 @@ impl Arrangement {
             match item {
                 Item::Launcher => file.library = Some([cell.col, cell.row]),
                 Item::Trash => file.trash = Some([cell.col, cell.row]),
+                Item::App(app) => {
+                    file.apps.insert(app.clone(), [cell.col, cell.row]);
+                }
                 Item::Path(path) => {
                     if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
                         file.cells.insert(name.to_owned(), [cell.col, cell.row]);

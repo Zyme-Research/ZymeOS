@@ -47,6 +47,11 @@ export global ShellState {
     // the app with this id: Rust writes `settings.json`'s `taskbar` area,
     // and the cells and the start menu's list follow.
     callback set-pinned(string, bool);
+    // "Add to desktop" (true) or "Remove from desktop" (false) chosen in
+    // the start menu for the app with this id ([511]): Rust writes
+    // `settings.json`'s `desktop` area, and the desktop's icons and the
+    // start menu's list follow at once.
+    callback set-on-desktop(string, bool);
     // The session's taskbar surface opened (true) or closed a pin's menu,
     // which is taller than the bar: Rust lets the whole surface take input
     // while it's open (`panels.rs`).
@@ -92,7 +97,8 @@ export global ShellState {
     // `power("reboot")` closes every window and asks logind.
     in property <bool> power-shown;
     callback power(string);
-    // The desktop's icons: the launcher (Files, on ~/Zyme), the Trash, then the Desktop folder's entries.
+    // The desktop's icons: the launcher (Files, on ~/Zyme), the Trash, the
+    // apps pinned to the desktop ([511]), then the Desktop folder's entries.
     in property <[DesktopItem]> desktop;
     // A press on icon `index`, with Ctrl (toggle) and Shift (run).
     callback desktop-press(int, bool, bool);
@@ -150,6 +156,11 @@ export global ShellState {
     in property <int> desktop-selected;
     in property <bool> desktop-launcher-selected;
     in property <bool> desktop-trash-selected;
+    // How many of the selected icons are pinned apps ([511]): with nothing
+    // else but the launcher or the Trash, the icon menu offers Open and
+    // Remove from desktop. Delete (and Move to trash, in a selection with
+    // files) takes them off the desktop; nothing of theirs goes to the trash.
+    in property <int> desktop-apps-selected;
     in property <bool> desktop-renaming;
     // The icon menu and the desktop's keys, acting on the selection. Open
     // (Enter) opens each selected icon as a double-click would. Rename (F2)

@@ -78,6 +78,7 @@ use zyme_io::config::Entries;
 use zyme_thumbs::{self as thumbs, Thumbnailer};
 
 use crate::DesktopItem;
+use crate::apps::AppInfo;
 use crate::arrange::{Arrangement, Cell, Grid};
 
 /// What an icon stands for. Selection is kept by item, not by position, so
@@ -88,17 +89,65 @@ pub enum Item {
     /// before it, the Pool's folder used to be.
     Launcher,
     Trash,
+    /// An app pinned to the desktop ([511]), by its `.desktop` id.
+    App(String),
     Path(PathBuf),
 }
 
 /// The icons pinned ahead of the folder's entries: the launcher,
-/// then the Trash.
+/// then the Trash. The apps pinned to the desktop come after them.
 pub const PINNED: usize = 2;
+
+/// An app pinned to the desktop ([511]), as the registry gives it: what
+/// its icon draws and what it opens.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PinnedApp {
+    /// Its `.desktop` id, as `settings.json`'s `desktop` area keeps it.
+    pub desktop: String,
+    /// The id the shell starts it and knows its windows by.
+    pub id: String,
+    pub name: String,
+    pub glyph: String,
+    /// Its Plain icon, or "" for its glyph.
+    pub icon: String,
+    /// Its documentation entry, where Docs has one.
+    pub docs: Option<String>,
+}
+
+impl From<&AppInfo> for PinnedApp {
+    fn from(app: &AppInfo) -> Self {
+        PinnedApp {
+            desktop: app.desktop.clone(),
+            id: app.id.clone(),
+            name: app.name.clone(),
+            glyph: app.glyph.clone(),
+            icon: app.icon.clone(),
+            docs: app.docs.clone(),
+        }
+    }
+}
+
+/// The apps pinned to the desktop that are installed, in the order added
+/// (`settings.json`'s `desktop` area, [511]): a pin whose app isn't
+/// installed isn't shown, and one named twice is shown once.
+pub fn pinned_apps(registry: &[AppInfo], pins: &[String]) -> Vec<PinnedApp> {
+    let mut shown: Vec<PinnedApp> = Vec::new();
+    for pin in pins {
+        if let Some(app) = registry.iter().find(|app| app.desktop == *pin)
+            && !shown.iter().any(|earlier| earlier.desktop == app.desktop)
+        {
+            shown.push(PinnedApp::from(app));
+        }
+    }
+    shown
+}
 
 /// What a double-click on an icon does.
 pub enum Open {
     Launcher,
     Trash,
+    /// Start the app with this id, or raise its oldest window.
+    App(String),
     Folder(PathBuf),
     File(PathBuf),
 }
@@ -112,6 +161,8 @@ pub struct Summary {
     pub launcher: bool,
     /// The Trash is one of them.
     pub trash: bool,
+    /// How many of them are apps pinned to the desktop.
+    pub apps: usize,
     /// An icon's name is being edited in place.
     pub renaming: bool,
 }
@@ -127,6 +178,8 @@ pub fn location() -> Option<PathBuf> {
 
 pub struct Folder {
     dir: Option<PathBuf>,
+    /// The apps pinned to the desktop that are installed, in the order added.
+    apps: Vec<PinnedApp>,
     /// The folder's visible entries, sorted by name.
     entries: Vec<Entry>,
     stamp: Option<Stamp>,
@@ -144,6 +197,7 @@ impl Folder {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Folder {
             dir,
+            apps: Vec::new(),
             entries: Vec::new(),
             stamp: None,
             selection: HashSet::new(),
@@ -155,6 +209,27 @@ impl Folder {
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    pub fn apps(&self) -> &[PinnedApp] {
+        &self.apps
+    }
+
+    /// Where the folder's entries start: after the launcher, the Trash and
+    /// the pinned apps.
+    pub fn first_entry(&self) -> usize {
+        PINNED + self.apps.len()
+    }
+
+    /// The pinned apps are these now. True when they changed; what was
+    /// selected and has gone stops being selected.
+    pub fn set_apps(&mut self, apps: Vec<PinnedApp>) -> bool {
+        if self.apps == apps {
+            return false;
+        }
+        self.apps = apps;
+        self.forget_gone();
+        true
     }
 
     /// Rereads the folder if anything in it changed, creating it if it's
@@ -179,8 +254,12 @@ impl Folder {
         entries.sort_by(|a, b| listing::natural(&a.name, &b.name));
         self.entries = entries;
         self.stamp = Some(stamp);
+        self.forget_gone();
+        true
+    }
 
-        // What was selected and has gone stops being selected.
+    /// What was selected and has gone stops being selected.
+    fn forget_gone(&mut self) {
         let present: HashSet<Item> = self.items().collect();
         self.selection.retain(|item| present.contains(item));
         if self.anchor.as_ref().is_some_and(|anchor| !present.contains(anchor)) {
@@ -189,19 +268,23 @@ impl Folder {
         if self.cursor.as_ref().is_some_and(|cursor| !present.contains(cursor)) {
             self.cursor = None;
         }
-        true
     }
 
-    /// Every icon in layout order: the launcher, the Trash, then the entries.
+    /// Every icon in layout order: the launcher, the Trash, the pinned
+    /// apps, then the entries.
     pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
-        [Item::Launcher, Item::Trash].into_iter().chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
+        [Item::Launcher, Item::Trash]
+            .into_iter()
+            .chain(self.apps.iter().map(|app| Item::App(app.desktop.clone())))
+            .chain(self.entries.iter().map(|entry| Item::Path(entry.path.clone())))
     }
 
     pub fn item(&self, index: usize) -> Option<Item> {
         match index {
             0 => Some(Item::Launcher),
             1 => Some(Item::Trash),
-            _ => self.entries.get(index - PINNED).map(|entry| Item::Path(entry.path.clone())),
+            _ if index < self.first_entry() => self.apps.get(index - PINNED).map(|app| Item::App(app.desktop.clone())),
+            _ => self.entries.get(index - self.first_entry()).map(|entry| Item::Path(entry.path.clone())),
         }
     }
 
@@ -209,7 +292,10 @@ impl Folder {
         match item {
             Item::Launcher => Some(0),
             Item::Trash => Some(1),
-            Item::Path(path) => self.entries.iter().position(|entry| entry.path == *path).map(|i| i + PINNED),
+            Item::App(desktop) => self.apps.iter().position(|app| app.desktop == *desktop).map(|i| i + PINNED),
+            Item::Path(path) => {
+                self.entries.iter().position(|entry| entry.path == *path).map(|i| i + self.first_entry())
+            }
         }
     }
 
@@ -353,6 +439,23 @@ impl Folder {
         self.selection.contains(&Item::Trash)
     }
 
+    /// The selected pinned apps' `.desktop` ids, in layout order.
+    pub fn selected_apps(&self) -> Vec<String> {
+        self.apps
+            .iter()
+            .filter(|app| self.selection.contains(&Item::App(app.desktop.clone())))
+            .map(|app| app.desktop.clone())
+            .collect()
+    }
+
+    /// The one selected icon, when it's a pinned app.
+    pub fn selected_app(&self) -> Option<&PinnedApp> {
+        match self.selection.iter().collect::<Vec<_>>().as_slice() {
+            [Item::App(desktop)] => self.apps.iter().find(|app| app.desktop == *desktop),
+            _ => None,
+        }
+    }
+
     /// The selected entries, in layout order. The launcher and the Trash aren't
     /// entries, so they're never among them: they can't be renamed or
     /// trashed from here.
@@ -375,7 +478,7 @@ impl Folder {
 
     /// What Open opens: every selected icon, in layout order.
     pub fn openings(&self) -> Vec<Open> {
-        (0..self.entries.len() + PINNED)
+        (0..self.entries.len() + self.first_entry())
             .filter(|&index| self.is_selected(index))
             .filter_map(|index| self.opening(index))
             .collect()
@@ -398,7 +501,7 @@ impl Folder {
     /// real folders (bundles are files here).
     pub fn is_folder(&self, item: &Item) -> bool {
         match item {
-            Item::Launcher | Item::Trash => false,
+            Item::Launcher | Item::Trash | Item::App(_) => false,
             Item::Path(path) => self.entries.iter().any(|entry| entry.path == *path && entry.dir),
         }
     }
@@ -428,8 +531,9 @@ impl Folder {
         match index {
             0 => Some(Open::Launcher),
             1 => Some(Open::Trash),
+            _ if index < self.first_entry() => self.apps.get(index - PINNED).map(|app| Open::App(app.id.clone())),
             _ => {
-                let entry = self.entries.get(index - PINNED)?;
+                let entry = self.entries.get(index - self.first_entry())?;
                 let path = entry.path.clone();
                 Some(if entry.dir { Open::Folder(path) } else { Open::File(path) })
             }
@@ -439,10 +543,10 @@ impl Folder {
 
 /// What a drop puts the dragged icons (`movers`) into, given what's drawn in
 /// the cell under the pointer (`under`): a folder or the Trash that isn't
-/// itself being dragged. A dragged launcher or Trash goes into
+/// itself being dragged. A dragged launcher, Trash or pinned app goes into
 /// nothing, so then nothing is a target and the drop only moves cells.
 pub fn drop_target(folder: &Folder, movers: &[Item], under: &[Item]) -> Option<Item> {
-    if movers.contains(&Item::Launcher) || movers.contains(&Item::Trash) {
+    if movers.iter().any(|item| matches!(item, Item::Launcher | Item::Trash | Item::App(_))) {
         return None;
     }
     under.iter().find(|item| !movers.contains(item) && folder.takes_drops(item)).cloned()
@@ -517,6 +621,9 @@ pub struct Icons {
     trash_full: bool,
     /// The file clipboard shared with zyme-files and the rest.
     clipboard: Clipboard,
+    /// Whether the pinned apps have been given yet: the first time they're
+    /// the ones the shell starts with, not new pins ([511]).
+    apps_known: bool,
 }
 
 impl Icons {
@@ -532,10 +639,49 @@ impl Icons {
             trash_empty,
             trash_full: !trash_empty(),
             clipboard,
+            apps_known: false,
         };
         desktop.folder.refresh();
         desktop.rebuild();
         desktop
+    }
+
+    /// The apps pinned to the desktop that are installed, in the order
+    /// added, as `settings.json` holds them now ([511]). A new one takes the
+    /// first free cell, column-first, and the layout is saved, as it is
+    /// when one leaves; everything else stays where it's drawn. The first
+    /// time, at the shell's start, they're simply laid out after the Trash.
+    pub fn set_apps(&mut self, apps: Vec<PinnedApp>) {
+        let first = !std::mem::replace(&mut self.apps_known, true);
+        let before: HashSet<Item> = self.folder.items().collect();
+        if !self.folder.set_apps(apps) {
+            return;
+        }
+        if first {
+            self.arrangement.sync_afresh(self.folder.items());
+            self.rebuild();
+            return;
+        }
+        // The layout hasn't heard yet, so this pins what's drawn now.
+        self.arrangement.pin();
+        self.arrangement.sync(self.folder.items());
+        let new: Vec<Item> = self.folder.items().filter(|item| !before.contains(item)).collect();
+        for item in new {
+            self.arrangement.put_at(item, None);
+        }
+        self.arrangement.save();
+        self.rebuild();
+    }
+
+    /// The selected pinned apps' `.desktop` ids: what Remove from desktop
+    /// (and Delete) takes off it.
+    pub fn selected_apps(&self) -> Vec<String> {
+        self.folder.selected_apps()
+    }
+
+    /// The one selected icon's pinned app, if that's what it is.
+    pub fn selected_app(&self) -> Option<&PinnedApp> {
+        self.folder.selected_app()
     }
 
     /// The icons' area has room for `cols` by `rows` cells.
@@ -568,7 +714,7 @@ impl Icons {
                 .iter()
                 .filter_map(|item| match item {
                     Item::Path(path) => Some(path.clone()),
-                    Item::Launcher | Item::Trash => None,
+                    Item::Launcher | Item::Trash | Item::App(_) => None,
                 })
                 .collect();
             return self.put_into(&target, &sources, how);
@@ -640,8 +786,8 @@ impl Icons {
     /// trash). What stays keeps its cell; what went leaves the layout.
     fn put_into(&mut self, target: &Item, sources: &[PathBuf], how: Paste) -> Result<(), String> {
         let dest = match target {
-            // Takes no drops: `drop_target` never picks it.
-            Item::Launcher => return Ok(()),
+            // Take no drops: `drop_target` never picks them.
+            Item::Launcher | Item::App(_) => return Ok(()),
             Item::Trash => None,
             Item::Path(path) => Some(path.clone()),
         };
@@ -852,6 +998,7 @@ impl Icons {
             selected: self.folder.selected_count(),
             launcher: self.folder.launcher_selected(),
             trash: self.folder.trash_selected(),
+            apps: self.folder.selected_apps().len(),
             renaming: self.renaming.is_some(),
         }
     }
@@ -967,6 +1114,22 @@ impl Icons {
         }
     }
 
+    /// A pinned app ([511]): its Plain icon at 48px, flat ink, or its glyph
+    /// as type, named as the start menu names it.
+    fn app_row(&self, index: usize, app: &PinnedApp) -> DesktopItem {
+        let (col, row) = self.at(&Item::App(app.desktop.clone()));
+        DesktopItem {
+            name: app.name.as_str().into(),
+            app: true,
+            glyph: app.glyph.as_str().into(),
+            icon: app.icon.as_str().into(),
+            selected: self.folder.is_selected(index),
+            col,
+            row,
+            ..Default::default()
+        }
+    }
+
     fn row(&self, index: usize, entry: &Entry) -> DesktopItem {
         let thumb = self.thumbs.get(&entry.path).and_then(|thumb| thumb.image.clone());
         let (col, row) = self.at(&Item::Path(entry.path.clone()));
@@ -976,6 +1139,7 @@ impl Icons {
             name: entry.name.as_str().into(),
             folder: entry.dir,
             launcher: false,
+            app: false,
             icon: SharedString::new(),
             trash: false,
             full: false,
@@ -992,9 +1156,11 @@ impl Icons {
         self.arrangement.sync(self.folder.items());
         let entries = self.folder.entries();
         self.thumbs.retain(|path, _| entries.iter().any(|entry| entry.path == *path));
+        let first = self.folder.first_entry();
         let rows: Vec<DesktopItem> = [self.launcher_row(), self.trash_row()]
             .into_iter()
-            .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + PINNED, entry)))
+            .chain(self.folder.apps().iter().enumerate().map(|(i, app)| self.app_row(i + PINNED, app)))
+            .chain(entries.iter().enumerate().map(|(i, entry)| self.row(i + first, entry)))
             .collect();
         self.rows.set_vec(rows);
 
@@ -1027,9 +1193,10 @@ impl Icons {
     fn mark(&self) {
         for index in 0..self.rows.row_count() {
             let selected = self.folder.is_selected(index);
-            let renaming = index >= PINNED
+            let first = self.folder.first_entry();
+            let renaming = index >= first
                 && self.renaming.as_ref().is_some_and(|path| {
-                    self.folder.entries().get(index - PINNED).is_some_and(|entry| entry.path == *path)
+                    self.folder.entries().get(index - first).is_some_and(|entry| entry.path == *path)
                 });
             if let Some(mut row) = self.rows.row_data(index)
                 && (row.selected != selected || row.renaming != renaming)
@@ -1049,12 +1216,13 @@ impl Icons {
         let image = done.pixels.map(|pixels| {
             Image::from_rgba8(SharedPixelBuffer::clone_from_slice(pixels.as_raw(), pixels.width(), pixels.height()))
         });
+        let index = position + self.folder.first_entry();
         if let Some(image) = &image
-            && let Some(mut row) = self.rows.row_data(position + PINNED)
+            && let Some(mut row) = self.rows.row_data(index)
         {
             row.thumb = image.clone();
             row.has_thumb = true;
-            self.rows.set_row_data(position + PINNED, row);
+            self.rows.set_row_data(index, row);
         }
         self.thumbs.insert(done.path, Thumb { modified, image });
     }
@@ -1245,6 +1413,11 @@ mod tests {
     }
 
     fn icons(dir: &Path) -> Icons {
+        icons_from(dir)
+    }
+
+    /// The desktop as a shell starting on `dir` makes it.
+    fn icons_from(dir: &Path) -> Icons {
         scratch_trash();
         let (send, _) = futures_channel::mpsc::unbounded();
         let board = Clipboard::at(&dir.with_extension("run"));
@@ -1323,7 +1496,7 @@ mod tests {
         icons.select_all();
         assert_eq!(icons.folder.selected().len(), 9);
         assert_eq!(icons.folder.selected_paths().len(), 7);
-        assert_eq!(icons.summary(), Summary { selected: 9, launcher: true, trash: true, renaming: false });
+        assert_eq!(icons.summary(), Summary { selected: 9, launcher: true, trash: true, apps: 0, renaming: false });
         assert!((0..9).all(|index| icons.rows.row_data(index).is_some_and(|row| row.selected)), "drawn selected");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
@@ -1730,6 +1903,79 @@ mod tests {
         assert_eq!(icons.docs_entry(Entries::new, None), None, "several things");
         icons.press(0, false, false);
         assert_eq!(icons.docs_entry(Entries::new, None), None, "the launcher");
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// Apps pinned to the desktop ([511]): after the Trash, before the
+    /// files, at the shell's start without writing anything; a new one at
+    /// the first free cell, saved; one taken off leaves the others where
+    /// they are; each opens its app and is never a file.
+    #[test]
+    fn pinned_apps_sit_after_the_trash_and_a_new_one_takes_the_first_free_cell() {
+        use crate::pins::tests::installed;
+
+        let dir = scratch("apps");
+        fs::create_dir_all(&dir).expect("folder");
+        fs::create_dir_all(dir.join("f")).expect("folder");
+        fs::write(dir.join("a.txt"), b"").expect("file");
+        let registry = vec![installed("files", "Files", "Fi"), installed("z", "Zed", "Zz")];
+        let pins = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<String>>();
+        let (z, files) = (Item::App("zyme-z".to_owned()), Item::App("zyme-files".to_owned()));
+        let (a, f) = (Item::Path(dir.join("a.txt")), Item::Path(dir.join("f")));
+
+        let mut icons = icons(&dir);
+        icons.set_apps(pinned_apps(&registry, &pins(&["zyme-gone", "zyme-z", "zyme-z"])));
+        assert_eq!(
+            icons.folder.items().collect::<Vec<_>>(),
+            [Item::Launcher, Item::Trash, z.clone(), a.clone(), f.clone()],
+            "not installed: not shown; named twice: shown once"
+        );
+        assert_eq!((icons.at(&z), icons.at(&a), icons.at(&f)), ((0, 2), (0, 3), (0, 4)));
+        assert!(!dir.join(crate::arrange::FILE).exists(), "the start writes nothing");
+        let row = icons.rows.row_data(2).expect("Zed's row");
+        assert!(row.app && !row.folder && !row.launcher && !row.trash);
+        assert_eq!((row.name.as_str(), row.glyph.as_str()), ("Zed", "Zz"));
+        assert!(matches!(icons.opening(2), Some(Open::App(id)) if id == "zyme-z"));
+        assert!(matches!(icons.opening(3), Some(Open::File(path)) if path.ends_with("a.txt")));
+
+        // A new pin: the first free cell, everything else where it was, and
+        // the layout saved with it.
+        icons.set_apps(pinned_apps(&registry, &pins(&["zyme-z", "zyme-files"])));
+        assert_eq!((icons.at(&z), icons.at(&a), icons.at(&f), icons.at(&files)), ((0, 2), (0, 3), (0, 4), (0, 5)));
+        let saved = fs::read_to_string(dir.join(crate::arrange::FILE)).expect("saved");
+        assert!(saved.contains("\"zyme-files\""), "{saved}");
+
+        // Selected with a file: the app is never a file, and takes nothing in.
+        icons.press(2, false, false);
+        icons.press(index(&icons, &dir.join("a.txt")), true, false);
+        assert_eq!(icons.summary().apps, 1);
+        assert_eq!(icons.selected_apps(), ["zyme-z"]);
+        assert_eq!(icons.drag_out_paths(), [dir.join("a.txt")], "only the file goes out");
+        assert!(icons.selected_app().is_none(), "two selected");
+        assert_eq!(
+            drop_target(&icons.folder, std::slice::from_ref(&z), std::slice::from_ref(&f)),
+            None,
+            "a pin goes into nothing"
+        );
+        assert!(!icons.folder.takes_drops(&z));
+        icons.press(2, false, false);
+        assert_eq!(icons.selected_app().map(|app| app.id.as_str()), Some("zyme-z"));
+        assert!(icons.start_rename().is_none(), "never renamed");
+        assert_eq!(icons.trash(), Ok(0), "nothing of it goes to the trash");
+
+        // Taken off: gone, its selection with it, the others staying put.
+        icons.set_apps(pinned_apps(&registry, &pins(&["zyme-files"])));
+        assert_eq!(
+            icons.folder.items().collect::<Vec<_>>(),
+            [Item::Launcher, Item::Trash, files.clone(), a.clone(), f]
+        );
+        assert_eq!(icons.summary().selected, 0);
+        assert_eq!((icons.at(&files), icons.at(&a)), ((0, 5), (0, 3)));
+
+        // The shell again: the pin is where it was left.
+        let mut again = icons_from(&dir);
+        again.set_apps(pinned_apps(&registry, &pins(&["zyme-files"])));
+        assert_eq!(again.at(&files), (0, 5));
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 }
