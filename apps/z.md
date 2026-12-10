@@ -60,7 +60,7 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ## 6. Research
 
-- **Zyme Draw** (`github.com/stewratt/zymeDraw`): the source of most of the feel (`core/app-feel.md` §6), and of the colour brushes (Bruise) and its colour adjustments with an influence slider.
+- **Zyme Draw** (`github.com/stewratt/zymeDraw`, the author's earlier JavaScript version; private): the source of most of the feel (`core/app-feel.md` §6), and of the colour brushes (Bruise) and its colour adjustments with an influence slider.
 - **iOS Zyme** (Swift): the author's own working tool, with a similar flow (`CONTEXT.md` §1: pull a server image as a layer, manipulate it through a radial menu, pull again to commit). To be harvested once its source is in reach.
 - **Photoshop:** adjustment layers (Hue/Saturation, Color Lookup with LUTs, Curves), the capabilities Z keeps for collage.
 - Promise (`apps/promise.md`): the canvas Z was extracted from.

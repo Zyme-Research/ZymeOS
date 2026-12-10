@@ -215,6 +215,7 @@ Kept privately by the author.
 - **[leaning]** Add a newsletter to Zyme Research. It's a weekend's work.
 - **[idea]** An experimental **TikTok** design-research account, not necessarily tied to personal identity. **[decided]** If it happens, it's *capture, not production*: twenty-second screen recordings with no voiceover, as exhaust from the work. *Video eats exactly the hours that building eats.*
 - **[decided]** An audience gathered along the way becomes the first users and first maintainers.
+- **[decided]** The repository goes public with its history kept; the checklist for the day is `core/going-public.md`, ticked off in place.
 
 ### 4.12 Team
 

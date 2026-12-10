@@ -76,7 +76,7 @@ Z is the non-destructive workstation and Promise the destructive one; the two ar
 
 ## 6. Research
 
-- **Zyme Draw** (github.com/stewratt/zymeDraw): the source of the algorithms. Where each one lives:
+- **Zyme Draw** (github.com/stewratt/zymeDraw, the author's earlier JavaScript version; private): the source of the algorithms. Where each one lives:
   - The stroke engine and dabs: `frontend/src/editor/brushCore.js`.
   - Blur and noise ("Dust") are "reveal" brushes. They paint in a full-strength effected copy of the canvas through the stroke mask, at an intensity: blur radius 2–40 (default 10) at intensity 0.7; noise one ±90 grey offset per display pixel, at intensity 0.15. Promise lays it one offset per canvas pixel at 0.15 (#211, [128]).
   - Erase is the mask brush's "conceal" op (`brushCore.js` `createMaskSession`). Zyme Draw only applies it to placed images; here it applies to any layer.

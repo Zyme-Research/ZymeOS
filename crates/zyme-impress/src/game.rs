@@ -20,7 +20,7 @@ use zyme_canvas::{Canvas, Kind};
 use zyme_impress::deal::{self, PICTURES};
 use zyme_impress::find::Round;
 use zyme_impress::host::{Host, Options};
-use zyme_impress::join::{self, Event, Player, View};
+use zyme_impress::join::{Event, Player, View};
 use zyme_impress::rules::{MAX_NAME, MIN_PLAYERS, STARS};
 use zyme_impress::themes;
 use zyme_impress::wire::{self, Blob, Keep, Row, Shape, Stage, Toolset};
@@ -527,7 +527,7 @@ impl Game {
                     self.shown = Some(OnShow::read(&shown, Instant::now()));
                     self.shown_fresh = true;
                 }
-                Event::Results { rows, pictures, .. } => self.counted(&rows, &pictures),
+                Event::Results { round, rows, pictures } => self.counted(round, &rows, &pictures),
                 // The host's clock ran out: what's on the canvas goes in as
                 // it stands. A machine never ends its round by its own time.
                 Event::TimeUp { round } if self.building.as_ref().is_some_and(|b| b.round == round) => self.hand_in(),
@@ -539,15 +539,16 @@ impl Game {
 
     /// The stars counted: the results ranked, and what the round's [`Keep`]
     /// says of others' pictures kept in the output folder (yours was kept as
-    /// you handed it in).
-    fn counted(&mut self, rows: &[Row], pictures: &[Blob]) {
+    /// you handed it in). A round's results are saved once: the same
+    /// round's again saves nothing and leaves what was said of it ([530]).
+    fn counted(&mut self, round: u32, rows: &[Row], pictures: &[Blob]) {
         self.shown = None;
         self.results = showing::rank(rows, pictures);
-        self.winner_kept = None;
-        let Some(seated) = &self.seated else { return };
-        let (you, keep) = (seated.player.you(), self.round_keep());
         let keep_in = self.keep_in();
-        match join::keep_results(rows, pictures, you, keep, &keep_in) {
+        let Some(seated) = &mut self.seated else { return };
+        let Some(saved) = seated.view.save_results(round, rows, pictures, &keep_in) else { return };
+        self.winner_kept = None;
+        match saved {
             Ok(kept) if !kept.is_empty() => self.winner_kept = Some(keep_in),
             Ok(_) => {}
             Err(e) => self.status = format!("Couldn't keep the pictures: {e}"),

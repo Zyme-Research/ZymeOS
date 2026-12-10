@@ -10,7 +10,7 @@ updated: 2026-11-30
 
 # Deck
 
-*Zyme Draw (`stewratt/zymeDraw`), rebuilt in Rust as a slim derivation of `zyme-canvas`. Staged on `experiment/320-deck`. The deck engine ([321]) plays a whole session in a terminal, `zyme-deck --deal [SEED]`; the window ([322]) plays one from the opening pick to the Coda's export with the six cards Z's crates already cover and the three deck cards; it opens on Zyme Draw's Setup page ([356]), with Zyme Draw's deck editor off it ([357]), and ends on Zyme Draw's Plinth, flat ([358]).*
+*Zyme Draw (`stewratt/zymeDraw`, the author's earlier JavaScript version; private), rebuilt in Rust as a slim derivation of `zyme-canvas`. Staged on `experiment/320-deck`. The deck engine ([321]) plays a whole session in a terminal, `zyme-deck --deal [SEED]`; the window ([322]) plays one from the opening pick to the Coda's export with the six cards Z's crates already cover and the three deck cards; it opens on Zyme Draw's Setup page ([356]), with Zyme Draw's deck editor off it ([357]), and ends on Zyme Draw's Plinth, flat ([358]).*
 
 ## 1. Purpose
 

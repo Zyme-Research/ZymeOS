@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use zyme_io::pull::Entry;
-use zyme_io::pull::{Server, base, percent_encode, read, shard};
+use zyme_io::pull::{Server, base, get, is_picture, percent_encode, read, shard};
 
 /// The server until another is saved in Settings: the public image
 /// server's favourites folder.
@@ -50,6 +50,10 @@ const SPREAD: usize = 8;
 
 /// No single image larger than this is fetched.
 const MAX_IMAGE: u64 = 64 << 20;
+
+/// A pull stops when the disk under the folder has less than this free, so it
+/// never fills it.
+const FREE_MARGIN: u64 = 1 << 30;
 
 /// What a running pull reports, in order: `Started` once the server is read,
 /// a `Landed` or `Failed` per image, then `Finished`, always last.
@@ -80,11 +84,23 @@ pub struct Landed {
 /// Pulls up to `count` new images from `server` into `dir`, reporting to
 /// `say`. Stops early, keeping what arrived, once `cancel` is set.
 pub fn run(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut impl FnMut(Event)) {
-    let cancelled = pull(server, dir, count, cancel, say);
+    run_keeping_free(server, dir, count, FREE_MARGIN, cancel, say);
+}
+
+/// [`run`], stopping once the disk has less than `margin` bytes free.
+fn run_keeping_free(
+    server: &str,
+    dir: &Path,
+    count: usize,
+    margin: u64,
+    cancel: &AtomicBool,
+    say: &mut impl FnMut(Event),
+) {
+    let cancelled = pull(server, dir, count, margin, cancel, say);
     say(Event::Finished { cancelled });
 }
 
-fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut impl FnMut(Event)) -> bool {
+fn pull(server: &str, dir: &Path, count: usize, margin: u64, cancel: &AtomicBool, say: &mut impl FnMut(Event)) -> bool {
     let base = base(server);
     let agent = zyme_io::pull::agent(Duration::from_secs(60));
     let server = match read(&agent, &base) {
@@ -120,6 +136,13 @@ fn pull(server: &str, dir: &Path, count: usize, cancel: &AtomicBool, say: &mut i
     for (folder, entry) in wanted {
         if cancel.load(Ordering::Relaxed) {
             return true;
+        }
+        if crate::browser::disk_free(dir).is_some_and(|free| free < margin) {
+            say(Event::Failed(format!(
+                "Stopped: less than {} free on this disk. Free some space and pull again.",
+                size_words(margin)
+            )));
+            return false;
         }
         let to = dir.join(&entry.file);
         // Arrived some other way while the pull ran: left as it is.
@@ -228,6 +251,11 @@ pub fn present_names(dir: &Path) -> HashSet<String> {
     names
 }
 
+/// A byte count as GB or MB, for the line that says why a pull stopped.
+fn size_words(bytes: u64) -> String {
+    if bytes >= 1 << 30 { format!("{} GB", bytes >> 30) } else { format!("{} MB", bytes >> 20) }
+}
+
 enum Fetch {
     Cancelled,
     Failed(String),
@@ -244,7 +272,7 @@ impl From<io::Error> for Fetch {
 fn fetch(agent: &ureq::Agent, url: &str, to: &Path, cancel: &AtomicBool) -> Result<(), Fetch> {
     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let staging = to.with_file_name(format!(".{name}.part"));
-    let result = download(agent, url, &staging, cancel).and_then(|()| {
+    let result = download(agent, url, &name, &staging, cancel).and_then(|()| {
         // Never over a picture that arrived meanwhile.
         if to.exists() {
             return Err(Fetch::Failed("already here".to_owned()));
@@ -257,8 +285,8 @@ fn fetch(agent: &ureq::Agent, url: &str, to: &Path, cancel: &AtomicBool) -> Resu
     result
 }
 
-fn download(agent: &ureq::Agent, url: &str, staging: &Path, cancel: &AtomicBool) -> Result<(), Fetch> {
-    let mut response = agent.get(url).call().map_err(|e| Fetch::Failed(e.to_string()))?;
+fn download(agent: &ureq::Agent, url: &str, name: &str, staging: &Path, cancel: &AtomicBool) -> Result<(), Fetch> {
+    let mut response = get(agent, url).map_err(|e| Fetch::Failed(zyme_io::pull::plain(&e)))?;
     let mut reader = response.body_mut().as_reader();
     let mut file = fs::File::create(staging)?;
     let mut buffer = vec![0; 64 << 10];
@@ -267,15 +295,31 @@ fn download(agent: &ureq::Agent, url: &str, staging: &Path, cancel: &AtomicBool)
         if cancel.load(Ordering::Relaxed) {
             return Err(Fetch::Cancelled);
         }
-        let read = reader.read(&mut buffer)?;
+        let mut read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
+        }
+        if total == 0 {
+            // A short first read still has to hold a signature (WebP's is 12 bytes).
+            while read < 16 {
+                match reader.read(&mut buffer[read..16])? {
+                    0 => break,
+                    more => read += more,
+                }
+            }
+        }
+        // The first bytes have to be the picture its name says.
+        if total == 0 && !is_picture(name, &buffer[..read]) {
+            return Err(Fetch::Failed("not a picture".to_owned()));
         }
         total += read as u64;
         if total > MAX_IMAGE {
             return Err(Fetch::Failed(format!("larger than {} MB", MAX_IMAGE >> 20)));
         }
         file.write_all(&buffer[..read])?;
+    }
+    if total == 0 {
+        return Err(Fetch::Failed("not a picture".to_owned()));
     }
     file.sync_all()?;
     Ok(())
@@ -291,11 +335,27 @@ pub mod test_server {
     use std::sync::{Arc, Mutex};
     use zyme_io::pull::{percent_decode, percent_encode};
 
+    /// What the server holds under `name`: its format's signature, then the
+    /// name over and over, so each file is a picture to the pull and its own.
+    pub fn picture_bytes(name: &str) -> Vec<u8> {
+        let mut bytes: Vec<u8> = match name.rsplit('.').next().unwrap_or("") {
+            "png" => vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+            "webp" => b"RIFF\x10\0\0\0WEBPVP8 ".to_vec(),
+            _ => vec![0xFF, 0xD8, 0xFF, 0xE0],
+        };
+        bytes.extend(name.as_bytes().repeat(100));
+        bytes
+    }
+
     /// A local HTTP folder: a Python-style directory listing of `files`, and
-    /// each file's bytes. No `index.json`. Returns its address.
+    /// each file's bytes ([`picture_bytes`]). No `index.json`. Returns its
+    /// address.
     pub fn serve(files: &[&str]) -> String {
-        let files: BTreeMap<String, Vec<u8>> =
-            files.iter().map(|name| ((*name).to_owned(), name.as_bytes().repeat(100))).collect();
+        serve_bytes(files.iter().map(|name| ((*name).to_owned(), picture_bytes(name))).collect())
+    }
+
+    /// [`serve`] with the bytes of each file given.
+    pub fn serve_bytes(files: BTreeMap<String, Vec<u8>>) -> String {
         let (address, _) = listen(move |name| {
             if name.is_empty() {
                 let links: String = files
@@ -326,7 +386,7 @@ pub mod test_server {
         for (shard, files) in shards {
             paths.insert(format!("{shard}/index.json"), serde_json::json!({"images": files}).to_string().into_bytes());
             for file in *files {
-                paths.insert(format!("{shard}/{file}"), file.as_bytes().repeat(100));
+                paths.insert(format!("{shard}/{file}"), picture_bytes(file));
             }
         }
         listen(move |path| paths.get(path).cloned())
@@ -373,7 +433,8 @@ pub mod test_server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use test_server::{serve, serve_sharded};
+    use std::collections::BTreeMap;
+    use test_server::{serve, serve_bytes, serve_sharded};
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("zyme-pull-{}-{name}", std::process::id()));
@@ -447,7 +508,7 @@ mod tests {
         assert_eq!(pictures(&dir).len(), 3);
         let spaced = landed.iter().find(|landed| landed.file == "three jpg.jpg");
         assert!(spaced.is_none_or(|landed| landed.url == format!("{server}three%20jpg.jpg")));
-        assert_eq!(fs::read(dir.join(&landed[0].file)).expect("landed"), landed[0].file.as_bytes().repeat(100));
+        assert_eq!(fs::read(dir.join(&landed[0].file)).expect("landed"), test_server::picture_bytes(&landed[0].file));
 
         // One moved into a subfolder still counts as here.
         fs::create_dir_all(dir.join("sorted")).expect("subfolder");
@@ -541,7 +602,7 @@ mod tests {
         for landed in &arrived {
             let shard = &landed.file[..2];
             assert_eq!(landed.url, format!("{server}{shard}/{}", landed.file), "the URL has the shard");
-            assert_eq!(fs::read(dir.join(&landed.file)).expect("landed"), landed.file.as_bytes().repeat(100));
+            assert_eq!(fs::read(dir.join(&landed.file)).expect("landed"), test_server::picture_bytes(&landed.file));
         }
         let lists: Vec<String> =
             asked.lock().expect("log").iter().filter(|path| path.ends_with("index.json")).cloned().collect();
@@ -582,6 +643,44 @@ mod tests {
         left.sort();
         assert_eq!(left.len(), 2, "the two that arrived, and no half-written file: {left:?}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bytes_that_are_not_the_picture_named_are_not_kept() {
+        let server = serve_bytes(BTreeMap::from([
+            ("good.jpg".to_owned(), test_server::picture_bytes("good.jpg")),
+            ("page.jpg".to_owned(), b"<html>a login page</html>".repeat(50)),
+            ("wrong.png".to_owned(), test_server::picture_bytes("wrong.jpg")),
+            ("empty.webp".to_owned(), Vec::new()),
+        ]));
+        let dir = scratch("notpicture");
+        let mut events = Vec::new();
+        run(&server, &dir, 10, &AtomicBool::new(false), &mut |event| events.push(event));
+        let failed: Vec<&Event> = events.iter().filter(|event| matches!(event, Event::Failed(_))).collect();
+        assert_eq!(failed.len(), 3, "{events:?}");
+        assert!(failed.iter().all(|event| matches!(event, Event::Failed(why) if why.ends_with("not a picture"))));
+        let all: Vec<String> = fs::read_dir(&dir)
+            .expect("read")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(all, ["good.jpg"], "nothing left behind, not even a .part");
+    }
+
+    #[test]
+    fn a_pull_stops_when_the_disk_is_short_of_its_margin() {
+        let server = serve(&["a.jpg", "b.jpg"]);
+        let dir = scratch("disk");
+        let mut events = Vec::new();
+        run_keeping_free(&server, &dir, 2, u64::MAX, &AtomicBool::new(false), &mut |event| events.push(event));
+        let said =
+            events.iter().any(|event| matches!(event, Event::Failed(why) if why.starts_with("Stopped: less than")));
+        let landed_any = !pictures(&dir).is_empty();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(said, "{events:?}");
+        assert!(!landed_any, "nothing taken once the disk is short");
+        assert_eq!(events.last(), Some(&Event::Finished { cancelled: false }));
     }
 
     #[test]

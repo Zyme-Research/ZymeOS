@@ -1640,7 +1640,7 @@ pub(crate) fn home_relative(dir: &Path) -> String {
 /// Bytes free for the person on the disk `folder` is on, asked of `df`
 /// (POSIX, so Linux and macOS; elsewhere it isn't there and nothing shows),
 /// as Hello asks it. *std has no call for it, and `df` costs no dependency.*
-fn disk_free(folder: &Path) -> Option<u64> {
+pub(crate) fn disk_free(folder: &Path) -> Option<u64> {
     let output = std::process::Command::new("df").arg("-Pk").arg(folder).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned()).and_then(|df| df_free(&df))
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 use crate::deal::Picture;
 use crate::link;
 use crate::wire::{
-    self, Blob, Frame, Keep, PlayerId, Row, Seat, Shape, Stage, ToHost, ToPlayer, Toolset, VERSION, is_png,
+    self, Blob, Frame, Keep, Limits, PlayerId, Row, Seat, Shape, Stage, ToHost, ToPlayer, Toolset, VERSION, is_png,
 };
 
 /// How long joining waits for the host to answer.
@@ -124,7 +124,7 @@ impl Player {
         let mut writing = stream.try_clone()?;
         wire::write(&mut writing, &Frame::bare(ToHost::Hello { name: name.to_owned(), version: VERSION }))?;
         let mut reading = BufReader::new(stream.try_clone()?);
-        let you = match wire::read::<ToPlayer>(&mut reading)?.head {
+        let you = match wire::read::<ToPlayer>(&mut reading, Limits::FROM_HOST)?.head {
             ToPlayer::Welcome { you, .. } => you,
             ToPlayer::Refused { reason } => return Err(JoinError::Refused(reason)),
             _ => return Err(JoinError::Io(io::Error::new(io::ErrorKind::InvalidData, "the host didn't say welcome"))),
@@ -233,7 +233,7 @@ pub fn file_safe(name: &str) -> String {
 }
 
 fn listen(mut reading: BufReader<TcpStream>, heard: &Sender<Event>) {
-    while let Ok(frame) = wire::read::<ToPlayer>(&mut reading) {
+    while let Ok(frame) = wire::read::<ToPlayer>(&mut reading, Limits::FROM_HOST) {
         let Some(event) = event(frame) else { continue };
         if heard.send(event).is_err() {
             return;
@@ -289,6 +289,9 @@ pub struct View {
     pub notice: Option<String>,
     /// The host has gone.
     pub over: bool,
+    /// The round whose results were saved here: a host that sends them
+    /// again saves nothing more ([530]).
+    pub saved: Option<u32>,
 }
 
 impl View {
@@ -309,7 +312,26 @@ impl View {
             result_pictures: Vec::new(),
             notice: None,
             over: false,
+            saved: None,
         }
+    }
+
+    /// Saves what this round's [`Keep`] says of `round`'s results in
+    /// `keep_in` ([`keep_results`]), once a round: `None` when that round's
+    /// were saved already, so a host repeating its results can't fill the
+    /// disk ([530]).
+    pub fn save_results(
+        &mut self,
+        round: u32,
+        rows: &[Row],
+        pictures: &[Blob],
+        keep_in: &Path,
+    ) -> Option<io::Result<Vec<PathBuf>>> {
+        if self.saved == Some(round) {
+            return None;
+        }
+        self.saved = Some(round);
+        Some(keep_results(rows, pictures, self.you, self.keep.unwrap_or_default(), keep_in))
     }
 
     /// Whether you joined while this round runs, and play from the next.
@@ -357,5 +379,39 @@ impl View {
                 self.over = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that sends the same round's results again, or over and over,
+    /// gets them saved once: the player's disk isn't its to fill ([530]).
+    #[test]
+    fn a_second_results_for_the_same_round_saves_nothing() {
+        let dir = std::env::temp_dir().join(format!("zyme-impress-{}-results-once", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut view = View::new(1);
+        view.keep = Some(Keep::All);
+        let row = |picture: u32, by: PlayerId, name: &str| Row {
+            picture,
+            by,
+            name: name.to_owned(),
+            mean: Some(3.0),
+            votes: 1,
+            winner: picture == 0,
+        };
+        let rows = [row(0, 2, "bo"), row(1, 3, "cy")];
+        let png = Blob::from(&b"\x89PNG\r\n\x1a\nrest"[..]);
+        let pictures = [png.clone(), png];
+        let saved = view.save_results(4, &rows, &pictures, &dir).expect("first").expect("saved");
+        assert_eq!(saved.len(), 2);
+        assert!(view.save_results(4, &rows, &pictures, &dir).is_none());
+        assert!(view.save_results(4, &rows, &pictures, &dir).is_none());
+        assert_eq!(fs::read_dir(&dir).expect("dir").count(), 2);
+        // The next round's are saved again.
+        assert_eq!(view.save_results(5, &rows, &pictures, &dir).expect("next").expect("saved").len(), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

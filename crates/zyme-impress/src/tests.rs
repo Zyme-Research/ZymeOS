@@ -546,7 +546,7 @@ fn a_player_on_version_4_is_refused() {
     let mut writing = stream.try_clone().expect("clone");
     wire::write(&mut writing, &Frame::bare(ToHost::Hello { name: "old".to_owned(), version: 4 })).expect("hello");
     let mut reading = std::io::BufReader::new(stream);
-    let answer = wire::read::<ToPlayer>(&mut reading).expect("answer").head;
+    let answer = wire::read::<ToPlayer>(&mut reading, wire::Limits::FROM_HOST).expect("answer").head;
     assert_eq!(answer, ToPlayer::Refused { reason: "This round is on another version of Impress.".to_owned() });
     assert_eq!(wire::VERSION, 5);
 }

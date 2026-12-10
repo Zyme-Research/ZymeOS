@@ -10,7 +10,7 @@ updated: 2026-11-22
 
 # Gallery
 
-*The author's walkable 3D gallery, `stewratt/zymeGallery` (private): a first-person room where a folder's pictures are canvases you pile, carry, hang and resize. In Zyme it is `zyme-gallery`, the Rust port ([283], #491), in a window of its own. It came in twice, to be compared: the web code wrapped unchanged ([282], #482) and the port; the author's ruling of 18 November 2026 ([291], #508) kept the port and removed the wrap (§6 "The web wrap"). Its detail is one Quality choice set in Settings ([309], #529). Since [383] (#663) it keeps its own window and renderer and draws the desktop's frame, bar, menus and type itself. Still an experiment.*
+*The author's walkable 3D gallery, `stewratt/zymeGallery` (the author's earlier JavaScript version; private): a first-person room where a folder's pictures are canvases you pile, carry, hang and resize. In Zyme it is `zyme-gallery`, the Rust port ([283], #491), in a window of its own. It came in twice, to be compared: the web code wrapped unchanged ([282], #482) and the port; the author's ruling of 18 November 2026 ([291], #508) kept the port and removed the wrap (§6 "The web wrap"). Its detail is one Quality choice set in Settings ([309], #529). Since [383] (#663) it keeps its own window and renderer and draws the desktop's frame, bar, menus and type itself. Still an experiment.*
 
 ## 1. Purpose
 

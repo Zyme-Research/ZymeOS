@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufReader};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,11 +20,21 @@ use std::time::{Duration, Instant};
 use crate::deal::Deal;
 use crate::find::{self, Beacon};
 use crate::link;
-use crate::rules::{Say, Table, Timing};
-use crate::wire::{self, Frame, PlayerId, Stage, ToHost, ToPlayer, VERSION};
+use crate::rules::{MAX_PLAYERS, Say, Table, Timing};
+use crate::wire::{self, Frame, Limits, PlayerId, Stage, ToHost, ToPlayer, VERSION};
 
 /// How often the host says the time left while the clock runs.
 pub const CLOCK: Duration = Duration::from_secs(1);
+
+/// The most connections a host holds open at once, seated or not: a full
+/// table twice over, so a table of twelve, a late joiner and a few machines
+/// looking in all fit, and a flood of connections doesn't start two
+/// threads each without end ([530]). One past it is closed as it comes.
+pub const MAX_CONNECTIONS: usize = MAX_PLAYERS * 2;
+
+/// How long a connection may stay unseated before the host closes it: a
+/// real hello is answered in milliseconds ([530]).
+pub const UNSEATED: Duration = Duration::from_secs(5);
 
 /// How a host is set up.
 #[derive(Debug, Clone)]
@@ -193,20 +203,44 @@ fn lan_ip() -> Option<IpAddr> {
 }
 
 fn accept(listener: &TcpListener, heard: &Sender<Heard>, stop: &AtomicBool) {
+    let open = Arc::new(AtomicUsize::new(0));
     for (conn, stream) in (0u64..).zip(listener.incoming()) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        if let Ok(stream) = stream {
-            connect(conn, stream, heard.clone());
+        // Past the cap the stream is dropped here, which closes it.
+        if let Ok(stream) = stream
+            && let Some(slot) = Slot::take(&open)
+        {
+            connect(conn, stream, heard.clone(), slot);
         }
+    }
+}
+
+/// One of the [`MAX_CONNECTIONS`], held by a connection's reader and given
+/// back when it ends.
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
+        open.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_CONNECTIONS).then_some(n + 1))
+            .ok()
+            .map(|_| Slot(open.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 /// A connection's reader and writer threads. Neither is joined: each ends
 /// when its connection closes, and the table's thread closing every writer
-/// closes every connection.
-fn connect(conn: u64, stream: TcpStream, heard: Sender<Heard>) {
+/// closes every connection. The first frame is read within
+/// [`Limits::HELLO`] and must be a hello; every one after within
+/// [`Limits::FROM_PLAYER`] ([530]).
+fn connect(conn: u64, stream: TcpStream, heard: Sender<Heard>, slot: Slot) {
     let Ok(writing) = link::ready(&stream).and_then(|()| stream.try_clone()) else { return };
     let (out, frames) = mpsc::channel();
     let local = stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
@@ -215,8 +249,14 @@ fn connect(conn: u64, stream: TcpStream, heard: Sender<Heard>) {
     }
     thread::spawn(move || link::writer(writing, frames, ToPlayer::Ping));
     thread::spawn(move || {
+        let _slot = slot;
         let mut reading = BufReader::new(stream);
-        while let Ok(frame) = wire::read::<ToHost>(&mut reading) {
+        let mut limits = Limits::HELLO;
+        while let Ok(frame) = wire::read::<ToHost>(&mut reading, limits) {
+            if limits == Limits::HELLO && !matches!(frame.head, ToHost::Hello { .. }) {
+                break;
+            }
+            limits = Limits::FROM_PLAYER;
             if heard.send(Heard::Frame { conn, frame }).is_err() {
                 return;
             }
@@ -231,7 +271,7 @@ fn table(heard: Receiver<Heard>, mut table: Table, shown: &Shown) {
     let mut host = Seats::default();
     let mut next_clock: Option<Instant> = None;
     loop {
-        let wake = [table.deadline(), next_clock].into_iter().flatten().min();
+        let wake = [table.deadline(), next_clock, host.unseated_until()].into_iter().flatten().min();
         let event = match wake {
             Some(at) => heard.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => heard.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -242,6 +282,7 @@ fn table(heard: Receiver<Heard>, mut table: Table, shown: &Shown) {
             Ok(event) => host.hear(event, &mut table),
         }
         let now = Instant::now();
+        host.close_unseated(now);
         let said = table.tick(now);
         host.say(said, &table);
         if table.stage() == Stage::Compose {
@@ -276,6 +317,8 @@ struct Seats {
     local: HashSet<u64>,
     /// Hellos from other machines heard before anyone was seated.
     held: Vec<(u64, ToHost)>,
+    /// When each connection not yet seated opened: closed at [`UNSEATED`].
+    opened: HashMap<u64, Instant>,
 }
 
 impl Seats {
@@ -284,6 +327,7 @@ impl Seats {
         match event {
             Heard::Connected { conn, out, local } => {
                 self.out.insert(conn, out);
+                self.opened.insert(conn, now);
                 if local {
                     self.local.insert(conn);
                 }
@@ -291,6 +335,7 @@ impl Seats {
             Heard::Gone { conn } => {
                 self.out.remove(&conn);
                 self.local.remove(&conn);
+                self.opened.remove(&conn);
                 self.held.retain(|(held, _)| *held != conn);
                 if let Some(id) = self.seated.remove(&conn) {
                     self.conn_of.remove(&id);
@@ -298,7 +343,13 @@ impl Seats {
                     self.say(said, table);
                 }
             }
+            // A connection already closed (refused, or unseated too long)
+            // is heard no more.
+            Heard::Frame { conn, .. } if !self.out.contains_key(&conn) => {}
             Heard::Frame { conn, frame } => match self.seated.get(&conn).copied() {
+                // Held, it has said hello: anything more before its answer
+                // closes it.
+                None if self.held.iter().any(|(held, _)| *held == conn) => self.close(conn),
                 None => self.hello(conn, frame.head, table),
                 Some(id) => {
                     let answer = match frame.head {
@@ -339,6 +390,7 @@ impl Seats {
         };
         match seated {
             Ok((id, said)) => {
+                self.opened.remove(&conn);
                 self.seated.insert(conn, id);
                 self.conn_of.insert(id, conn);
                 self.say(said, table);
@@ -351,7 +403,30 @@ impl Seats {
                 if let Some(out) = self.out.remove(&conn) {
                     let _ = out.send(Frame::bare(ToPlayer::Refused { reason }));
                 }
+                self.opened.remove(&conn);
             }
+        }
+    }
+
+    /// Closes a connection that isn't seated: its writer finds its channel
+    /// closed and hangs up, which wakes its reader.
+    fn close(&mut self, conn: u64) {
+        self.out.remove(&conn);
+        self.opened.remove(&conn);
+        self.held.retain(|(held, _)| *held != conn);
+    }
+
+    /// When the oldest connection not yet seated runs out of time.
+    fn unseated_until(&self) -> Option<Instant> {
+        self.opened.values().min().map(|at| *at + UNSEATED)
+    }
+
+    /// Closes every connection still unseated [`UNSEATED`] after it opened.
+    fn close_unseated(&mut self, now: Instant) {
+        let late: Vec<u64> =
+            self.opened.iter().filter(|(_, at)| now >= **at + UNSEATED).map(|(conn, _)| *conn).collect();
+        for conn in late {
+            self.close(conn);
         }
     }
 
@@ -432,6 +507,81 @@ mod tests {
 
     fn names(table: &Table) -> Vec<String> {
         table.seats().into_iter().map(|seat| seat.name).collect()
+    }
+
+    /// A connection that never says hello, or is held and never answered,
+    /// is closed [`UNSEATED`] after it opened; a seated one stays ([530]).
+    #[test]
+    fn an_unseated_connection_is_closed_after_a_few_seconds() {
+        let (mut seats, mut table) = (Seats::default(), Table::new(Timing::default()));
+        let ann = connect(&mut seats, &mut table, 0, true);
+        hello(&mut seats, &mut table, 0, "ann");
+        let idle = connect(&mut seats, &mut table, 1, false);
+        let later = Instant::now() + UNSEATED;
+        assert!(seats.unseated_until().is_some_and(|at| at <= later));
+        seats.close_unseated(Instant::now());
+        assert!(seats.out.contains_key(&1), "not yet");
+        seats.close_unseated(later + Duration::from_millis(1));
+        assert!(!seats.out.contains_key(&1));
+        assert_eq!(idle.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert!(seats.out.contains_key(&0), "the seated one stays");
+        assert!(ann.try_recv().is_ok());
+        assert_eq!(seats.unseated_until(), None);
+        // Closed, what it says next is heard no more.
+        hello(&mut seats, &mut table, 1, "bo");
+        assert_eq!(names(&table), ["ann"]);
+    }
+
+    fn quiet_host() -> Host {
+        let mut options = Options::new("host");
+        options.bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        options.announce = None;
+        Host::open(options).expect("open")
+    }
+
+    /// Whether the host closes `stream` within a second: it reads to the
+    /// end, where an open connection would wait for the host's ping.
+    fn closed(stream: &mut TcpStream) -> bool {
+        use std::io::Read;
+        stream.set_read_timeout(Some(Duration::from_secs(1))).expect("timeout");
+        let mut byte = [0; 1];
+        loop {
+            match stream.read(&mut byte) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) => return !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut),
+            }
+        }
+    }
+
+    /// A connection whose first frame carries a picture, or is anything
+    /// but a hello, is closed before it is seated ([530]).
+    #[test]
+    fn an_unseated_connections_picture_frame_is_refused() {
+        let host = quiet_host();
+        let png = wire::Blob::from(&b"\x89PNG\r\n\x1a\n"[..]);
+        let hello = ToHost::Hello { name: "bo".to_owned(), version: VERSION };
+        for frame in [Frame::with(hello, vec![png.clone()]), Frame::with(ToHost::Done { round: 1 }, vec![png])] {
+            let mut stream = TcpStream::connect(host.local()).expect("connect");
+            let _ = wire::write(&mut stream, &frame);
+            assert!(closed(&mut stream), "{:?}", frame.head);
+        }
+    }
+
+    /// The host holds [`MAX_CONNECTIONS`] open and closes one past them
+    /// as it comes ([530]).
+    #[test]
+    fn a_connection_past_the_cap_is_closed() {
+        let host = quiet_host();
+        let held: Vec<TcpStream> =
+            (0..MAX_CONNECTIONS).map(|_| TcpStream::connect(host.local()).expect("connect")).collect();
+        let mut past = TcpStream::connect(host.local()).expect("connect");
+        assert!(closed(&mut past), "one past the cap is closed");
+        // Within the cap, a connection stays: the host pings it.
+        let mut first = held.into_iter().next().expect("one");
+        first.set_read_timeout(Some(link::PING * 2)).expect("timeout");
+        let ping: Frame<ToPlayer> = wire::read(&mut first, Limits::FROM_HOST).expect("a ping");
+        assert_eq!(ping.head, ToPlayer::Ping);
     }
 
     #[test]

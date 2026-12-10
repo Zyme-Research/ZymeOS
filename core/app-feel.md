@@ -9,7 +9,7 @@ updated: 2026-11-24
 
 # How apps feel
 
-*Harvested from Zyme Draw (`github.com/stewratt/zymeDraw`: its docs, its design history in `archive/`, 183 commits and the editor code) on 24 October 2026, and settled the same day. The author confirmed the camera and pixel rules one by one and struck two; for the rest, the author asked for the rules that hold for both Zyme Draw and Promise, with **Promise's ethos winning wherever they conflict**: commitment to a destructive workflow, no undo, a finite number of uses per tool.*
+*Harvested from Zyme Draw (`github.com/stewratt/zymeDraw`, the author's earlier JavaScript version; private; its docs, its design history in `archive/`, 183 commits and the editor code) on 24 October 2026, and settled the same day. The author confirmed the camera and pixel rules one by one and struck two; for the rest, the author asked for the rules that hold for both Zyme Draw and Promise, with **Promise's ethos winning wherever they conflict**: commitment to a destructive workflow, no undo, a finite number of uses per tool.*
 
 *So: every rule in §3 is **[decided]** for every app, unless it's marked **Zyme Draw only** (an opinion of that app, not carried over) or listed as struck (§3.17). Where Promise already has the component a rule is about, the rule is Promise's to adopt, through the issues in §7.*
 

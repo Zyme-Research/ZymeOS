@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-09 — The working records ship publicly; §4.10 stays private
+
+*The author's ruling of 9 December 2026, in #878 ([499]), actioned in #922 ([526]).*
+
+- **[decided]** **Everything ships as it is**, as part of building in the open: the worklogs, this log, the piece files, `blendbench/` and `archive/` stay in the public tree. Two things are tidied first.
+- **[decided]** **`CONTEXT.md` §4.10 "Sustainability" is private.** Its text lives in the author's `WHY-LEDGER.md`; §4.10 holds one line, and §4.11 onwards keep their numbers.
+- **[decided]** **The private `stewratt/zymeDraw` and `stewratt/zymeGallery` links stay**, each marked at its first mention per file: "(the author's earlier JavaScript version; private)". `WORKLOG.md` is history and is not edited. → `CONTEXT.md`, `components.md`, `apps/`, `core/app-feel.md`
+
+---
+
 ## 2026-12-09 — One thin desktop icon set in both looks; Print gets its icon
 
 *The author's ruling of 9 December 2026, in #914 ([519]), with #913 ([518]) folded in. Paper, *ZymeOS Desktop Design*, "Icons — Print, three drafts [518]".*
@@ -283,7 +293,7 @@
 *The author's ruling of 19 November 2026, after the read of 18 November (inventory in `apps/deck.md` §3). Opens rumination [320] (#561).*
 
 - **[decided]** **The slim Rust Zyme Draw is named Deck** (`zyme-deck`). *Zyme Draw called itself Deck inside; `zyme-draw` stays the full JS app's package.*
-- **[decided]** **It's a separate app on `zyme-canvas`, staged in this workspace on `experiment/320-deck`**, with the essential tools only and no heavy runtime. zymeDraw is left as it is, as the source to port from. → `apps/deck.md`, `components.md`
+- **[decided]** **It's a separate app on `zyme-canvas`, staged in this workspace on `experiment/320-deck`**, with the essential tools only and no heavy runtime. zymeDraw (the author's earlier JavaScript version; private) is left as it is, as the source to port from. → `apps/deck.md`, `components.md`
 - **[open]** What it revises in `CONTEXT.md` §4.5 ("don't refactor desktop Zyme now"; "migrates to Tauri"), the essential set, the canvas size and the JS app's future: [320]. *Settled the same day: the entry above.*
 
 ## 2026-11-19 — The terminal is built in-house, on alacritty_terminal

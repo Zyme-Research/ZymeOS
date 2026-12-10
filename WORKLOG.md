@@ -10,6 +10,51 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [528] #924 — Workspace: prune merged remote branches and delete head branches on merge (2026-12-10)
+What: 139 remote branches whose PRs were merged were deleted (167 → 28), and "Automatically delete head branches" is on. 25 branches with neither a merged PR nor their tip in master are listed on #924 for the author.
+Where: GitHub only (no files), with the author's go-ahead in chat on 10 December 2026.
+Choices:
+- Kept: master, burn/zyme-lite and this run's burn branch.
+- No branch's tip was an ancestor of master (everything is squash-merged), so the merged-PR rule did all the deleting.
+Files: none
+
+## [527] #923 — core/going-public.md: the go-public checklist (2026-12-10)
+What: the go-public checklist is now a file to tick off, in three parts (Before, Settings, After), carried over from #879. It shows what has already landed, and CONTEXT.md §4.11 points to it.
+Where: burn/2026-12-10-public-prep via PR #945.
+Choices:
+- [499] is folded into the [526] line.
+- "Accepted with history kept" is left unticked, to confirm before the flip.
+- The asset sources are one item pointing at THIRD-PARTY.md.
+Files: core/going-public.md, CONTEXT.md
+
+## [531] #927 — Files: Pull keeps to its server and keeps only real pictures (2026-12-10)
+What: Pull follows at most 3 redirects, by hand, and refuses https→http and any hop onto a private or local address, unless the server itself is local. A file is kept only if its first bytes are a PNG, JPEG or WebP. A pull stops when less than 1 GB is free.
+Where: burn/2026-12-10-public-prep via PR #944.
+Choices:
+- Each hop is checked by hand rather than through ureq's config.
+- Hostnames are resolved before the check.
+- The 1 GiB margin uses the existing `disk_free`.
+- No version bumps.
+Files: crates/zyme-io/src/pull.rs, crates/zyme-files/src/{pull,browser}.rs, apps/files.md
+
+## [530] #926 — Impress: limits on what a peer can send before it says hello (2026-12-10)
+What: an unseated peer's first frame must be a hello of at most 4 KiB with no pictures. A seated player may send one picture of up to 32 MiB. The host keeps at most 24 open connections and drops an unseated one after 5 s. Picture buffers grow as bytes arrive, and a player saves each round's results once.
+Where: burn/2026-12-10-public-prep via PR #943.
+Choices:
+- The limits are a `wire::Limits` passed to `read`.
+- A held connection that sends anything more is closed.
+- Frames from a connection that's already closed are ignored.
+- A host can still invent new round numbers (noted in apps/impress.md).
+Files: crates/zyme-impress/src/{wire,host,join,game,tests}.rs, apps/impress.md
+
+## [526] #922 — Workspace: the records ship publicly; §4.10 kept private (2026-12-10)
+What: CONTEXT.md §4.10 now reads only "Kept privately by the author"; its text moved to the author's private ledger. The first link to the private zymeDraw or zymeGallery repo in each piece file carries a note, and the ruling is in decisions-log.md.
+Where: burn/2026-12-10-public-prep via PR #942.
+Choices:
+- The note reads "(the author's earlier JavaScript version; private)".
+- Mentions without a link stay unmarked.
+Files: CONTEXT.md, decisions-log.md, components.md, apps/{gallery,z,promise,deck}.md, core/app-feel.md
+
 ## [519] #914 — Icons: one thin desktop set in both looks, and Print's icon (2026-12-09)
 What: the desktop draws one thin set in both looks: each Plain drawing at twice the coordinates on a 48 viewBox, stroke 2. That covers the folder, Files, the Trash, Trash full and every app pin. Cut B is removed. Print gets its own icon (draft A, from #913) at both weights. The crate template inherits workspace lints (a follow-up to [497]).
 Where: burn/2026-12-09-public-and-grids via PR #940.

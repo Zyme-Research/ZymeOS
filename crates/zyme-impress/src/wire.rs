@@ -38,11 +38,33 @@ pub type Blob = Arc<[u8]>;
 /// reused while the host runs.
 pub type PlayerId = u32;
 
-/// The most a head may be, and a picture: a frame claiming more is refused
-/// before anything is allocated, so a stray connection can't eat memory.
-const MAX_HEAD: u32 = 1 << 20;
-const MAX_BLOB: u32 = 256 << 20;
-const MAX_BLOBS: u32 = 16;
+/// The most a frame may carry: its head, how many pictures, and each
+/// picture. A frame claiming more is refused at the length that claims it,
+/// and a buffer grows as its bytes arrive rather than at the size claimed,
+/// so a stray connection can't eat memory ([530]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub head: u32,
+    pub blobs: u32,
+    pub blob: u32,
+}
+
+impl Limits {
+    /// A connection's first frame, before it is seated: a [`ToHost::Hello`]
+    /// with a small head and no pictures. A name is 24 characters at most
+    /// once seated (`rules::MAX_NAME`); 4 KiB leaves room for any spelling.
+    pub const HELLO: Limits = Limits { head: 4 << 10, blobs: 0, blob: 0 };
+
+    /// From a seated player: one picture at most, a hand-in. The largest is
+    /// a 2000 × 2000 canvas flattened to an RGBA PNG, 16 MB of pixels before
+    /// compression; 32 MiB keeps room to spare.
+    pub const FROM_PLAYER: Limits = Limits { head: 64 << 10, blobs: 1, blob: 32 << 20 };
+
+    /// From the host: a deal's five pictures, read as they are from the
+    /// input folder (a scan can be large), or the results' one per seat
+    /// (`rules::MAX_PLAYERS`, 12).
+    pub const FROM_HOST: Limits = Limits { head: 1 << 20, blobs: 16, blob: 256 << 20 };
+}
 
 /// One message: its head and the pictures it carries.
 #[derive(Debug, Clone, PartialEq)]
@@ -403,23 +425,31 @@ pub fn write<T: Serialize>(to: &mut impl Write, frame: &Frame<T>) -> io::Result<
     to.flush()
 }
 
-/// Reads one frame. A frame larger than the limits, or a head that isn't
-/// the message expected, is an `InvalidData` error: the connection is then
-/// dropped, as a machine that went away is.
-pub fn read<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<Frame<T>> {
-    let head_len = read_len(from, MAX_HEAD)?;
-    let mut head = vec![0; head_len];
-    from.read_exact(&mut head)?;
+/// Reads one frame within `limits`. A frame larger than the limits, or a
+/// head that isn't the message expected, is an `InvalidData` error: the
+/// connection is then dropped, as a machine that went away is.
+pub fn read<T: DeserializeOwned>(from: &mut impl Read, limits: Limits) -> io::Result<Frame<T>> {
+    let head_len = read_len(from, limits.head)?;
+    let head = read_bytes(from, head_len)?;
     let head = serde_json::from_slice(&head).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let count = read_len(from, MAX_BLOBS)?;
+    let count = read_len(from, limits.blobs)?;
     let mut blobs = Vec::with_capacity(count);
     for _ in 0..count {
-        let len = read_len(from, MAX_BLOB)?;
-        let mut blob = vec![0; len];
-        from.read_exact(&mut blob)?;
-        blobs.push(Blob::from(blob));
+        let len = read_len(from, limits.blob)?;
+        blobs.push(Blob::from(read_bytes(from, len)?));
     }
     Ok(Frame { head, blobs })
+}
+
+/// Reads exactly `len` bytes into a buffer that grows as they arrive, so a
+/// length claimed and never sent allocates nothing.
+fn read_bytes(from: &mut impl Read, len: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    from.take(len as u64).read_to_end(&mut bytes)?;
+    if bytes.len() < len {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "a frame ended early"));
+    }
+    Ok(bytes)
 }
 
 fn length(len: usize) -> io::Result<u32> {
@@ -451,7 +481,7 @@ mod tests {
         let mut bytes = Vec::new();
         write(&mut bytes, &frame).expect("write");
         assert_eq!(&bytes[..4], &(br#"{"kind":"done","round":3}"#.len() as u32).to_be_bytes());
-        let back: Frame<ToHost> = read(&mut bytes.as_slice()).expect("read");
+        let back: Frame<ToHost> = read(&mut bytes.as_slice(), Limits::FROM_PLAYER).expect("read");
         assert_eq!(back, frame);
         assert!(is_png(&back.blobs[0]));
     }
@@ -472,7 +502,7 @@ mod tests {
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
             assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""toolset":"{}""#, toolset.id())));
-            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice(), Limits::FROM_HOST).expect("read").head, head);
             assert_eq!(Toolset::from_id(toolset.id()), Some(toolset));
         }
         assert_eq!(Toolset::default(), Toolset::Full);
@@ -495,7 +525,7 @@ mod tests {
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
             assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""keep":"{}""#, keep.id())));
-            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice(), Limits::FROM_HOST).expect("read").head, head);
             assert_eq!(Keep::from_id(keep.id()), Some(keep));
         }
         assert_eq!(Keep::default(), Keep::Winner);
@@ -518,7 +548,7 @@ mod tests {
             let mut bytes = Vec::new();
             write(&mut bytes, &Frame::bare(head.clone())).expect("write");
             assert!(String::from_utf8_lossy(&bytes).contains(&format!(r#""canvas":"{}""#, canvas.id())));
-            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice()).expect("read").head, head);
+            assert_eq!(read::<ToPlayer>(&mut bytes.as_slice(), Limits::FROM_HOST).expect("read").head, head);
             assert_eq!(Shape::from_id(canvas.id()), Some(canvas));
         }
         assert_eq!(Shape::default(), Shape::Landscape);
@@ -530,8 +560,65 @@ mod tests {
 
     #[test]
     fn an_oversized_frame_is_refused_before_it_is_read() {
-        let bytes = (MAX_HEAD + 1).to_be_bytes();
-        let err = read::<ToHost>(&mut bytes.as_slice()).expect_err("too big");
+        let bytes = (Limits::FROM_HOST.head + 1).to_be_bytes();
+        let err = read::<ToHost>(&mut bytes.as_slice(), Limits::FROM_HOST).expect_err("too big");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    fn hello() -> ToHost {
+        ToHost::Hello { name: "ann".to_owned(), version: VERSION }
+    }
+
+    /// Before it is seated a connection may say hello and nothing more: a
+    /// hello carrying a picture, or a large head, is refused ([530]).
+    #[test]
+    fn an_unseated_connection_may_send_only_a_small_hello() {
+        let mut bytes = Vec::new();
+        write(&mut bytes, &Frame::bare(hello())).expect("write");
+        assert_eq!(read::<ToHost>(&mut bytes.as_slice(), Limits::HELLO).expect("read").head, hello());
+
+        let mut bytes = Vec::new();
+        write(&mut bytes, &Frame::with(hello(), vec![Blob::from(&b"\x89PNG\r\n\x1a\n"[..])])).expect("write");
+        let err = read::<ToHost>(&mut bytes.as_slice(), Limits::HELLO).expect_err("a picture");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let long = ToHost::Hello { name: "x".repeat(8 << 10), version: VERSION };
+        let mut bytes = Vec::new();
+        write(&mut bytes, &Frame::bare(long)).expect("write");
+        let err = read::<ToHost>(&mut bytes.as_slice(), Limits::HELLO).expect_err("a large head");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// A seated player sends one picture at most, of 32 MiB at most.
+    #[test]
+    fn a_player_sends_one_picture_within_the_cap() {
+        let png = Blob::from(&b"\x89PNG\r\n\x1a\n"[..]);
+        let mut bytes = Vec::new();
+        write(&mut bytes, &Frame::with(ToHost::Done { round: 1 }, vec![png.clone(), png])).expect("write");
+        let err = read::<ToHost>(&mut bytes.as_slice(), Limits::FROM_PLAYER).expect_err("two pictures");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2u32.to_be_bytes());
+        bytes.extend_from_slice(b"{}");
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend_from_slice(&(Limits::FROM_PLAYER.blob + 1).to_be_bytes());
+        let err = read::<serde_json::Value>(&mut bytes.as_slice(), Limits::FROM_PLAYER).expect_err("too large");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// A picture claiming the most a host may send, then sending a few
+    /// bytes, allocates only what came: the read ends early, not out of
+    /// memory.
+    #[test]
+    fn a_picture_claimed_and_not_sent_allocates_nothing() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2u32.to_be_bytes());
+        bytes.extend_from_slice(b"{}");
+        bytes.extend_from_slice(&16u32.to_be_bytes());
+        bytes.extend_from_slice(&Limits::FROM_HOST.blob.to_be_bytes());
+        bytes.extend_from_slice(b"only this");
+        let err = read::<serde_json::Value>(&mut bytes.as_slice(), Limits::FROM_HOST).expect_err("short");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 }
