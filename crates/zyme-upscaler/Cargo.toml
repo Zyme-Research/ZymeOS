@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # ONNX Runtime, the one engine ([415]; alone since [459]): the suite's
 # shared way onto it, the library found and the session set up, and the

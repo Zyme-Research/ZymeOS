@@ -949,6 +949,47 @@ fn scrolling_the_grid_makes_rows_where_it_goes() {
     assert!(pane.active().rows.row_count() < 600, "only a few screens' worth ({})", pane.active().rows.row_count());
 }
 
+/// SIZE picks the column count as it always has, and the cells stretch to
+/// share the pane: at every size and width a line of the grid ends at the
+/// pane's right edge, less its margin, not short of it ([524]). The pickers
+/// draw the same pane, so this holds for them too.
+#[test]
+fn a_line_of_the_grid_fills_the_pane_at_every_size() {
+    i_slint_backend_testing::init_no_event_loop();
+    scratch_cache();
+    let files: Vec<String> = (0..60).map(|n| format!("{n:02}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let scratch = Scratch::new("fill-width", &files, &[]);
+    let mut browser = browser_at(&scratch.0, Vec::new());
+    browser.set_layout(true);
+    let ui = Window::new(browser);
+    for size in [64.0, 120.0, 300.0, 512.0] {
+        ui.app.set_size(size);
+        ui.app.invoke_size_changed(size);
+        for width in [760.0, 980.0, 1333.0, 1800.0] {
+            ui.app.window().set_size(LogicalSize::new(width, 900.0));
+            ui.ctx.with(|_| ());
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+            let grid = ElementHandle::find_by_element_id(&ui.app, "Pane::grid").next().expect("the grid");
+            let (at, wide) = (grid.absolute_position(), grid.size().width);
+            let cells: Vec<_> =
+                files.iter().filter_map(|name| ElementHandle::find_by_accessible_label(&ui.app, name).next()).collect();
+            let top = cells.iter().map(|cell| cell.absolute_position().y).fold(f32::INFINITY, f32::min);
+            let line: Vec<_> = cells.iter().filter(|cell| cell.absolute_position().y == top).collect();
+            // The column count the slider's own cell width gave before.
+            let columns = ((wide - 16.0) / (size + 12.0)).floor().max(1.0) as usize;
+            assert_eq!(line.len(), columns, "columns at size {size}, {width} wide");
+            let edge = line.iter().map(|cell| cell.absolute_position().x + cell.size().width).fold(0.0, f32::max);
+            let right = at.x + wide - 12.0;
+            assert!(
+                (edge - right).abs() < 0.5,
+                "size {size}, {width} wide: the line ends at {edge}, the pane at {right}"
+            );
+            assert!(line.iter().all(|cell| cell.size().width >= size + 7.5), "no cell under the slider's size");
+        }
+    }
+}
+
 #[test]
 fn the_slider_at_its_end_is_one_column_as_wide_as_the_pane() {
     i_slint_backend_testing::init_no_event_loop();
@@ -2014,6 +2055,17 @@ fn outside_your_own_folders_the_inspector_shows_plain_details() {
     ui.ctx.act(|b| b.go(home.clone()));
     ui.click("c.png");
     assert!(ui.app.get_info_media());
+    // Home is outside ~/Zyme: its tags are shown, but none can be added or
+    // taken off, since the sidebar would never list them.
+    assert!(!ui.app.get_info_tagging(), "no tag field outside ~/Zyme");
+    let mut kept = zyme_filing::tags::FolderTags::default();
+    kept.add("c.png", "old");
+    kept.save(&home).expect("kept");
+    ui.click("c.png");
+    assert_eq!(ui.app.get_info_tags().iter().map(|tag| tag.name.to_string()).collect::<Vec<_>>(), ["old"]);
+    ui.app.invoke_add_tag("new".into());
+    ui.app.invoke_remove_tag("old".into());
+    assert_eq!(zyme_filing::tags::FolderTags::load(&home).expect("tags").of("c.png"), ["old"], "left as it was");
 }
 
 #[test]
@@ -3645,9 +3697,9 @@ fn tags_are_made_renamed_merged_deleted_and_dropped_on_from_tags() {
     ui.ctx.with(|panes| _ = panes.drop_onto(0, "tag", 1, vec![one.join("notes.txt"), one.join("a.png")], Paste::Move));
     assert_eq!(tags_of(&one, "a.png"), ["portrait", "sky"]);
     assert!(tags_of(&one, "notes.txt").is_empty());
-    assert_eq!(error(&ui), "1 not tagged: only pictures in your own folders take tags");
+    assert_eq!(error(&ui), "1 not tagged: only pictures in ~/Zyme take tags");
     ui.ctx.with(|panes| _ = panes.drop_onto(0, "tag", 1, vec![one.join("notes.txt")], Paste::Move));
-    assert_eq!(error(&ui), "only pictures in your own folders take tags");
+    assert_eq!(error(&ui), "only pictures in ~/Zyme take tags");
 
     // Rename, in a tag's menu: every folder, in each picture's own place;
     // its key follows.

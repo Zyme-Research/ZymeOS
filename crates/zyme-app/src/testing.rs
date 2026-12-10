@@ -351,7 +351,7 @@ mod tests {
     use i_slint_core::item_tree::ItemRc;
     use i_slint_core::items::{ComplexText, SimpleText};
     use i_slint_core::window::WindowInner;
-    use slint::ComponentHandle;
+    use slint::{Brush, ComponentHandle};
 
     use slint::LogicalSize;
 
@@ -448,6 +448,7 @@ mod tests {
             in property <string> state <=> root.rail-state;
             in property <string> place <=> root.rail-place;
             in property <SaveState> save <=> root.rail-save;
+            in property <string> hint <=> root.rail-hint;
             // Whether the window's `CustomTheme` draws the frame and a button
             // from pictures ([479]), and the button's width there.
             out property <bool> framed-by-picture: CustomTheme.shown(CustomTheme.frame);
@@ -743,6 +744,28 @@ mod tests {
         assert_eq!(dots(&app), 0, "no document, no dot");
         assert_fits_at_minimum(&app);
 
+        // A hint ([488]) takes the state's place, in ink; the place, its
+        // width and the dot stay.
+        app.set_save(SaveState::Unsaved);
+        let muted = colour_of(&app, "MOVE · 1240 × 1680");
+        let place_width = width_of(&app, "UNSAVED");
+        app.set_hint("Blur — B".into());
+        let shown = texts(&app);
+        assert_eq!(
+            shown.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(),
+            ["BLUR — B", "UNSAVED"],
+            "the hint in place of the state"
+        );
+        assert_ne!(colour_of(&app, "BLUR — B"), muted, "in ink, not muted");
+        assert_eq!(colour_of(&app, "UNSAVED"), muted, "the place stays muted");
+        assert_eq!(dots(&app), 1);
+        app.set_hint("A hint far longer than the rail has room for, which elides and never pushes".repeat(4).into());
+        assert_eq!(width_of(&app, "UNSAVED"), place_width, "a long hint never pushes the place");
+        app.set_hint("".into());
+        assert_eq!(texts(&app)[0].0, "MOVE · 1240 × 1680", "off it, the state comes back");
+        assert_eq!(colour_of(&app, "MOVE · 1240 × 1680"), muted);
+        app.set_save(SaveState::None);
+
         app.window().set_fullscreen(true);
         app.window().set_size(LogicalSize::new(400.0, 300.0));
         assert_eq!(texts(&app), [], "full screen: no rail");
@@ -768,6 +791,35 @@ mod tests {
             ControlFlow::<()>::Continue(())
         });
         found
+    }
+
+    /// The text item showing `shown`, with what to read from it.
+    fn text_item<T>(app: &Railed, shown: &str, read: impl Fn(&ItemRc) -> T) -> T {
+        let root = ItemRc::new_root(WindowInner::from_pub(app.window()).component());
+        let found = root.visit_descendants(|item| {
+            let text = match item.downcast::<ComplexText>() {
+                Some(text) => Some(text.as_pin_ref().text()),
+                None => item.downcast::<SimpleText>().map(|text| text.as_pin_ref().text()),
+            };
+            match text {
+                Some(text) if text.as_str() == shown => ControlFlow::Break(read(item)),
+                _ => ControlFlow::Continue(()),
+            }
+        });
+        found.unwrap_or_else(|| panic!("{shown:?} shows"))
+    }
+
+    /// The colour the rail draws `shown` in.
+    fn colour_of(app: &Railed, shown: &str) -> Brush {
+        text_item(app, shown, |item| match item.downcast::<ComplexText>() {
+            Some(text) => text.as_pin_ref().color(),
+            None => item.downcast::<SimpleText>().map(|text| text.as_pin_ref().color()).unwrap_or_default(),
+        })
+    }
+
+    /// How wide the rail lays `shown` out.
+    fn width_of(app: &Railed, shown: &str) -> f32 {
+        text_item(app, shown, |item| item.geometry().size.width)
     }
 
     /// How many 5px save dots the rail draws.

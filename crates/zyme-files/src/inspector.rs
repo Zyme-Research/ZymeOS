@@ -271,6 +271,13 @@ impl Inspector {
         is_picture(entry) && self.own(pane, &entry.path)
     }
 
+    /// Whether `entry`, in `pane`, can be given a tag: a picture in
+    /// `~/Zyme`'s tree, where the sidebar shows the tag. A picture in another
+    /// folder of your own shows the tags it has, but takes no more.
+    pub fn can_tag(&self, pane: &Browser, entry: &Entry) -> bool {
+        self.taggable(pane, entry) && self.tagged.borrow().takes_tags(folder_of(&entry.path))
+    }
+
     /// The selected pictures in your own folders, in the listing's order.
     fn selected_pictures<'a>(&self, pane: &'a Browser) -> Vec<&'a Entry> {
         pane.entries.iter().filter(|entry| pane.selection.contains(&entry.path) && self.taggable(pane, entry)).collect()
@@ -362,7 +369,12 @@ impl Inspector {
     /// The selected pictures' names, by the folder each is in. A name that
     /// isn't UTF-8 can't be tagged, and is said.
     fn selected_folders(&self, pane: &mut Browser) -> BTreeMap<PathBuf, Vec<String>> {
-        let selected: Vec<PathBuf> = self.selected_pictures(pane).iter().map(|entry| entry.path.clone()).collect();
+        let selected: Vec<PathBuf> = self
+            .selected_pictures(pane)
+            .iter()
+            .filter(|entry| self.can_tag(pane, entry))
+            .map(|entry| entry.path.clone())
+            .collect();
         names_by_folder(selected.iter().map(PathBuf::as_path), pane)
     }
 
@@ -576,6 +588,8 @@ impl Inspector {
         app.set_info_modified(modified.into());
         app.set_info_count(info_count.into());
         app.set_info_media(media);
+        // The tag field and the tag keys only where the sidebar shows the result.
+        app.set_info_tagging(media && selected_pictures.iter().all(|entry| self.can_tag(pane, entry)));
         let tags = if media { self.selection_tags(&selected_pictures) } else { Vec::new() };
         app.set_info_tags(ModelRc::from(Rc::new(VecModel::from(tags))));
         // In a tag view, one thing's own folder, and the way there.

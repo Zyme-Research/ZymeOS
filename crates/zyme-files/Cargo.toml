@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # On Slint's Qt backend (zyme_app::init, as every app), for native drag and
 # drop: between its windows, to and from other programs, onto the desktop.

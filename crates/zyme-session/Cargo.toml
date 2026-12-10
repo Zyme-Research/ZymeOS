@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # Where ~/Zyme is, made at login so Files and the apps find it.
 zyme-io.workspace = true

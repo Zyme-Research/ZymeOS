@@ -9,6 +9,9 @@ authors.workspace = true
 # Two crates in one, as zyme-files is: the library (the store and the
 # Wayfire generator), which zyme-session links with no UI toolkit, and the
 # Settings app, behind the default `app` feature.
+[lints]
+workspace = true
+
 [dependencies]
 # The store, <config>/zyme/settings.json, and where <config> is on each
 # platform; written whole and renamed in, as io.json is.

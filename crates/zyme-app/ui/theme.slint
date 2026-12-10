@@ -456,10 +456,13 @@ export enum SaveState { none, unsaved, saved }
 // under the app, one sunken channel from the app's left edge to just before
 // the grip, holding the state text on the left (after the save dot, where
 // the app has a document) and the place text on the right, both 9px mono
-// caps in muted. The grip at the right end is a picture: three dots in a
+// caps in muted. While the pointer is on something with a hint ([488]), the
+// hint takes the state text's place, in ink: ink marks what is live, muted
+// what is at rest. The dot and the place text stay. The grip at the right end is a picture: three dots in a
 // corner triangle. Resizing stays the invisible margins' job.
 component StatusRail inherits Rectangle {
     in property <string> state-text;
+    in property <string> hint-text;
     in property <string> place-text;
     in property <SaveState> save;
     // How far in the app starts from the window's left edge: the frame's
@@ -504,8 +507,8 @@ component StatusRail inherits Rectangle {
                 }
             }
             Text {
-                text: root.state-text.to-uppercase();
-                color: Theme.muted;
+                text: (root.hint-text != "" ? root.hint-text : root.state-text).to-uppercase();
+                color: root.hint-text != "" ? Theme.ink : Theme.muted;
                 font-family: Theme.mono;
                 font-size: TitleBar.rail-text;
                 letter-spacing: 0.08 * TitleBar.rail-text;
@@ -663,7 +666,7 @@ component TitleBarRow inherits Rectangle {
 // 20px `TitleBarRow` over the app, a 1px border round it. Tight bevel's is
 // the frame round the app: the 22px `TitleBarRow` on top, 3px of metal left
 // and right, the 18px status rail below ([337]: `rail-state`,
-// `rail-place`, `rail-save`), a 3px outer corner. Both have a resize margin
+// `rail-place`, `rail-save`; [488]: `rail-hint`), a 3px outer corner. Both have a resize margin
 // inside each edge. Maximised the border, or the frame, goes (Tight bevel
 // keeps the bar and the rail); full screen all of it goes. Off, none of it
 // is there and the app fills the window as it always did. The app's own
@@ -732,6 +735,10 @@ export component AppWindow inherits Window {
     in property <string> rail-state;
     in property <string> rail-place;
     in property <SaveState> rail-save: SaveState.none;
+    // The hint for what the pointer is on ([488]): while it isn't empty,
+    // the rail shows it in place of the state, in ink. An app with hover
+    // names (Z's, Promise's) binds it to the one its floating label shows.
+    in property <string> rail-hint;
     // On winit (the fallback where Qt can't start) Slint resizes a
     // frameless window from this margin itself; Qt ignores it.
     resize-border-width: root.framed ? TitleBar.margin : 0;
@@ -881,6 +888,7 @@ export component AppWindow inherits Window {
         // maximised as the bar is.
         if root.drawn && Theme.bevel: StatusRail {
             state-text: root.rail-state;
+            hint-text: root.rail-hint;
             place-text: root.rail-place;
             save: root.rail-save;
             inset: root.frame-width;

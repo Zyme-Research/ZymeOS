@@ -6,12 +6,17 @@
 //! Zyme's logo is `ui/icons/logo.svg` ([352], `ZIcon { name: "logo" }`, the
 //! shell's start key; the corner mark draws the same path).
 //!
+//! These are the small set. The desktop draws a thin set ([519],
+//! `ui/icons/desktop/`, `ZDesktopIcon`): the same drawings at twice the
+//! coordinates with the same 2px stroke, a twin of every app icon here
+//! beside the folder and the Trash.
+//!
 //! An app names its icon in its `.desktop` file (`X-Zyme-Icon=z`, beside
 //! `X-Zyme-Glyph`). The shell draws the icon where [`is_app`] knows the
 //! name, and the glyph otherwise.
 
 /// The app icons, by name: an SVG's base name in `ui/icons/apps/`.
-pub const APPS: [&str; 21] = [
+pub const APPS: [&str; 22] = [
     "z",
     "files",
     "brushes",
@@ -33,6 +38,7 @@ pub const APPS: [&str; 21] = [
     "lite",
     "upscaler",
     "installer",
+    "print",
 ];
 
 /// The canvas tools' icons, with the key that picks each on Z's and
@@ -134,40 +140,37 @@ mod tests {
         assert!(!is_app("logo"), "not an app's icon");
     }
 
-    /// Original's desktop icons ([512], cut B): 2px round outlines on a
-    /// 48-unit viewbox, the Paper board's paths, each written out as a mask
-    /// beside Tight bevel's, and `ZDesktopIcon` picking the set by the look.
+    /// The desktop set ([519]): the folder, the Trash empty and full, and a
+    /// thin twin of every small app icon, so an app added later needs both
+    /// weights. Each is its small drawing on a 48-unit viewbox, as many
+    /// paths, every stroke still 2 units (half as heavy) with round ends
+    /// and joins, written out as a mask, and drawn by `ZDesktopIcon` in
+    /// both looks alike.
     #[test]
-    fn the_original_desktop_icons_are_cut_b() {
-        let cut_b = [
-            ("folder", &["M6 12a2 2 0 0 1 2-2H18L22 14H40a2 2 0 0 1 2 2V36a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2Z"][..]),
-            ("trash", &["M8 14H40", "M19 14V9H29V14", "M12 14L14 40H34L36 14", "M20 22V32M28 22V32"][..]),
-            (
-                "trash-full",
-                &["M9 15L39 9", "M19 13L18 8L27 6L28 11", "M12 18L14 40H34L36 18", "M20 24V33M28 24V33"][..],
-            ),
-        ];
-        let names: Vec<&str> = cut_b.iter().map(|&(name, _)| name).collect();
-        assert_eq!(svgs("desktop/original"), names, "the three, and nothing else");
-        assert_eq!(svgs("desktop"), names, "the same names as Tight bevel's");
-        for (name, paths) in cut_b {
-            let svg = fs::read_to_string(ui().join(format!("icons/desktop/original/{name}.svg"))).expect("svg reads");
-            let mask = fs::read_to_string(ui().join(format!("icons/desktop/original/cut/{name}.svg"))).expect("mask");
+    fn every_app_icon_has_a_desktop_twin() {
+        let mut names: Vec<String> = APPS.iter().map(|&name| name.to_owned()).collect();
+        names.extend(["folder", "trash", "trash-full"].map(str::to_owned));
+        names.sort();
+        assert_eq!(svgs("desktop"), names, "a twin of each app icon, the folder and the Trashes, nothing else");
+        let slint = fs::read_to_string(ui().join("icons.slint")).expect("icons.slint reads");
+        for name in &names {
+            let svg = fs::read_to_string(ui().join(format!("icons/desktop/{name}.svg"))).expect("svg reads");
+            let mask = fs::read_to_string(ui().join(format!("icons/desktop/cut/{name}.svg"))).expect("its mask");
             assert!(svg.contains(r#"viewBox="0 0 48 48""#) && mask.contains(r#"viewBox="0 0 48 48""#), "{name}");
-            assert_eq!(svg.matches("<path").count(), paths.len(), "{name}: only the board's paths");
-            for d in paths {
-                let drawn = format!(
-                    r#"d="{d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round""#
+            for path in svg.split("<path").skip(1) {
+                assert!(
+                    !path.contains("stroke=")
+                        || path.contains(r#"stroke-width="2" stroke-linecap="round" stroke-linejoin="round""#),
+                    "{name}: 2px strokes, round"
                 );
-                assert!(svg.contains(&drawn), "{name}: {d}, 2px, round, no fill");
+                let d = path.split("d=\"").nth(1).and_then(|rest| rest.split('"').next()).expect("a d");
                 assert!(mask.contains(&format!(r#"d="{d}""#)), "{name}'s mask: {d}");
             }
+            assert!(slint.contains(&format!(r#"@image-url("icons/desktop/cut/{name}.svg")"#)), "{name} is drawn");
+            if let Ok(small) = fs::read_to_string(ui().join(format!("icons/apps/{name}.svg"))) {
+                assert_eq!(svg.matches("<path").count(), small.matches("<path").count(), "{name}: the same drawing");
+            }
         }
-        let slint = fs::read_to_string(ui().join("icons.slint")).expect("icons.slint reads");
-        assert!(
-            slint.contains("if Theme.bevel: ZDesktopPlainIcon")
-                && slint.contains("if !Theme.bevel: ZDesktopOriginalIcon")
-        );
-        assert!(slint.contains(r#"@image-url("icons/desktop/original/cut/trash-full.svg")"#));
+        assert!(!slint.contains("Theme.bevel: ZDesktop"), "one set for both looks");
     }
 }

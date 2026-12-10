@@ -8,6 +8,9 @@ authors.workspace = true
 
 # No UI toolkit and no network: the desktop, Look, Viz and Z link this, never
 # the Files app.
+[lints]
+workspace = true
+
 [dependencies]
 # Places (home, the trash's folder) and the shared clipboard's file, on every
 # platform.

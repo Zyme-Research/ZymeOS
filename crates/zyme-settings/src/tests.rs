@@ -394,13 +394,13 @@ mod network {
 GENERAL.TYPE:ethernet
 GENERAL.STATE:100 (connected)
 GENERAL.CONNECTION:office-ethernet
-IP4.ADDRESS[1]:192.168.1.179/24
+IP4.ADDRESS[1]:192.0.2.10/24
 
 GENERAL.DEVICE:tailscale0
 GENERAL.TYPE:tun
 GENERAL.STATE:100 (connected (externally))
 GENERAL.CONNECTION:tailscale0
-IP4.ADDRESS[1]:100.122.43.62/32
+IP4.ADDRESS[1]:100.64.0.7/32
 
 GENERAL.DEVICE:wlp3s0
 GENERAL.TYPE:wifi
@@ -445,7 +445,7 @@ IP4.ADDRESS[1]:172.17.0.1/16
         let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["enp34s0", "wlp3s0"], "no tunnels, bridges or loopback");
         assert!(devices[0].connected() && !devices[0].wifi);
-        assert_eq!(devices[0].address, "192.168.1.179", "without its prefix length");
+        assert_eq!(devices[0].address, "192.0.2.10", "without its prefix length");
         assert_eq!(devices[0].connection, "office-ethernet");
         assert_eq!(devices[0].state_words(), "Connected");
         assert!(devices[1].wifi && !devices[1].connected());
@@ -586,7 +586,7 @@ esac
         fake.run(&mut page, job);
         assert_eq!(page.status, "");
         let devices = page.devices();
-        assert_eq!((devices[0].kind.as_str(), devices[0].address.as_str()), ("WIRED", "192.168.1.179"));
+        assert_eq!((devices[0].kind.as_str(), devices[0].address.as_str()), ("WIRED", "192.0.2.10"));
         assert!(page.snapshot.radio);
         let rows = page.networks();
         assert_eq!(rows[0].ssid, "Home:Net");
@@ -702,7 +702,7 @@ esac
         fake.run(&mut page.borrow_mut(), job);
         show(&app, &page.borrow());
         assert_eq!(app.get_network_status(), "");
-        assert_eq!(app.get_network_devices().row_data(0).map(|d| d.address), Some("192.168.1.179".into()));
+        assert_eq!(app.get_network_devices().row_data(0).map(|d| d.address), Some("192.0.2.10".into()));
         assert!(app.get_wifi_present() && app.get_wifi_on());
         assert_eq!(app.get_networks().row_count(), 5);
         page.borrow_mut().snapshot.networks[0].connected = false;

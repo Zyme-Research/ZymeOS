@@ -8,6 +8,9 @@ authors.workspace = true
 
 # Read straight from disk: no daemon, no UI toolkit, no image decoding, no
 # network. Apps link only this.
+[lints]
+workspace = true
+
 [dependencies]
 # The config file, <config>/zyme/io.json, and where <config> is on each platform.
 serde.workspace = true

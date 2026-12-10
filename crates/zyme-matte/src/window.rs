@@ -556,4 +556,48 @@ mod tests {
         zyme_app::testing::assert_fits_at_minimum(&app);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// At each window width the tiles stretch so a line fills the grid: the
+    /// last tile's right edge is the grid's, less the 12px gap, and the
+    /// column count is the one the 196px tile gave before the stretch
+    /// ([524]).
+    fn assert_lines_fill_the_grid(app: &App) {
+        use i_slint_backend_testing::ElementHandle;
+        use slint::LogicalSize;
+        for width in [720.0, 913.0, 1180.0, 1600.0] {
+            app.window().set_size(LogicalSize::new(width, 800.0));
+            let grid = ElementHandle::find_by_element_id(app, "App::grid").next().expect("the grid");
+            let room = grid.size().width - 16.0;
+            let right = grid.absolute_position().x + grid.size().width - 12.0;
+            let cells: Vec<_> = ElementHandle::find_by_element_id(app, "App::cell").collect();
+            let top = cells.iter().map(|cell| cell.absolute_position().y).fold(f32::INFINITY, f32::min);
+            let line: Vec<_> = cells.iter().filter(|cell| cell.absolute_position().y == top).collect();
+            assert_eq!(line.len(), (room / 196.0).floor().max(1.0) as usize, "columns as before at {width}");
+            let edge = line.iter().map(|cell| cell.absolute_position().x + cell.size().width).fold(0.0, f32::max);
+            assert!((edge - right).abs() < 0.5, "the line ends at {edge}, the grid at {right}, {width} wide");
+            assert!(line.iter().all(|cell| cell.size().width >= 184.0), "no tile under its size at {width}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_tiles_fills_the_grid_at_every_width() {
+        i_slint_backend_testing::init_no_event_loop();
+        let app = App::new().expect("window");
+        let (jobs, _queue) = mpsc::channel();
+        let (looks, _looking) = mpsc::channel();
+        let tiles = Rc::new(VecModel::<Tile>::default());
+        app.set_tiles(ModelRc::from(Rc::clone(&tiles)));
+        let mut w = Window { review: Review::new(None), looks, jobs, tiles, shown: Vec::new() };
+        let dir = std::env::temp_dir().join(format!("zyme-matte-fill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let picture = RgbaImage::from_pixel(40, 30, image::Rgba([200, 20, 20, 255]));
+        let paths: Vec<_> = (0..12).map(|index| dir.join(format!("{index}.png"))).collect();
+        for path in &paths {
+            picture.save(path).expect("a picture");
+        }
+        w.review.add(&paths);
+        show(&app, &mut w);
+        assert_lines_fill_the_grid(&app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

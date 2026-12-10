@@ -9,6 +9,9 @@ authors.workspace = true
 # The round (`zyme_impress`, src/lib.rs) is a library with no window: its
 # rules, its wire and its finding of rounds use only std's TCP and UDP and
 # these. No async runtime, no mDNS crate: a round is a handful of machines.
+[lints]
+workspace = true
+
 [dependencies]
 # The messages' heads are JSON (`wire`); the pictures ride beside them as bytes.
 serde.workspace = true

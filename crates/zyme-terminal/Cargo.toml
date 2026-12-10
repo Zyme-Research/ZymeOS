@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # The emulation: escape codes, the grid, the history, the PTY and the thread
 # that reads it (Alacritty's core as a library, Apache-2.0). Without serde,

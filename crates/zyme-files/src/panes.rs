@@ -847,7 +847,7 @@ impl Panes {
         let source = &self.panes[self.active];
         let pictures: Vec<PathBuf> = entries
             .iter()
-            .filter(|entry| self.inspector.taggable(source, entry))
+            .filter(|entry| self.inspector.can_tag(source, entry))
             .map(|entry| entry.path.clone())
             .collect();
         let refused = paths.len() - pictures.len();
@@ -865,7 +865,7 @@ impl Panes {
         }
         if refused > 0 {
             let what = if pictures.is_empty() { String::new() } else { format!("{refused} not tagged: ") };
-            pane.error = format!("{what}only pictures in your own folders take tags");
+            pane.error = format!("{what}only pictures in ~/Zyme take tags");
         }
     }
 
@@ -903,7 +903,7 @@ impl Panes {
         let from = &self.panes[from];
         let pictures: Vec<PathBuf> = paths
             .into_iter()
-            .filter(|path| from.entry(path).is_some_and(|entry| self.inspector.taggable(from, entry)))
+            .filter(|path| from.entry(path).is_some_and(|entry| self.inspector.can_tag(from, entry)))
             .collect();
         let active = &mut self.panes[self.active];
         let Some((toggle, changed)) = self.inspector.toggle_tag(active, &pictures, &tag) else { return };

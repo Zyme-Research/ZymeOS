@@ -6,6 +6,9 @@ Fails when
   - the top WORKLOG.md entry doesn't mention that #N,
   - any version in components.md differs from its crate's Cargo.toml
     (or its build/meta package's DEBIAN/control).
+On a PR from a fork (PR_FORK=true) the first two checks only warn: an outside
+contributor shouldn't have to know the repository's records. The components.md
+version check fails for everyone.
 Warns, without failing, when the PR adds more than 1500 lines and its issue is
 labelled `small`: an issue that size was probably mislabelled.
 
@@ -15,7 +18,8 @@ its WORKLOG entry is written on that branch after its wave lands. The one PR
 from the burn branch into master carries both records and is checked in full.
 
 In CI (.github/workflows/guard.yml) the PR comes from the environment:
-PR_BODY, PR_ADDITIONS, PR_BASE (the branch it merges into), and GH_TOKEN for
+PR_BODY, PR_ADDITIONS, PR_BASE (the branch it merges into), PR_FORK ("true" when
+its head repository is a fork), and GH_TOKEN for
 reading the issue's labels with `gh`.
 Locally: `python3 .github/guard.py --body-file BODY.md [--worklog FILE]`;
 with neither a body file nor PR_BODY, only components.md is checked.
@@ -46,6 +50,14 @@ def warning(message: str) -> None:
     print(f"::warning::{message}")
 
 
+def record_problem(message: str, fork: bool) -> None:
+    """A record the PR should keep: a failure from our own branches, a warning from a fork."""
+    if fork:
+        warning(f"{message} (Only a warning on a PR from a fork; a maintainer will sort the records.)")
+    else:
+        error(message)
+
+
 def top_entry(worklog: str) -> str:
     """The first `## ` entry outside a code fence (the header's template is fenced), to the next."""
     lines: list[str] = []
@@ -62,18 +74,18 @@ def top_entry(worklog: str) -> str:
     return "\n".join(lines)
 
 
-def check_pr(body: str, worklog: str, additions: int | None) -> None:
+def check_pr(body: str, worklog: str, additions: int | None, fork: bool = False) -> None:
     found = CLOSES.search(body)
     if not found:
-        error("The PR body names no issue: add `Closes #N`.")
+        record_problem("The PR body names no issue: add `Closes #N`.", fork)
         return
     issue = found.group(1)
     entry = top_entry(worklog)
     if not entry:
-        error("WORKLOG.md has no entry.")
+        record_problem("WORKLOG.md has no entry.", fork)
     elif not re.search(rf"(?<![0-9])#{issue}(?![0-9])", entry):
         heading = entry.splitlines()[0]
-        error(f"The top WORKLOG.md entry doesn't mention #{issue}: {heading}")
+        record_problem(f"The top WORKLOG.md entry doesn't mention #{issue}: {heading}", fork)
     else:
         print(f"PR closes #{issue}, and the top WORKLOG.md entry mentions it.")
 
@@ -166,7 +178,8 @@ def main() -> int:
         print("guard: a PR into an integration branch; its records are checked on the PR into master.")
     elif body is not None:
         additions = os.environ.get("PR_ADDITIONS", "")
-        check_pr(body, args.worklog.read_text(), int(additions) if additions.isdigit() else None)
+        fork = os.environ.get("PR_FORK", "").lower() == "true"
+        check_pr(body, args.worklog.read_text(), int(additions) if additions.isdigit() else None, fork)
     check_components(args.components.read_text())
 
     if errors:

@@ -8,6 +8,9 @@ authors.workspace = true
 
 # Plain Rust over Slint's Rust API (images, keys, the window) and no .slint of
 # its own: each app draws the canvas in its own UI (`apps/z.md`).
+[lints]
+workspace = true
+
 [dependencies]
 # winit's own modifier state, for `follow_winit_modifiers` on the winit
 # fallback: Slint drops a Shift key-up on some layouts

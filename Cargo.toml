@@ -2,6 +2,13 @@
 resolver = "3"
 members = ["crates/*"]
 
+# Every unsafe block says why it is sound ([497]): CI's -D warnings makes the
+# warning a failure. A crate with a [lints] table of its own (the Gallery
+# crates and Orb, which also deny unwrap) can't also inherit this table, so
+# each names the lint itself.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-or-later"

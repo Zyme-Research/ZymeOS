@@ -790,11 +790,12 @@ fn the_shell_follows_a_change_of_look_while_open() {
     assert!(!glyph());
 }
 
-/// The desktop's folder, Files' launcher and the Trash, empty and full
-/// ([512]): Original's 2px outlines (cut B) under Original and a custom
-/// theme, the Plain set's under Tight bevel, redrawn as the look changes.
+/// The desktop's folder, Files' launcher, the Trash, empty and full, and
+/// the apps pinned there ([519]): one thin desktop set in every look,
+/// `ZDesktopIcon` at 48px, never the small `ZIcon`; an app with no icon
+/// keeps its glyph.
 #[test]
-fn the_desktop_icons_follow_the_look() {
+fn the_desktop_draws_the_thin_set_in_every_look() {
     use i_slint_backend_testing::ElementHandle;
 
     i_slint_backend_testing::init_no_event_loop();
@@ -802,21 +803,42 @@ fn the_desktop_icons_follow_the_look() {
     ui.window().set_size(LogicalSize::new(1280.0, 800.0));
     let launcher = DesktopItem { launcher: true, icon: "files".into(), ..icon("Files", 0, 0, false) };
     let trash = |full: bool, row: i32| DesktopItem { trash: true, full, ..icon("Trash", 0, row, false) };
-    let rows = vec![launcher, trash(false, 1), trash(true, 2), folder("Folder", 1, 0), icon("a.txt", 1, 1, false)];
-    ui.global::<ShellState>().set_desktop(ModelRc::new(VecModel::from(rows)));
+    let pin = |name: &str, drawn: &str, glyph: &str, row: i32| DesktopItem {
+        app: true,
+        icon: drawn.into(),
+        glyph: glyph.into(),
+        ..icon(name, 2, row, false)
+    };
+    let rows = vec![
+        launcher,
+        trash(false, 1),
+        trash(true, 2),
+        folder("Folder", 1, 0),
+        icon("a.txt", 1, 1, false),
+        pin("Print", "print", "Pr", 0),
+        pin("Zed", "z", "Zz", 1),
+        pin("Bare", "", "Ba", 2),
+    ];
+    let state = ui.global::<ShellState>();
     let drawn =
         |kind: &str| ElementHandle::find_by_element_type_name(&ui, kind).filter(|e| e.size().width > 0.0).count();
-    let sets = || (drawn("ZDesktopOriginalIcon"), drawn("ZDesktopPlainIcon"));
+    let glyph = |text: &str| ElementHandle::find_by_accessible_label(&ui, text).any(|e| e.size().width > 0.0);
 
-    assert_eq!(sets(), (4, 0), "Original: the launcher, both Trashes and the folder, never a file");
-    tight_bevel(&ui.global::<Theme>());
-    assert_eq!(sets(), (0, 4), "Tight bevel keeps the Plain set");
-    ui.global::<Theme>().set_look(ThemeLook::Custom);
-    assert_eq!(sets(), (4, 0), "a custom theme takes Original's");
-    ui.global::<Theme>().set_look(ThemeLook::Original);
-    assert_eq!(sets(), (4, 0), "and back");
+    for look in [ThemeLook::Original, ThemeLook::TightBevel, ThemeLook::Custom, ThemeLook::Original] {
+        ui.global::<Theme>().set_look(look);
+        // The bars' own small icons (the start key's logo) aren't the desktop's.
+        state.set_desktop(ModelRc::default());
+        let bars = drawn("ZIcon");
+        state.set_desktop(ModelRc::new(VecModel::from(rows.clone())));
+        assert_eq!(
+            (drawn("ZDesktopIcon"), drawn("ZIcon")),
+            (6, bars),
+            "{look:?}: the launcher, both Trashes, the folder and two pins, never a file, never a small icon"
+        );
+        assert!(glyph("Ba") && !glyph("Pr") && !glyph("Zz"), "{look:?}: only the app with no icon shows its glyph");
+    }
     assert_eq!(
-        ElementHandle::find_by_element_type_name(&ui, "ZDesktopOriginalIcon").next().map(|e| e.size().width),
+        ElementHandle::find_by_element_type_name(&ui, "ZDesktopIcon").next().map(|e| e.size().width),
         Some(48.0),
         "at 48px"
     );
@@ -2859,9 +2881,9 @@ fn render_shell(prefix: &str, look: ThemeLook) {
     send(&ui, WindowEvent::PointerMoved { position: LogicalPosition::new(640.0, 400.0) });
     shot("crowded");
 
-    // The desktop's icons (Original's 2px outlines, [512]; Tight bevel's
-    // the Plain set's) on a wallpaper that isn't the ground: Files' launcher, the Trash empty and full, a
-    // folder and a selected one.
+    // The desktop's icons (the thin desktop set in every look, [519]) on a
+    // wallpaper that isn't the ground: Files' launcher, the Trash empty and
+    // full, a folder and a selected one, and three pinned apps.
     let launcher =
         DesktopItem { launcher: true, icon: "files".into(), glyph: "Fi".into(), ..icon("Files", 0, 0, false) };
     let trash = |full: bool, row: i32| DesktopItem { trash: true, full, ..icon("Trash", 0, row, false) };
@@ -2871,6 +2893,9 @@ fn render_shell(prefix: &str, look: ThemeLook) {
         trash(true, 2),
         folder("Folder", 1, 0),
         DesktopItem { selected: true, ..folder("Selected", 1, 1) },
+        DesktopItem { app: true, icon: "print".into(), glyph: "Pr".into(), ..icon("Print", 2, 0, false) },
+        DesktopItem { app: true, icon: "z".into(), glyph: "Z".into(), ..icon("Z", 2, 1, false) },
+        DesktopItem { app: true, icon: "settings".into(), glyph: "Se".into(), ..icon("Settings", 2, 2, false) },
     ];
     state.set_desktop(ModelRc::new(VecModel::from(rows)));
     state.set_wallpaper_logo(false);

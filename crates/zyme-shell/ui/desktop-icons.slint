@@ -44,7 +44,7 @@
 import { Theme, DesktopItem } from "theme.slint";
 import { ShellState } from "state.slint";
 import { ZDocs, ZMenu, ZMenuItem } from "@zyme/controls.slint";
-import { ZDesktopIcon, ZIcon, ZIcons } from "@zyme/icons.slint";
+import { ZDesktopIcon, ZDesktopIcons } from "@zyme/icons.slint";
 
 // An icon's name, edited in place: where the label was, boxed in ink, the
 // whole name selected so typing replaces it. Enter confirms, Escape keeps
@@ -139,22 +139,18 @@ component DesktopTile inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            // The folder and Trash, flat ink at 48px: under Original the
-            // lighter 2px outlines ([512], cut B), under Tight bevel the
-            // Plain set's (4 December 2026), `ZDesktopIcon` following the
-            // look. The Files launcher is the plain folder: Files' own icon
-            // is a folder, and its name, its place first and its menu (no
-            // Move to Trash) set it apart.
+            // The folder and Trash, flat ink at 48px, from the thin desktop
+            // set in both looks ([519], `ZDesktopIcon`). The Files launcher
+            // is the folder: Files' own icon is a folder, and its name, its
+            // place first and its menu (no Move to Trash) set it apart.
             if root.item.folder || root.item.launcher || root.item.trash: ZDesktopIcon {
                 name: root.item.trash ? (root.item.full ? "trash-full" : "trash") : "folder";
             }
-            // An app pinned to the desktop ([511]): its Plain icon at 48px,
-            // flat ink and bare, as the folder and the Trash are.
-            if root.item.app && ZIcons.known(root.item.icon): ZIcon {
-                width: 48px;
+            // An app pinned to the desktop ([511]): its icon's thin desktop
+            // twin at 48px ([519]), flat ink and bare, as the folder and the
+            // Trash are.
+            if root.item.app && ZDesktopIcons.known(root.item.icon): ZDesktopIcon {
                 name: root.item.icon;
-                ink: Theme.ink;
-                ground: ShellState.wallpaper-colour;
             }
             // An image shows itself: the work carries the colour.
             if root.item.has-thumb: Image {
@@ -166,7 +162,7 @@ component DesktopTile inherits Rectangle {
             // Other files show their kind as type, the way apps show a glyph;
             // a pinned app with no icon shows its glyph, in ink.
             if !root.item.folder && !root.item.launcher && !root.item.trash && !root.item.has-thumb
-                && !(root.item.app && ZIcons.known(root.item.icon)): Text {
+                && !(root.item.app && ZDesktopIcons.known(root.item.icon)): Text {
                 text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
                 font-size: Theme.text-md;

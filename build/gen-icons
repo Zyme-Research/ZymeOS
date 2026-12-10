@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """gen-icons: write crates/zyme-app/ui/icons.slint from the Plain icon SVGs,
-and the desktop's cut icons from theirs.
+and the desktop set's cut icons from theirs.
 
-    build/gen-icons           rewrite icons.slint and the desktop's cut/ folders
+    build/gen-icons           rewrite icons.slint and the desktop set's cut/ folder
     build/gen-icons --check   exit 1 if any is not what the SVGs give
 
 Python 3 standard library only. Inputs: ui/icons/{apps,tools}/*.svg, the logo
@@ -22,19 +22,20 @@ icon's layers are its SVG's paths in order, each an `IconLayer`:
     it draws: a circle of the stroke's radius at each dash's middle, every
     dash + gap along the outline.
 
-The desktop's set ([366], ui/icons/desktop/*.svg: the folder, Files'
-launcher, the Trash empty and full) is drawn another way. Its seams
+The icons come in two sets, the same drawings at two weights ([519]): the
+small set above (24-unit viewbox, 2px strokes), for menus, the start menu,
+the taskbar and tool bars, and the desktop set (ui/icons/desktop/*.svg:
+the folder, also Files' launcher, the Trash empty and full, and a twin of
+every app icon), each small drawing at twice its coordinates on a 48-unit
+viewbox with the same 2px stroke, so half as heavy, for the desktop in
+both looks. The desktop set is drawn another way. Its seams
 (`#1A1A1A`) are holes through to the wallpaper, not a colour, and they cut
 through shapes drawn under them, which an `IconLayer`'s ground colour can't
 do. So each SVG is written out again as a mask (ui/icons/desktop/cut/
 <name>.svg): its ink white and its seams black, painted in its own order,
 over one rect of ink. Slint draws that as an `Image` coloured the ink
-(`ZDesktopIcon`), and where a seam was, nothing is drawn at all.
-
-Those are Tight bevel's. Original's ([512], cut B: 2px outlines on a
-48-unit viewbox, ui/icons/desktop/original/*.svg) are written out the same
-way, to ui/icons/desktop/original/cut/, and `ZDesktopIcon` draws whichever
-the look asks for.
+(`ZDesktopIcon`), and where a seam was, nothing is drawn at all (the
+thin set has none; the mask keeps that open).
 """
 import math
 import re
@@ -45,14 +46,13 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "crates" / "zyme-app"
 OUT = APP / "ui" / "icons.slint"
 DESKTOP = APP / "ui" / "icons" / "desktop"
-ORIGINAL = DESKTOP / "original"
-# The desktop's sets: (source folder, the name `ZDesktopIcon` draws it by).
-SETS = ((DESKTOP, "Plain"), (ORIGINAL, "Original"))
+CUT = DESKTOP / "cut"
 
 # The parts of icons.slint that are not drawn from the SVGs.
 HEAD = """\
-// The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), one set for
-// both looks: Zyme's 21 apps (the installer's included) and the canvas
+// The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), the small set
+// ([519]: the desktop has its own, thin, at the end), one set for
+// both looks: Zyme's 22 apps (the installer's included) and the canvas
 // apps' 9 tools, drawn from `icons/apps/*.svg` and
 // `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
 // (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
@@ -66,9 +66,9 @@ HEAD = """\
 // dashed one would be written out as the dots it draws (no Plain icon has
 // one; Select's corners are drawn as separate strokes).
 //
-// The desktop's folder and Trash (`ZDesktopIcon`, [366], at the end) are
-// images instead, drawn at 48px through a mask so a seam, where an SVG
-// has one, is a hole (the Plain set's have none).
+// The desktop set (`ZDesktopIcon`, at the end: the folder, the Trash and a
+// thin twin of every app icon, [519]) is images instead, drawn at 48px
+// through a mask so a seam, where an SVG has one, is a hole.
 //
 // Generated from the SVGs by `build/gen-icons`; change an SVG, then run it.
 import { Theme } from "theme.slint";
@@ -290,14 +290,14 @@ def render():
     return text
 
 
-def desktop_names(folder=DESKTOP):
-    return sorted(f.stem for f in folder.glob("*.svg"))
+def desktop_names():
+    return sorted(f.stem for f in DESKTOP.glob("*.svg"))
 
 
-def cut(folder, name):
-    """The desktop SVG `name` in `folder` as a mask over one rect of ink: its
-    ink white, its seams black, so a seam lets through what the icon sits on."""
-    svg = (folder / (name + ".svg")).read_text()
+def cut(name):
+    """The desktop SVG `name` as a mask over one rect of ink: its ink white,
+    its seams black, so a seam lets through what the icon sits on."""
+    svg = (DESKTOP / (name + ".svg")).read_text()
     size = re.search(r'viewBox="0 0 (\d+) (\d+)"', svg).group(1)
     body = re.search(r"<svg\b[^>]*>\n?(.*)</svg>", svg, re.S).group(1)
     for ink in ('"currentColor"', '"#E9E9E3"'):
@@ -316,77 +316,46 @@ def cut(folder, name):
     )
 
 
-def desktop_set(folder, kind):
-    """One set's drawing: an `Image` of its masks, chosen by `name`."""
-    rel = folder.relative_to(APP / "ui").as_posix()
-    text = """
-component ZDesktop%sIcon inherits Image {
-    in property <string> name;
-
-    accessible-role: none;
-    source:
-""" % kind
-    for i, n in enumerate(desktop_names(folder)):
-        text += '        %sroot.name == "%s" ? @image-url("%s/cut/%s.svg")\n' % (": " if i else "", n, rel, n)
-    return text + '        : @image-url("");\n}\n'
-
-
 def desktop_tail():
     names = desktop_names()
-    assert all(desktop_names(folder) == names for folder, _ in SETS), "every desktop set draws the same names"
     text = """
-// The desktop's icons, flat ink at 48px, bare on the wallpaper (`core/shell.md`
-// §7). `name` is a base name in `icons/desktop/`: `folder` (Files' launcher
-// too), `trash`, `trash-full`. Under Tight bevel the Plain set's
-// (`icons/desktop/`, [366]); under Original and a custom theme the lighter
-// 2px outlines ([512], cut B, `icons/desktop/original/`), following the look
-// live. Each is drawn from its `cut/` masks, where a seam would be a hole.
+// The desktop set ([519]), flat ink at 48px, bare on the wallpaper
+// (`core/shell.md` §7), one set for both looks: the small set's drawings
+// at twice their coordinates on a 48-unit viewbox, still 2px strokes, so
+// half as heavy. `name` is a base name in `icons/desktop/`: `folder`
+// (Files' launcher too), `trash`, `trash-full`, or an app icon's name (a
+// pinned app, [511]). Each is drawn from its `cut/` mask, where a seam
+// would be a hole.
 export global ZDesktopIcons {
-    // Whether `name` is one of the desktop's icons.
+    // Whether `name` is one of the desktop set's icons.
     pure public function known(name: string) -> bool {
         return %s;
     }
 }
-""" % "\n            || ".join('name == "%s"' % n for n in names)
-    for folder, kind in SETS:
-        text += desktop_set(folder, kind)
-    text += """
-export component ZDesktopIcon inherits Rectangle {
+
+export component ZDesktopIcon inherits Image {
     in property <string> name;
     in property <color> ink: Theme.ink;
 
     width: 48px;
     height: self.width;
     accessible-role: none;
-
-    if Theme.bevel: ZDesktopPlainIcon {
-        width: 100%;
-        height: 100%;
-        name: root.name;
-        colorize: root.ink;
-    }
-    if !Theme.bevel: ZDesktopOriginalIcon {
-        width: 100%;
-        height: 100%;
-        name: root.name;
-        colorize: root.ink;
-    }
-}
-"""
-    return text
+    colorize: root.ink;
+    source:
+""" % "\n            || ".join('name == "%s"' % n for n in names)
+    for i, n in enumerate(names):
+        text += '        %sroot.name == "%s" ? @image-url("icons/desktop/cut/%s.svg")\n' % (": " if i else "", n, n)
+    return text + '        : @image-url("");\n}\n'
 
 
 def main():
     files = {OUT: render()}
-    cuts = [folder / "cut" for folder, _ in SETS]
-    for folder, _ in SETS:
-        files.update({folder / "cut" / (n + ".svg"): cut(folder, n) for n in desktop_names(folder)})
-    stray = {f for c in cuts for f in c.glob("*.svg")} - set(files)
+    files.update({CUT / (n + ".svg"): cut(n) for n in desktop_names()})
+    stray = set(CUT.glob("*.svg")) - set(files)
     if "--check" in sys.argv:
         same = all(f.exists() and f.read_text() == text for f, text in files.items())
         sys.exit(0 if same and not stray else 1)
-    for c in cuts:
-        c.mkdir(exist_ok=True)
+    CUT.mkdir(exist_ok=True)
     for f in stray:
         f.unlink()
     for f, text in files.items():

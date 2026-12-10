@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # ONNX Runtime, the one engine ([405]; alone since [459]): the VAE encode,
 # the UNet and TAESD's decode run from ONNX files. The suite's shared way

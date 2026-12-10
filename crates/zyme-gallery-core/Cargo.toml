@@ -14,11 +14,11 @@ authors.workspace = true
 unsafe_code = "forbid"
 
 [lints.clippy]
+undocumented_unsafe_blocks = "warn"
 unwrap_used = "deny"
 
 [dependencies]
 glam = "0.33"
 # The physics: the player's capsule and the canvases' bodies.
 rapier3d = "0.36"
-serde.workspace = true
 serde_json.workspace = true

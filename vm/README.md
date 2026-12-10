@@ -13,6 +13,7 @@ sudo pacman -S --needed socat imagemagick   # zvm screenshot: the QEMU monitor s
 
 - **Debian 13.7 "trixie"** netinst, amd64. It sits in `images/` (gitignored), and its checksum and the GPG signature on `SHA256SUMS` were both verified.
 - UEFI boot (OVMF), virtio disk, net, and GPU with virgl GL, so a Wayland compositor and wgpu's GL backend work in the guest.
+- The GTK display runs with `show-cursor=off`: the guest draws its own pointer (`zyme-session` sets `WLR_NO_HARDWARE_CURSORS` on virtio-gpu), so the host's pointer over the window would be a second one a little apart.
 - Host port `2222` forwards to the guest's SSH.
 - This repo is shared into the guest as the 9p tag `zyme`.
 

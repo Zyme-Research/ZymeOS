@@ -9,6 +9,9 @@ authors.workspace = true
 # No UI toolkit, no package of its own: it ships inside the apps that run a
 # model (Zyme Lite, the Upscaler, Matte, and through Matte Z, Promise and
 # Deck), each of which depends on `zyme-onnxruntime` for the library itself.
+[lints]
+workspace = true
+
 [dependencies]
 # ONNX Runtime's Rust binding. `load-dynamic`: the runtime's library is
 # opened at run time (ORT_DYLIB_PATH, else the system's library path, where

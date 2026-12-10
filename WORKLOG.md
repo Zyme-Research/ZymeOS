@@ -10,6 +10,104 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [519] #914 — Icons: one thin desktop set in both looks, and Print's icon (2026-12-09)
+What: the desktop draws one thin set in both looks: each Plain drawing at twice the coordinates on a 48 viewBox, stroke 2. That covers the folder, Files, the Trash, Trash full and every app pin. Cut B is removed. Print gets its own icon (draft A, from #913) at both weights. The crate template inherits workspace lints (a follow-up to [497]).
+Where: burn/2026-12-09-public-and-grids via PR #940.
+Choices:
+- The thin set sits flat in `icons/desktop/`, with its masks in `cut/`.
+- Half-unit points were rounded at 48 in Brushes, Deck, Impress, Matte, Nodes and Orb; circle starts were left as they were.
+- Three small solid marks stay filled.
+- A test fails if an app icon has no desktop twin.
+- zyme-app is now 0.50.0, zyme-shell 0.39.0 and zyme-print 0.2.1.
+Files: crates/zyme-app/ui/icons/{apps,desktop}/, build/gen-icons, build/template/Cargo.toml, crates/zyme-shell/ui/desktop-icons.slint, crates/zyme-print/zyme-print.desktop, core/shell.md, decisions-log.md, components.md
+
+## [525] #920 — Terminal: a first catalogue of creative folder commands (2026-12-09)
+What: `core/terminal.md` drafts the terminal layer: 33 `zyme` verbs in eight families, the shared flags, chaining (folders, pipes, loops, recipes) and twelve first picks. It is design only, marked [leaning].
+Where: burn/2026-12-09-public-and-grids via PR #933.
+Choices:
+- The log is `zyme-log.jsonl`.
+- `--max` defaults to about 200 across a loop's generations.
+- Recipes are `.recipe` files, one command per line.
+- There is no components.md row.
+Files: core/terminal.md
+
+## [497] #876 — Workspace: undocumented_unsafe_blocks on for every crate (2026-12-09)
+What: Clippy's `undocumented_unsafe_blocks` is on workspace-wide: `[workspace.lints]` in the root, and `[lints] workspace = true` in 30 crates. The history scan for secrets had already run (#912) and was not repeated.
+Where: burn/2026-12-09-public-and-grids via PR #938.
+Choices:
+- Orb, Gallery, gallery-core and gallery-render keep their own lint tables, which differ (`unsafe_code` deny vs forbid), and name the lint there.
+Files: Cargo.toml, crates/*/Cargo.toml
+
+## [524] #919 — Grids fill the pane's width at every SIZE (2026-12-09)
+What: grid cells stretch to `max(target, room / columns)`, so each line ends at the pane's edge; column thresholds are unchanged. This covers Files and its pickers, the Upscaler and Matte.
+Where: burn/2026-12-09-public-and-grids via PR #939.
+Choices:
+- The rule stays local in each app, not in zyme-app.
+- Matte was added: it has the same grid as the Upscaler.
+- The right margin keeps today's gap.
+- The Upscaler and Matte tiles keep their shape as they widen.
+- Matte's and the Upscaler's build.rs emit Slint debug info in debug builds, for the tests.
+Files: crates/zyme-files/ui/app.slint, crates/zyme-upscaler, crates/zyme-matte, apps/files.md, apps/upscaler.md, apps/matte.md
+
+## [493] #872 — Workspace: a LICENSE file and THIRD-PARTY.md (2026-12-09)
+What: the GPL-3.0 text at the root, `THIRD-PARTY.md` for every bundled asset, and a DEP-5 `copyright` file in each build/meta package. Assets whose source isn't recorded are listed for the author.
+Where: burn/2026-12-09-public-and-grids via PR #937.
+Choices:
+- Sources still unknown: Deck's cardflip.mp3, plates and faces; Gallery's two textures (ambientCG names); the ISO's isolinux binaries.
+- The crates' cargo-deb copyright is left to cargo-deb's default.
+- The wallpaper named in the issue no longer exists.
+Files: LICENSE, THIRD-PARTY.md, build/meta/*/usr/share/doc/*/copyright
+
+## [517] #912 — Settings: documentation-range addresses in the network test fixture (2026-12-09)
+What: the fixture's tailnet and LAN addresses are now 100.64.0.7 and 192.0.2.10, in the fixture and in its three assertions. The old values appear nowhere in the tree.
+Where: burn/2026-12-09-public-and-grids via PR #935.
+Choices: none.
+Files: crates/zyme-settings/src/tests.rs
+
+## [494] #873 — README, CONTRIBUTING and SECURITY.md, and the guard warns on fork PRs (2026-12-09)
+What: the three public docs are added. On a fork PR the guard's record checks now warn instead of failing; the components.md version check still fails for everyone. This includes #875 ([496]).
+Where: burn/2026-12-09-public-and-grids via PR #934.
+Choices:
+- Outside PRs are welcome for fixes and small changes before 1.0.
+- There is no code of conduct.
+- The README marks where screenshots go.
+- Fork PRs are detected from the head repository's name, passed to the guard as `PR_FORK`.
+- `.github/test_guard.py` has 6 tests, not yet run in CI.
+Files: README.md, CONTRIBUTING.md, SECURITY.md, .github/guard.py, .github/workflows/guard.yml, .github/test_guard.py
+
+## [488] #864 — Status rail shows the hover hint in ink, in Z and Promise (2026-12-09)
+What: `AppWindow.rail-hint` replaces the rail's state text while it isn't empty, drawn in ink; the state stays muted. Z and Promise bind it to `hover-name`. The floating label and the Original look are unchanged.
+Where: burn/2026-12-09-public-and-grids via PR #936.
+Choices:
+- The hint is a separate property, not a flag on `rail-state`.
+- No version bumps.
+- There is no Promise test; its binding is the same as Z's.
+Files: crates/zyme-app/ui/theme.slint, crates/zyme-app/src/testing.rs, crates/zyme-z, crates/zyme-promise, core/tight-bevel.md, apps/z.md, apps/promise.md
+
+## [473] #846 — zvm: hide the host's pointer over the VM window (2026-12-09)
+What: zvm's three QEMU GTK displays use `show-cursor=off`, so only the guest's pointer shows. The installer stages haven't been checked by hand.
+Where: burn/2026-12-09-public-and-grids via PR #921.
+Choices: no reason for `show-cursor=on` was recorded anywhere, so it was changed.
+Files: vm/zvm, vm/README.md
+
+## [449] #801 — Workspace: remove dependencies nothing uses (2026-12-09)
+What: `serde` is removed from zyme-gallery-core. `smithay-client-toolkit` in zyme-app stays, now commented as a feature pin.
+Where: burn/2026-12-09-public-and-grids via PR #925.
+Choices:
+- sctk is kept: dropping it changes its features between `-p zyme-hello` and `--workspace`, which would rebuild Slint.
+- machete's `md-5` hit in zyme-thumbs is a false positive.
+Files: crates/zyme-gallery-core/Cargo.toml, crates/zyme-app/Cargo.toml, Cargo.lock
+
+## [448] #796 — Files: tags only where the sidebar can show them (2026-12-09)
+What: outside ~/Zyme, the inspector shows a picture's tags but takes no input: no field, no ×, no drops or tag keys. A line says why. Inside ~/Zyme nothing changes.
+Where: burn/2026-12-09-public-and-grids via PR #928.
+Choices:
+- Option A, the issue's recommendation.
+- "Inside" means any path under ~/Zyme.
+- Removing a tag counts as input.
+- The refusal message now names ~/Zyme.
+Files: crates/zyme-files/src/{tagged,inspector,panes,tests}.rs, crates/zyme-files/ui/app.slint, apps/files.md
+
 ## [512] #896 — Desktop: lighter 2px outline desktop icons under the Original look (cut B) (8 December 2026)
 What: Under Original (and a custom theme) the desktop's folder, Files' launcher and the Trash, empty and full, draw as cut B's 2px round outlines from new 48-unit sources in `ui/icons/desktop/original/`, written out as masks by `build/gen-icons`; Tight bevel keeps the Plain drawings, and `ZDesktopIcon` follows the look live. zyme-app 0.49.0, zyme-shell 0.38.0. Seen in offscreen renders, not yet in a booted session.
 Where: feature/512-original-desktop-icons

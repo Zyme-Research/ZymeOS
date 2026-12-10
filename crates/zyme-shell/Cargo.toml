@@ -1,10 +1,13 @@
 [package]
 name = "zyme-shell"
-version = "0.38.0"
+version = "0.39.0"
 description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 # The panels' platform renders through Slint's wgpu texture renderer

@@ -8,6 +8,9 @@ authors.workspace = true
 
 # A root tool with no window and no toolkit: it runs apt-get and reads what
 # apt-get says. serde_json only for `--json`.
+[lints]
+workspace = true
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

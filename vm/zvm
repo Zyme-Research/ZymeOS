@@ -50,8 +50,8 @@ DRIVES=(-drive file="$DISK",if=virtio,format=qcow2,discard=unmap)
 boot() {
   [[ -f "$DISK" || ${#DRIVES[@]} -eq 0 ]] || die "no disk yet — run: zvm install"
 
-  local gpu=(-device virtio-vga-gl -display gtk,gl=on,show-cursor=on)
-  [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display gtk,show-cursor=on)
+  local gpu=(-device virtio-vga-gl -display gtk,gl=on,show-cursor=off)
+  [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display gtk,show-cursor=off)
   if [[ "${ZVM_HEADLESS:-0}" == 1 ]]; then
     gpu=(-device virtio-vga-gl -display egl-headless)
     [[ "${ZVM_GL:-1}" == 0 ]] && gpu=(-device virtio-vga -display none)
@@ -59,7 +59,7 @@ boot() {
   # Venus: Vulkan passthrough over virtio-gpu. Needs guest RAM in shared memory.
   [[ "${ZVM_VENUS:-0}" == 1 ]] && gpu=(
     -object memory-backend-memfd,id=mem0,size="$MEM",share=on -machine memory-backend=mem0
-    -device virtio-vga-gl,blob=true,venus=true,hostmem=4G -display gtk,gl=on,show-cursor=on)
+    -device virtio-vga-gl,blob=true,venus=true,hostmem=4G -display gtk,gl=on,show-cursor=off)
 
   # A USB flash drive ([192]): a raw image on the xHCI bus, removable.
   local usb=()

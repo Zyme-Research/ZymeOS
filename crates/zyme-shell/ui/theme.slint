@@ -157,10 +157,11 @@ export struct DesktopItem {
     // none, its glyph) inside the body, but never a drop target (it isn't
     // `folder`).
     launcher: bool,
-    // An app pinned to the desktop ([511]): its Plain icon at 48px, flat
-    // ink, or its glyph as type where it has none. Never a drop target.
+    // An app pinned to the desktop ([511]): its icon's thin desktop twin
+    // at 48px ([519]), flat ink, or its glyph as type where it has none.
+    // Never a drop target.
     app: bool,
-    // The launcher's or a pinned app's Plain icon, or "" for its glyph.
+    // The launcher's or a pinned app's icon name, or "" for its glyph.
     icon: string,
     // The Trash: drawn as a bin, empty or `full`.
     trash: bool,

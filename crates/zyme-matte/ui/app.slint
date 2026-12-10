@@ -278,13 +278,18 @@ export component App inherits AppWindow {
                     }
 
                     grid := Flickable {
+                        // A tile is at least 196px across: that picks how
+                        // many columns fit, and the tiles then stretch to
+                        // share the width, so a line always fills it ([524]).
+                        // The gaps stay, and a tile's height follows its width.
                         property <length> pad: 16px;
-                        property <length> cell-width: 196px;
-                        property <length> cell-height: 228px;
-                        property <int> columns: max(1, floor((self.width - self.pad) / self.cell-width));
+                        property <length> target: 196px;
+                        property <int> columns: max(1, floor((self.width - self.pad) / self.target));
+                        property <length> cell-width: max(self.target, (self.width - self.pad) / self.columns);
+                        property <length> cell-height: self.cell-width + 32px;
                         content-height: max(self.height, self.pad * 2 + ceil(root.count / self.columns) * self.cell-height);
 
-                        for tile[index] in root.tiles: Rectangle {
+                        for tile[index] in root.tiles: cell := Rectangle {
                             x: grid.pad + mod(index, grid.columns) * grid.cell-width;
                             y: grid.pad + floor(index / grid.columns) * grid.cell-height;
                             width: grid.cell-width - 12px;

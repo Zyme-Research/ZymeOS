@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-09 — One thin desktop icon set in both looks; Print gets its icon
+
+*The author's ruling of 9 December 2026, in #914 ([519]), with #913 ([518]) folded in. Paper, *ZymeOS Desktop Design*, "Icons — Print, three drafts [518]".*
+
+- **Revises [decided]: "Original's desktop icons are lighter 2px outlines; Tight bevel keeps Plain"** ([512], #896, 8 December 2026) **and "The desktop's icons are Plain too"** ([477], #867, 4 December 2026). **[decided]** **The icons are two full sets, the same drawings at two weights: the small set (the Plain icons) for menus, the start menu, the taskbar and tool bars, and a thin desktop set for the desktop, one set in both looks.** Each desktop icon is its Plain drawing at twice the coordinates on a 48-unit viewbox with the same 2px stroke, outline only, round ends and joins, on whole units. It covers the folder (Files' launcher too), the Trash, the Trash full and every app icon, so a pinned app ([511]) draws thin too; an app with no icon keeps its glyph. Cut B retires. *Thin icons look much better on the desktop than thick ones, in Tight bevel too.* → `core/shell.md` §7, [519] (#914)
+- **[decided]** **Print's icon is draft A, the front view**, in both weights; Print no longer shows its glyph. → `core/shell.md` §2, [519] (#914, from #913)
+
+---
+
 ## 2026-12-08 — Original's desktop icons are lighter 2px outlines; Tight bevel keeps Plain
 
 *The author's rulings of 7 and 8 December 2026, in #894 ([510]) and #896 ([512]). Paper, "Icons — Original desktop (draft)", cut B.*

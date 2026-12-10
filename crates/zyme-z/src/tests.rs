@@ -4212,6 +4212,49 @@ fn the_status_rail_says_the_tool_size_zoom_and_layers() {
     assert!(shows("SAVED") && !shows("UNSAVED"));
 }
 
+/// Under Tight bevel the status rail shows the hint for what the pointer is
+/// on ([488]), its hover name, in place of the state; off it, the state
+/// comes back. The floating label still shows it.
+#[test]
+fn the_status_rail_shows_the_hover_hint() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::LogicalPosition;
+    use slint::platform::WindowEvent;
+    i_slint_backend_testing::init_no_event_loop();
+    let app = App::new().expect("window");
+    zyme_app::look::show(&app, zyme_app::look::Look::TightBevel);
+    zyme_app::title_bar::show(&app, true);
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    let mut studio = studio_with_a_layer();
+    show(&app, &mut studio);
+    let found = |label: &str| {
+        ElementHandle::find_by_accessible_label(&app, label)
+            .filter(|element| element.size().width > 0.0)
+            .collect::<Vec<_>>()
+    };
+    let hint = tools::hint(Kind::Blur);
+    let blur = ElementHandle::find_by_accessible_label(&app, "Blur")
+        .find(|element| element.size().width > 0.0 && element.absolute_position().x < 40.0)
+        .expect("the Blur tool key");
+    let (at, size) = (blur.absolute_position(), blur.size());
+    let point = |position| {
+        app.window().dispatch_event(WindowEvent::PointerMoved { position });
+        slint::platform::update_timers_and_animations();
+    };
+    point(LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0));
+    let rail = found(&hint.to_uppercase());
+    assert_eq!(rail.len(), 1, "the hint in the rail, in caps");
+    assert!(rail[0].absolute_position().y > 860.0, "at the window's foot");
+    assert!(!found(&hint).is_empty(), "and the floating label as before");
+    assert!(found("UNSAVED").len() == 1, "the place stays");
+
+    point(LogicalPosition::new(640.0, 440.0));
+    assert!(found(&hint.to_uppercase()).is_empty(), "off it, no hint");
+    let zoom = (app.global::<CanvasState>().get_zoom() * 100.0).round();
+    let size = size::label(studio.canvas.piece.size());
+    assert!(!found(&format!("MOVE · {size} · {zoom}% · 1 LAYER")).is_empty(), "the state comes back");
+}
+
 /// The tool bar follows the look while Z is open ([354]): under Original
 /// each tool is a 56px tile with its key large and its name under it, in a
 /// 72px column; under Tight bevel a 24 × 22 key holding its Pebble icon

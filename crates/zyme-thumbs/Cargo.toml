@@ -7,6 +7,9 @@ license.workspace = true
 authors.workspace = true
 
 # No UI toolkit: apps turn the RgbaImage into whatever their toolkit draws.
+[lints]
+workspace = true
+
 [dependencies]
 # Places the cache (dirs::cache_dir) on every platform.
 dirs.workspace = true

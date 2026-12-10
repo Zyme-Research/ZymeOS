@@ -93,6 +93,12 @@ impl Tagged {
         }
     }
 
+    /// Whether `dir` is in `~/Zyme`'s tree, where a tag shows in the
+    /// sidebar and a tag view gathers it: the only place tags are added.
+    pub fn takes_tags(&self, dir: &Path) -> bool {
+        self.zyme.as_deref().is_some_and(|zyme| dir.starts_with(zyme))
+    }
+
     /// The folders of `~/Zyme`'s tree, as last walked.
     pub fn walked(&self) -> &[PathBuf] {
         &self.walked
@@ -269,6 +275,8 @@ mod tests {
         assert!(tagged.listed().is_empty(), "only ~/Zyme's tree is listed");
         assert_eq!(tagged.spelling("BLUE").as_deref(), Some("blue"));
         assert_eq!(tagged.folder(&other).map(|folder| folder.of("a.png").to_vec()), Some(vec!["blue".to_owned()]));
+        assert!(!tagged.takes_tags(&other), "so the inspector takes no new tag there");
+        assert!(tagged.takes_tags(&zyme) && tagged.takes_tags(&zyme.join("pics")));
 
         // A tag file it can't read is said, and left alone.
         fs::write(other.join(tags::FILE), "not json").expect("broken");

@@ -21,6 +21,7 @@ authors.workspace = true
 unsafe_code = "deny"
 
 [lints.clippy]
+undocumented_unsafe_blocks = "warn"
 unwrap_used = "deny"
 
 [dependencies]

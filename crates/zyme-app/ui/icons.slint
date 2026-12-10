@@ -1,5 +1,6 @@
-// The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), one set for
-// both looks: Zyme's 21 apps (the installer's included) and the canvas
+// The Plain icons (4 December 2026, `core/tight-bevel.md` §3.4), the small set
+// ([519]: the desktop has its own, thin, at the end), one set for
+// both looks: Zyme's 22 apps (the installer's included) and the canvas
 // apps' 9 tools, drawn from `icons/apps/*.svg` and
 // `icons/tools/*.svg` on their 24-unit viewbox, and Zyme's logo
 // (`icons/logo.svg`, [352]: `ZIcon { name: "logo" }`, the start key's).
@@ -13,9 +14,9 @@
 // dashed one would be written out as the dots it draws (no Plain icon has
 // one; Select's corners are drawn as separate strokes).
 //
-// The desktop's folder and Trash (`ZDesktopIcon`, [366], at the end) are
-// images instead, drawn at 48px through a mask so a seam, where an SVG
-// has one, is a hole (the Plain set's have none).
+// The desktop set (`ZDesktopIcon`, at the end: the folder, the Trash and a
+// thin twin of every app icon, [519]) is images instead, drawn at 48px
+// through a mask so a seam, where an SVG has one, is a hole.
 //
 // Generated from the SVGs by `build/gen-icons`; change an SVG, then run it.
 import { Theme } from "theme.slint";
@@ -154,6 +155,12 @@ export global ZIcons {
             { commands: "M15.75 17.5a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0 -2.5 0Z", ground: false, stroke: 0, evenodd: false },
             { commands: "M12 3v8M8 7.5l4 3.5 4-3.5", ground: false, stroke: 2, evenodd: false },
         ],
+        // apps/print.svg
+        [
+            { commands: "M7 8V3h10v5", ground: false, stroke: 2, evenodd: false },
+            { commands: "M6 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1", ground: false, stroke: 2, evenodd: false },
+            { commands: "M7 14h10v7H7z", ground: false, stroke: 2, evenodd: false },
+        ],
         // tools/move.svg
         [
             { commands: "M12 3v18M3 12h18", ground: false, stroke: 2, evenodd: false },
@@ -235,16 +242,17 @@ export global ZIcons {
             : name == "lite" ? 18
             : name == "upscaler" ? 19
             : name == "installer" ? 20
-            : name == "move" ? 21
-            : name == "blur" ? 22
-            : name == "noise" ? 23
-            : name == "erase" ? 24
-            : name == "smudge" ? 25
-            : name == "warp" ? 26
-            : name == "select" ? 27
-            : name == "shape" ? 28
-            : name == "brush" ? 29
-            : name == "logo" ? 30
+            : name == "print" ? 21
+            : name == "move" ? 22
+            : name == "blur" ? 23
+            : name == "noise" ? 24
+            : name == "erase" ? 25
+            : name == "smudge" ? 26
+            : name == "warp" ? 27
+            : name == "select" ? 28
+            : name == "shape" ? 29
+            : name == "brush" ? 30
+            : name == "logo" ? 31
             : -1;
     }
 
@@ -309,61 +317,77 @@ export component ZIcon inherits Rectangle {
     }
 }
 
-// The desktop's icons, flat ink at 48px, bare on the wallpaper (`core/shell.md`
-// §7). `name` is a base name in `icons/desktop/`: `folder` (Files' launcher
-// too), `trash`, `trash-full`. Under Tight bevel the Plain set's
-// (`icons/desktop/`, [366]); under Original and a custom theme the lighter
-// 2px outlines ([512], cut B, `icons/desktop/original/`), following the look
-// live. Each is drawn from its `cut/` masks, where a seam would be a hole.
+// The desktop set ([519]), flat ink at 48px, bare on the wallpaper
+// (`core/shell.md` §7), one set for both looks: the small set's drawings
+// at twice their coordinates on a 48-unit viewbox, still 2px strokes, so
+// half as heavy. `name` is a base name in `icons/desktop/`: `folder`
+// (Files' launcher too), `trash`, `trash-full`, or an app icon's name (a
+// pinned app, [511]). Each is drawn from its `cut/` mask, where a seam
+// would be a hole.
 export global ZDesktopIcons {
-    // Whether `name` is one of the desktop's icons.
+    // Whether `name` is one of the desktop set's icons.
     pure public function known(name: string) -> bool {
-        return name == "folder"
+        return name == "brushes"
+            || name == "deck"
+            || name == "docs"
+            || name == "files"
+            || name == "folder"
+            || name == "gallery"
+            || name == "hello"
+            || name == "impress"
+            || name == "installer"
+            || name == "lite"
+            || name == "look"
+            || name == "matte"
+            || name == "nodes"
+            || name == "orb"
+            || name == "print"
+            || name == "promise"
+            || name == "settings"
+            || name == "shotgun"
+            || name == "terminal"
             || name == "trash"
-            || name == "trash-full";
+            || name == "trash-full"
+            || name == "upscaler"
+            || name == "viz"
+            || name == "write"
+            || name == "z";
     }
 }
 
-component ZDesktopPlainIcon inherits Image {
-    in property <string> name;
-
-    accessible-role: none;
-    source:
-        root.name == "folder" ? @image-url("icons/desktop/cut/folder.svg")
-        : root.name == "trash" ? @image-url("icons/desktop/cut/trash.svg")
-        : root.name == "trash-full" ? @image-url("icons/desktop/cut/trash-full.svg")
-        : @image-url("");
-}
-
-component ZDesktopOriginalIcon inherits Image {
-    in property <string> name;
-
-    accessible-role: none;
-    source:
-        root.name == "folder" ? @image-url("icons/desktop/original/cut/folder.svg")
-        : root.name == "trash" ? @image-url("icons/desktop/original/cut/trash.svg")
-        : root.name == "trash-full" ? @image-url("icons/desktop/original/cut/trash-full.svg")
-        : @image-url("");
-}
-
-export component ZDesktopIcon inherits Rectangle {
+export component ZDesktopIcon inherits Image {
     in property <string> name;
     in property <color> ink: Theme.ink;
 
     width: 48px;
     height: self.width;
     accessible-role: none;
-
-    if Theme.bevel: ZDesktopPlainIcon {
-        width: 100%;
-        height: 100%;
-        name: root.name;
-        colorize: root.ink;
-    }
-    if !Theme.bevel: ZDesktopOriginalIcon {
-        width: 100%;
-        height: 100%;
-        name: root.name;
-        colorize: root.ink;
-    }
+    colorize: root.ink;
+    source:
+        root.name == "brushes" ? @image-url("icons/desktop/cut/brushes.svg")
+        : root.name == "deck" ? @image-url("icons/desktop/cut/deck.svg")
+        : root.name == "docs" ? @image-url("icons/desktop/cut/docs.svg")
+        : root.name == "files" ? @image-url("icons/desktop/cut/files.svg")
+        : root.name == "folder" ? @image-url("icons/desktop/cut/folder.svg")
+        : root.name == "gallery" ? @image-url("icons/desktop/cut/gallery.svg")
+        : root.name == "hello" ? @image-url("icons/desktop/cut/hello.svg")
+        : root.name == "impress" ? @image-url("icons/desktop/cut/impress.svg")
+        : root.name == "installer" ? @image-url("icons/desktop/cut/installer.svg")
+        : root.name == "lite" ? @image-url("icons/desktop/cut/lite.svg")
+        : root.name == "look" ? @image-url("icons/desktop/cut/look.svg")
+        : root.name == "matte" ? @image-url("icons/desktop/cut/matte.svg")
+        : root.name == "nodes" ? @image-url("icons/desktop/cut/nodes.svg")
+        : root.name == "orb" ? @image-url("icons/desktop/cut/orb.svg")
+        : root.name == "print" ? @image-url("icons/desktop/cut/print.svg")
+        : root.name == "promise" ? @image-url("icons/desktop/cut/promise.svg")
+        : root.name == "settings" ? @image-url("icons/desktop/cut/settings.svg")
+        : root.name == "shotgun" ? @image-url("icons/desktop/cut/shotgun.svg")
+        : root.name == "terminal" ? @image-url("icons/desktop/cut/terminal.svg")
+        : root.name == "trash" ? @image-url("icons/desktop/cut/trash.svg")
+        : root.name == "trash-full" ? @image-url("icons/desktop/cut/trash-full.svg")
+        : root.name == "upscaler" ? @image-url("icons/desktop/cut/upscaler.svg")
+        : root.name == "viz" ? @image-url("icons/desktop/cut/viz.svg")
+        : root.name == "write" ? @image-url("icons/desktop/cut/write.svg")
+        : root.name == "z" ? @image-url("icons/desktop/cut/z.svg")
+        : @image-url("");
 }

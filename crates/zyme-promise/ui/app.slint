@@ -435,6 +435,9 @@ export component App inherits AppWindow {
     // a solid label at a point in the window. A control sets it on hover
     // and clears it on leaving, unless another has taken it since.
     property <string> hover-name;
+    // Under Tight bevel the status rail ([488], `AppWindow`'s) repeats it,
+    // in ink, in place of the state; the label stays in both looks.
+    rail-hint: root.hover-name;
     property <length> hover-x;
     property <length> hover-y;
     function hover(on: bool, name: string, x: length, y: length) {

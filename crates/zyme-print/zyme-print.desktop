@@ -6,4 +6,5 @@ Exec=zyme-print %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Pr
+X-Zyme-Icon=print
 X-Zyme-Output=true

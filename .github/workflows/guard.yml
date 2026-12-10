@@ -2,7 +2,9 @@
 # seconds. The PR body names the issue it closes (`Closes #N`), the top
 # WORKLOG.md entry mentions that #N, and components.md's versions are the
 # crates' Cargo.toml versions. A PR over 1500 added lines on a `small` issue
-# gets a warning, not a failure. The checks are .github/guard.py's; run it
+# gets a warning, not a failure. On a PR from a fork the first two records only
+# warn (PR_FORK); the version check still fails. The workflow stays on
+# `pull_request` with read-only permissions, never `pull_request_target`. The checks are .github/guard.py's; run it
 # locally with `python3 .github/guard.py --body-file BODY.md`.
 #
 # Its own workflow, not a job in check.yml, so editing the PR body re-runs the
@@ -38,5 +40,6 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_ADDITIONS: ${{ github.event.pull_request.additions }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

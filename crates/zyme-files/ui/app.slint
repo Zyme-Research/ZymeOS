@@ -1021,13 +1021,20 @@ component Pane inherits Rectangle {
     // so at the slider's end it's one column whatever the pane's width. A
     // picture is never taller than the pane shows a row: all rows keep one
     // height, and a picture fits inside its box, as at every size.
+    //
+    // The slider sets a target: it picks how many columns fit ([524]), and
+    // the cells then stretch to share the pane's width between them, so
+    // every line fills the pane as it did only the moment a column snapped
+    // in. The gaps and margins stay; a picture's height follows its width.
     property <length> fit: max(32px, body.width - 28px);
-    property <length> picture: root.size <= 512 ? root.size * 1px : 512px + (root.fit - 512px) * min(1, (root.size - 512) / 128);
+    property <length> target: root.size <= 512 ? root.size * 1px : 512px + (root.fit - 512px) * min(1, (root.size - 512) / 128);
+    property <length> room: body.width - 16px;
+    property <int> columns: max(1, floor(root.room / (root.target + 12px)));
+    property <length> cell-width: max(root.target + 12px, root.room / root.columns);
+    property <length> picture: root.cell-width - 12px;
     property <length> picture-height: min(root.picture, max(32px, root.view-height - 42px));
-    property <length> cell-width: root.picture + 12px;
     property <length> cell-height: root.picture-height + 34px;
     property <length> row-pitch: Theme.control + 2px;
-    property <int> columns: max(1, floor((body.width - 16px) / root.cell-width));
     property <length> pitch: root.state.grid ? root.cell-height : root.row-pitch;
     property <length> lead: root.state.grid ? 8px : 0px;
     property <length> view-height: root.state.grid ? body.height : body.height - Theme.control - Theme.hairline;
@@ -1547,6 +1554,7 @@ component Picture inherits Rectangle {
 // A tag on the selection, with a hairline × to take it off them all.
 component TagLine inherits HorizontalLayout {
     in property <SelectedTag> tag;
+    in property <bool> removable: true;
     callback remove();
     height: 26px;
     spacing: 8px;
@@ -1566,7 +1574,7 @@ component TagLine inherits HorizontalLayout {
         color: CustomTheme.side-right-muted;
         vertical-alignment: center;
     }
-    Rectangle {
+    if root.removable: Rectangle {
         width: 22px;
         border-width: Theme.hairline;
         border-color: remove.has-hover ? CustomTheme.side-right-ink : Theme.line;
@@ -1698,6 +1706,9 @@ component Inspector inherits VerticalLayout {
     in property <int> selected;
     // Tags and lineage, not just the details.
     in property <bool> media;
+    // Tags can be added and taken off: the selection is in ~/Zyme. Elsewhere
+    // the tags it has are shown, with a line saying where they're kept.
+    in property <bool> tagging;
     in property <string> heading;
     in property <string> name;
     in property <string> kind;
@@ -1842,10 +1853,17 @@ component Inspector inherits VerticalLayout {
                 spacing: 2px;
                 for tag in root.tags: TagLine {
                     tag: tag;
+                    removable: root.tagging;
                     remove => { root.remove-tag(tag.name); root.done(); }
                 }
             }
-            if root.media: ZField {
+            if root.media && !root.tagging: Text {
+                text: "Tags are kept for pictures in Zyme.";
+                color: CustomTheme.side-right-muted;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+            if root.media && root.tagging: ZField {
                 accessible-role: text-input;
                 accessible-label: "add a tag";
                 placeholder: "add a tag";
@@ -2077,6 +2095,7 @@ export component App inherits AppWindow {
     in property <bool> info-shown;
     in property <int> info-selected;
     in property <bool> info-media;
+    in property <bool> info-tagging;
     in property <string> info-heading;
     in property <string> info-name;
     in property <string> info-kind;
@@ -2844,6 +2863,7 @@ export component App inherits AppWindow {
                     Inspector {
                         selected: root.info-selected;
                         media: root.info-media;
+                        tagging: root.info-tagging;
                         heading: root.info-heading;
                         name: root.info-name;
                         kind: root.info-kind;
