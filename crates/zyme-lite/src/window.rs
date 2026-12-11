@@ -22,7 +22,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use image::RgbImage;
 use slint::{ComponentHandle, Rgb8Pixel, SharedPixelBuffer, SharedString};
-use zyme_io::{AppIo, Config};
+use zyme_io::{AppIo, Config, Input};
 use zyme_lite::{Backend, models, threads};
 use zyme_settings::Store;
 
@@ -114,8 +114,23 @@ fn picture(pixels: &RgbImage) -> slint::Image {
 /// The folders as `io.json` has them now.
 fn folders(io: Option<&AppIo>) -> (String, String) {
     let Some(io) = io else { return ("no home folder".into(), "no home folder".into()) };
-    let input = io.input().map_or_else(|| "not set".to_owned(), |input| pretty(&input.folder));
+    let input = match io.input() {
+        None => "not set".to_owned(),
+        Some(Input { missing: Some(chosen), .. }) => format!("{} (missing)", pretty(&chosen)),
+        Some(input) => pretty(&input.folder),
+    };
     (input, pretty(&io.export_folder()))
+}
+
+/// Where Start draws from: the input folder as set, or why there's none.
+/// A missing folder is said and nothing is drawn: Lite doesn't take
+/// zyme-io's fallback (`~/Zyme`) in its place ([539]).
+fn draw_from(io: &AppIo) -> Result<PathBuf, String> {
+    match io.input() {
+        None => Err("No input folder is set: link one in Nodes.".into()),
+        Some(Input { missing: Some(chosen), .. }) => Err(app::missing_input(&pretty(&chosen))),
+        Some(input) => Ok(input.folder),
+    }
 }
 
 /// Puts the state on screen.
@@ -173,13 +188,16 @@ fn start_run(app: &App, shared: &Shared) {
         show(app, &w);
         return;
     };
-    let Some(input) = io.input() else {
-        w.lite.status = "No input folder is set: link one in Nodes.".into();
-        show(app, &w);
-        return;
+    let input = match draw_from(io) {
+        Ok(input) => input,
+        Err(said) => {
+            w.lite.status = said;
+            show(app, &w);
+            return;
+        }
     };
     let (output, skip) = (io.export_folder(), io.config().skipped());
-    let job = w.lite.start(input.folder, output, skip);
+    let job = w.lite.start(input, output, skip);
     w.send(job);
     show(app, &w);
 }
@@ -412,6 +430,22 @@ fn show_licence(app: &App, index: i32) {
 mod tests {
     use super::*;
     use zyme_lite::models::OnDisk;
+
+    #[test]
+    fn a_missing_input_folder_is_said_not_swapped_for_zyme() {
+        let dir = std::env::temp_dir().join(format!("zyme-lite-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = Config::at(dir.join("config/zyme/io.json"), dir.join("Zyme"));
+        let (mut io, error) = config.join(SLUG, true);
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(draw_from(&io), Ok(dir.join("Zyme")), "the default, there");
+        io.set_input(dir.join("gone")).expect("set");
+        let said = draw_from(&io).expect_err("nothing drawn");
+        assert!(said.contains("gone") && said.contains("missing"), "{said}");
+        let (input, _) = folders(Some(&io));
+        assert!(input.ends_with("gone (missing)"), "{input}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn keys_follow_mattes() {

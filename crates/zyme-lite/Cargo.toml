@@ -19,6 +19,11 @@ candle-transformers = "0.11"
 fancy-regex = "0.19"
 # Pictures in, the blend out.
 image = { workspace = true, features = ["png", "jpeg", "webp"] }
+# The blend's PNG written directly, to carry its parents' names in an iTXt
+# chunk (image's encoder writes none), and its name's local date and time
+# ([539]).
+png.workspace = true
+chrono.workspace = true
 # A `.zyme` input is flattened first.
 zyme-format.workspace = true
 # Its output folder (io.json, `lite`), the draw of two from a folder, the

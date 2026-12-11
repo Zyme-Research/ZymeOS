@@ -337,19 +337,22 @@ fn run(load: &Load<'_>, from: &[PathBuf], out: Option<PathBuf>, seed: Option<u64
     Ok(())
 }
 
-/// Writes `picture` as `<a>+<b>-<stamp>.png` in `out` (made if missing),
-/// whole or not at all, and records it as made from `a` (with `b` named in
-/// how) in the folder's `.zyme-library.json`.
+/// The PNG text chunk (iTXt, so any name survives) that names a blend's two
+/// parents: their file names as read, no folders, as a JSON array ([539]).
+const PARENTS_KEY: &str = "zyme:parents";
+
+/// Writes `picture` as `blend-<YYYYMMDD>-<HHMMSS>.png` (local time; `-2`,
+/// `-3`… when taken) in `out` (made if missing), whole or not at all, with
+/// `a` and `b` named in its [`PARENTS_KEY`] chunk, and records it as made
+/// from `a` (with `b` named in how) in the folder's `.zyme-library.json`.
+/// The name says when, not what: parents' names in it grew with every
+/// blend of blends ([539]).
 fn write(out: &Path, a: &Path, b: &Path, picture: &image::RgbImage) -> Result<PathBuf, Error> {
     std::fs::create_dir_all(out).map_err(|e| Error::Io { path: out.to_owned(), source: e })?;
-    let stem = |path: &Path| path.file_stem().map_or_else(|| "lite".into(), |stem| stem.to_string_lossy().into_owned());
-    let name = format!("{}+{}", stem(a), stem(b));
-    let stamp = zyme_io::unclaimed(&zyme_io::stamp_now(), |stamp| out.join(format!("{name}-{stamp}.png")).exists());
-    let path = out.join(format!("{name}-{stamp}.png"));
-    let mut bytes = Vec::new();
-    picture
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
-        .map_err(|e| Error::Picture(e.to_string()))?;
+    let now = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let stamp = zyme_io::unclaimed(&now, |stamp| out.join(format!("blend-{stamp}.png")).exists());
+    let path = out.join(format!("blend-{stamp}.png"));
+    let bytes = encode(picture, [a, b]).map_err(|e| Error::Picture(format!("can't encode the blend: {e}")))?;
     zyme_io::write_whole(&path, &bytes).map_err(|e| Error::Io { path: path.clone(), source: e })?;
     let how = format!("zyme-lite sd15-lcm, blended with {}", zyme_io::reference(out, b));
     let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -357,6 +360,22 @@ fn write(out: &Path, a: &Path, b: &Path, picture: &image::RgbImage) -> Result<Pa
         eprintln!("zyme-lite: {}: where it came from wasn't recorded: {e}", path.display());
     }
     Ok(path)
+}
+
+/// `picture` as an 8-bit RGB PNG carrying its parents' file names.
+fn encode(picture: &image::RgbImage, parents: [&Path; 2]) -> Result<Vec<u8>, png::EncodingError> {
+    let names =
+        parents.map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
+    let names = serde_json::to_string(&names).map_err(std::io::Error::other)?;
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, picture.width(), picture.height());
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.add_itxt_chunk(PARENTS_KEY.into(), names)?;
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(picture.as_raw())?;
+    writer.finish()?;
+    Ok(bytes)
 }
 
 /// `--bench`: blendbench's chain K, timed as `run_chain.py` times a chain,
@@ -563,8 +582,19 @@ mod tests {
         let first = write(&dir, Path::new("/in/cat.jpg"), Path::new("/in/dog.png"), &picture).expect("written");
         let second = write(&dir, Path::new("/in/cat.jpg"), Path::new("/in/dog.png"), &picture).expect("written");
         assert_ne!(first, second, "a name already taken gets another");
+        // blend-YYYYMMDD-HHMMSS.png, then -2: no parent's name in it.
         let name = first.file_name().expect("a name").to_string_lossy().into_owned();
-        assert!(name.starts_with("cat+dog-") && name.ends_with(".png"), "{name}");
+        let stamp = name.strip_prefix("blend-").and_then(|rest| rest.strip_suffix(".png")).expect("blend-….png");
+        let (date, time) = stamp.split_once('-').expect("date-time");
+        assert!(date.len() == 8 && time.len() == 6, "{name}");
+        assert!(stamp.chars().all(|c| c.is_ascii_digit() || c == '-'), "{name}");
+        assert!(!name.contains("cat") && !name.contains("dog"), "{name}");
+        // The parents, by file name only, in the PNG's text chunk.
+        let file = std::fs::File::open(&first).expect("open");
+        let reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().expect("a png");
+        let chunk = reader.info().utf8_text.iter().find(|chunk| chunk.keyword == PARENTS_KEY).expect("parents chunk");
+        assert_eq!(chunk.get_text().expect("text"), r#"["cat.jpg","dog.png"]"#);
+        assert_eq!(image::open(&first).expect("reads back").to_rgb8(), picture);
         let library = std::fs::read_to_string(dir.join(zyme_io::LIBRARY_FILE)).expect("recorded");
         assert!(library.contains("/in/cat.jpg") && library.contains("blended with /in/dog.png"), "{library}");
         let _ = std::fs::remove_dir_all(&dir);

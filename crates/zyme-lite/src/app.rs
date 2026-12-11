@@ -460,6 +460,12 @@ fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// The words for an input folder that isn't there: nothing is drawn, and
+/// no other folder is drawn from in its place ([539]).
+pub fn missing_input(folder: &str) -> String {
+    format!("The input folder {folder} is missing: nothing to draw from.")
+}
+
 /// What the window says of this machine's memory, as Hello says it: `None`
 /// when there's enough or it isn't known, else the words and whether it
 /// won't run (rather than may be slow). A machine's nominal size reports
@@ -535,6 +541,10 @@ fn blend_until_stopped(
     send: &impl Fn(Event),
 ) -> Result<(), Error> {
     while !stop.load(Ordering::SeqCst) {
+        // Gone since Start: said, not made again empty by the draw.
+        if !run.input.is_dir() {
+            return Err(Error::Picture(missing_input(&run.input.display().to_string())));
+        }
         let pair = picker.pair(&run.input, &run.skip)?;
         let stale = engine.as_ref().is_none_or(|loaded| {
             loaded.backend() != run.backend || (run.backend == Backend::Ort && loaded.threads() != run.threads)
@@ -668,14 +678,32 @@ mod tests {
         assert_eq!((run.threads, run.backend), (6, Backend::Ort));
         assert!(lite.start("/in".into(), "/out".into(), Vec::new()).is_none(), "one run at a time");
         assert!(!lite.can_remove(), "not while it runs");
-        lite.heard(Event::Made { path: "/out/a+b-1.png".into(), picture: RgbImage::new(1, 1), skipped: 1 });
+        let path = "/out/blend-20261210-120000.png";
+        lite.heard(Event::Made { path: path.into(), picture: RgbImage::new(1, 1), skipped: 1 });
         assert_eq!(lite.count, 1);
-        assert!(lite.status.contains("a+b-1.png") && lite.status.contains("no picture"), "{}", lite.status);
+        assert!(
+            lite.status.contains("blend-20261210-120000.png") && lite.status.contains("no picture"),
+            "{}",
+            lite.status
+        );
         assert!(lite.stop());
         assert!(!lite.stop(), "once");
         lite.heard(Event::Ended(Ok(())));
         assert!(!lite.running && lite.can_start());
         assert_eq!(lite.status, "Stopped. 1 picture made.");
+    }
+
+    #[test]
+    fn a_missing_input_folder_ends_the_run_before_any_draw() {
+        let gone = std::env::temp_dir().join(format!("zyme-lite-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&gone);
+        let run =
+            Run { backend: Backend::Candle, threads: 1, input: gone.clone(), output: "/out".into(), skip: Vec::new() };
+        let ended =
+            blend_until_stopped(&run, &AtomicBool::new(false), Path::new("/m"), &mut None, &mut Picker::new(), &|_| {});
+        let said = ended.expect_err("nothing drawn").to_string();
+        assert!(said.contains("is missing"), "{said}");
+        assert!(!gone.exists(), "not made again by the draw");
     }
 
     #[test]
