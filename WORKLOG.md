@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [539] #957 — Zyme Lite: blends named by date and time, parents in the metadata (2026-12-10)
+**What:** A blend is saved as `blend-<YYYYMMDD>-<HHMMSS>.png` (local time, `-2`, `-3`… when taken), its parents' file names in a `zyme:parents` PNG text chunk. A missing input folder is said and nothing is drawn; Lite no longer falls back to `~/Zyme`.
+**Where:** `burn/zyme-lite` via PR #969, branch `fix/539-lite-blend-names`.
+**Choices:**
+- Key `zyme:parents`, an iTXt (UTF-8) chunk holding a JSON array (`["cat.jpg","dog.png"]`) so any name stays whole. Lite wrote no text chunks before; the PNG is now encoded with the `png` crate directly (image's encoder writes none).
+- Local time from `chrono::Local`; the `-2`… suffix reuses `zyme_io::unclaimed`. `png` and `chrono` added to zyme-lite from the workspace's own entries (no new crates).
+- The missing-input check is in the window (`draw_from`; Start says "The input folder … is missing: nothing to draw from.", the folders column shows `<folder> (missing)`) and in the run loop, so a folder removed mid-run ends the run instead of being made again by the draw.
+- The `derived` record in `.zyme-library.json` is unchanged (full paths); the PNG chunk carries names only.
+- `--run` keeps its own explicit inputs; only the window reads Lite's input folder from io.json. CI's `rust` job now frees disk on the runner first (ONNX Runtime filled it twice).
+**Files:** `crates/zyme-lite/src/main.rs`, `crates/zyme-lite/src/app.rs`, `crates/zyme-lite/src/window.rs`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `apps/lite.md`
+
 The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verified lists, no measurement tables. CI proves the checks passed; measurements go in the piece file.
 
 ## [417] #734 — Files: the grid's SIZE slider in the pickers (28 November 2026)
