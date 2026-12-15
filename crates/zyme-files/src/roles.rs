@@ -13,7 +13,12 @@
 //! through [`Watch::set`], read afresh, so whatever else changed meanwhile
 //! is kept. Under the places, the folders the file names that aren't inside
 //! `~/Zyme` are listed, each with its badge, so an input on the Desktop is
-//! one click away. Nothing of the file is kept by Files: it's followed on
+//! one click away. A folder the file names that isn't on disk (trashed,
+//! say) is listed there too, wherever it was, marked missing: its apps draw
+//! nothing from it, and it's never swapped for `~/Zyme` ([543]). Clicking
+//! it shows, in the inspector, which apps use it, with Unlink (takes it out
+//! of their entries, [`Watch::unset`]) and Choose another… (points them
+//! at another folder). Nothing of the file is kept by Files: it's followed on
 //! the window's one-second tick (one `stat` when it hasn't changed). Never
 //! while picking or saving: those windows have no [`Watch`].
 
@@ -109,20 +114,74 @@ impl Roles {
         watch.set(slug, role, dir).map_err(|err| format!("can't change {}: {err}", watch.config().file().display()))
     }
 
-    /// The folders the file names that aren't inside `~/Zyme`, each once,
-    /// in order of path: the sidebar's section.
+    /// What to say when `slug`'s input and output are the same folder, or
+    /// one is inside the other, as they now stand in the file. Allowed, so
+    /// only said.
+    pub fn overlap(&self, slug: &str) -> Option<String> {
+        let folders = self.watch.as_ref()?.entries().get(slug)?;
+        let home = self.home.as_deref();
+        zyme_io::overlap_notice(&app_name(slug), folders, |path| {
+            match home.and_then(|home| path.strip_prefix(home).ok()) {
+                Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+                Some(rest) => format!("~/{}", rest.display()),
+                None => path.display().to_string(),
+            }
+        })
+    }
+
+    /// The folders the file names that aren't inside `~/Zyme`, and those
+    /// that are missing from disk wherever they were (`~/Zyme` itself
+    /// included), each once, in order of path: the sidebar's section.
     pub fn elsewhere(&self) -> Vec<PathBuf> {
         let Some(watch) = &self.watch else { return Vec::new() };
         let mut folders: Vec<PathBuf> = watch
             .entries()
             .values()
             .flat_map(|folders| folders.input.iter().chain(&folders.output))
-            .filter(|dir| self.zyme.as_deref().is_none_or(|zyme| !dir.starts_with(zyme)))
+            .filter(|dir| self.zyme.as_deref().is_none_or(|zyme| !dir.starts_with(zyme)) || !dir.is_dir())
             .cloned()
             .collect();
         folders.sort();
         folders.dedup();
         folders
+    }
+
+    /// Every app and role the file points at `dir`.
+    fn users(&self, dir: &Path) -> Vec<(String, Role)> {
+        let Some(watch) = &self.watch else { return Vec::new() };
+        let mut users = Vec::new();
+        for (slug, folders) in watch.entries() {
+            if folders.input.as_deref() == Some(dir) {
+                users.push((slug.clone(), Role::Input));
+            }
+            if folders.output.as_deref() == Some(dir) {
+                users.push((slug.clone(), Role::Output));
+            }
+        }
+        users
+    }
+
+    /// Unlink: `dir` taken out of every entry that names it, as input or
+    /// output ([`Watch::unset`]): those apps are unlinked for that role.
+    /// What went wrong, said.
+    pub fn unlink(&mut self, dir: &Path) -> Result<(), String> {
+        let users = self.users(dir);
+        let Some(watch) = &mut self.watch else { return Err("there's no config folder for io.json".to_owned()) };
+        for (slug, role) in users {
+            watch
+                .unset(&slug, role)
+                .map_err(|err| format!("can't change {}: {err}", watch.config().file().display()))?;
+        }
+        Ok(())
+    }
+
+    /// Choose another…: every entry that names `from`, as input or output,
+    /// points at `to` instead. What went wrong, said.
+    pub fn rewire(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        for (slug, role) in self.users(from) {
+            self.set(&slug, role, to.to_owned())?;
+        }
+        Ok(())
     }
 }
 
@@ -139,6 +198,41 @@ pub fn role(name: &str) -> Role {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wired folder that's gone is listed as missing, wherever it was;
+    /// Unlink takes it out of every entry, Choose another… moves them.
+    #[test]
+    fn a_missing_folder_is_listed_and_can_be_unlinked_or_replaced() {
+        let dir = std::env::temp_dir().join(format!("zyme-files-roles-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let zyme = dir.join("Zyme");
+        std::fs::create_dir_all(zyme.join("refs")).expect("refs");
+        let config = zyme_io::Config::at(dir.join("io.json"), zyme.clone());
+        let (mut promise, _) = config.join("promise", true);
+        promise.set_input(zyme.join("refs")).expect("set");
+        let (mut z, _) = config.join("z", true);
+        z.set_input(zyme.join("refs")).expect("set");
+        let mut roles =
+            Roles { watch: Some(Watch::declaring(config.clone(), Vec::new())), home: None, zyme: Some(zyme.clone()) };
+        assert_eq!(roles.elsewhere(), [dir.join("Promise"), dir.join("Z")], "refs is in ~/Zyme, so not listed");
+
+        std::fs::remove_dir_all(zyme.join("refs")).expect("trashed");
+        assert_eq!(roles.elsewhere(), [dir.join("Promise"), dir.join("Z"), zyme.join("refs")]);
+        assert!(!zyme.join("refs").exists(), "listing it makes nothing");
+
+        let other = dir.join("other");
+        roles.rewire(&zyme.join("refs"), &other).expect("rewired");
+        let entries = config.read().expect("read");
+        assert_eq!(
+            (entries["promise"].input.as_deref(), entries["z"].input.as_deref()),
+            (Some(other.as_path()), Some(other.as_path()))
+        );
+        roles.unlink(&other).expect("unlinked");
+        let entries = config.read().expect("read");
+        assert_eq!((entries["promise"].input.as_ref(), entries["z"].input.as_ref()), (None, None));
+        assert_eq!(entries["promise"].output, Some(dir.join("Promise")), "the outputs are let be");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn app_names() {

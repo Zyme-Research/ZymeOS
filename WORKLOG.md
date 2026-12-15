@@ -10,6 +10,139 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [546] #964 — Files leaves a vanished folder, Impress follows a rewire, a note when input = output (2026-12-10)
+What: A pane whose open folder is removed moves up to the nearest folder that still exists; Impress reads `io.json` again before reading its input; Files (Use as input/output) and Nodes say plainly when an app's input and output are the same folder or one is inside the other.
+Where: `burn/2026-12-10-folders` via PR #976, branch `fix/546-folder-edges`.
+Choices:
+- The vanished-folder check also runs at the top of `follow_disk`, because an empty folder that is removed leaves the same stamp as before and would otherwise never be noticed.
+- Impress already refreshed on its one-second tick; the gap was `Game::input()` (Start and the picture count), which now calls `io.refresh()` first.
+- The note's wording lives in `zyme_io::overlap_notice` (one wording for both apps): "X's input and output are both ~/F.", "X's output ~/F/o is inside its input ~/F.", or the reverse. Files shows it as the pane's note; Nodes adds it to the status line after a full stop.
+- Allowed, never refused; nothing about ELSEWHERE, the missing-input notice or Put back is touched. Outside the listed footprint: `crates/zyme-io/src/{config,lib}.rs` for the shared wording.
+Files: crates/zyme-files/src/{browser,panes,roles,tests}.rs, crates/zyme-impress/src/{game,window_tests}.rs, crates/zyme-nodes/src/main.rs, crates/zyme-io/src/{config,lib}.rs
+
+## [544] #962 — Files: Put back keeps apps wired to a folder that comes back under another name (2026-12-10)
+What: `ops::put_back` calls `zyme_io::follow_rename(original, landed)` when a trashed folder lands under another name ("Name 2"), so apps wired to it follow it; Files says so in its note.
+Where: `burn/2026-12-10-folders` via PR #975, branch `fix/544-put-back-follows`.
+Choices:
+- The call lives in `ops::put_back`, shared, so Files and any other caller get it. The desktop has no Put back of its own, so `desktop.rs` is untouched.
+- Only directories are followed (a file can't be an app's folder), and only when the landing path differs from the original.
+- Files tells the person: "put back as Name 2" for one item, "put back N things, some under a new name" for several.
+- The test calls an internal `put_back_following` with a scratch config, so it needs no environment variable and can't race the other tests' `XDG_*` use.
+Files: `crates/zyme-filing/src/ops.rs`, `crates/zyme-files/src/browser.rs`
+
+## [543] #961 — A missing input shows nothing, not ~/Zyme; Elsewhere marks a missing folder (2026-12-10)
+What: A missing input (`Input::missing`) draws nothing and every reader says "{folder} is missing. Choose an input in Files."; `~/Zyme` is made only by `join` writing a new entry and by the session for a new user. Gallery empties its room without pruning the hanging; Files' ELSEWHERE marks a missing folder, with Unlink and Choose another….
+Where: `burn/2026-12-10-folders` via PR #974, branch `feature/543-missing-input`.
+Choices:
+- One wording for every app, `zyme_io::missing_notice`; `Input` is now `{ folder, missing: bool }` and `Draw` returns nothing for a missing folder. The canvas glue's settings note (Z and Promise) changed with it, in the `crates/zyme-canvas` hotspot. zyme-io goes to 0.18.0.
+- `Config::join_with` for Orb and Brushes, whose entries have no output; the session calls `Config::make_home_for_new_user` (only when no io.json exists).
+- Gallery holds saves with `zyme::HeldStore`, which checks io.json at each save; the window checks the input every 500 ms and rebuilds the room from the store when the folder is back. gallery-core needed no change.
+- ELSEWHERE also lists missing folders inside `~/Zyme` (`~/Zyme` itself included). Choose another… uses Files' own folder picker and points every app that used the missing folder at the choice.
+- Put back gets no Unlink (left to [544]). Deck shows its own "INPUT FOLDER MISSING" state; Impress refuses Start with the notice; Orb says it in its status line.
+Files: crates/zyme-io/src/{config,lib}.rs, crates/zyme-session/src/main.rs, crates/zyme-files/src/{roles,panes,wire,tests}.rs, crates/zyme-files/ui/app.slint, crates/zyme-gallery/src/{zyme,window,main}.rs, crates/zyme-canvas/src/glue.rs, the Z, Promise, Matte, Upscaler, Shotgun, Brushes, Impress, Orb and Deck readers, decisions-log.md, CONTEXT.md, components.md, core/distro.md, apps/{files,gallery,orb,promise}.md
+
+## [545] #963 — zyme-io: inputs skip unreadable subfolders instead of failing the whole draw (2026-12-10)
+What: The folder walk now passes over a subfolder or entry it can't read and carries on; only an unreadable input root fails. The skipped count is available as `images_counted` and `Draw::unreadable()`.
+Where: `burn/2026-12-10-folders` via PR #972, branch `fix/545-walk-skips-unreadable`.
+Choices:
+- Additive API: `images` keeps its signature and delegates to the new `images_counted`, which also returns the count; `Draw::unreadable()` reports the last draw's count. No other crate edited, so no caller shows the count yet.
+- Counted: an unreadable subfolder, an entry that fails to read, or an entry whose type can't be read. Each counts once; a skipped folder's contents aren't counted.
+- The test chmods a subfolder to 000 and returns early if it's still readable (running as root), as no libc dependency was wanted.
+- No version bump: callers compile unchanged.
+Files: `crates/zyme-io/src/lib.rs`
+
+## [540] #958 — Files: the open folder's Use as input/output card stays in the info pane while files are selected (2026-12-10)
+What: The inspector's card (FOLDER, its name, its app roles, use as input/output ▸) now leads the pane whether or not anything is selected, and always acts on the open folder; a selection's details follow under a line.
+Where: `burn/2026-12-10-folders` via PR #973, branch `fix/540-folder-card`.
+Choices:
+- The card is divided from the selection by the inspector's usual hairline and a SELECTED heading, not a box; it doesn't collapse on short panes but scrolls with everything above Pull.
+- Above a selection the card is headed FOLDER with the open folder's name (`info-here`, set in `Panes::present_roles` so it holds wherever the inspector is shown).
+- The card's target is a new `Panes::here_target` (the open folder, whatever is selected); the right-click menu keeps `io_target`, so a selected folder's own menu still acts on it.
+- `app-menu` and `use-as` gained a bool ("for the open folder"), set when the app list opens from the card.
+- Outside the listed footprint, all in zyme-files: `panes.rs`, `wire.rs`, `tests.rs`; `inspector.rs` ended up unchanged.
+Files: `crates/zyme-files/ui/app.slint`, `crates/zyme-files/src/panes.rs`, `crates/zyme-files/src/wire.rs`, `crates/zyme-files/src/tests.rs`, `apps/files.md`
+
+## [537] #955 — Gallery: the visit notice loses "look, don't touch"; CLAUDE.md forbids flavour text (2026-12-10)
+What: The visit notice now reads "Visiting {name} (Esc ▸ Leave exhibition)". CLAUDE.md gains a UI-text rule: plain statements, no flavour text unless the author asked.
+Where: `burn/2026-12-10-folders` via PR #971, branch `fix/537-visit-notice`.
+Choices:
+- The notice text lived in `crates/zyme-gallery/src/window.rs`; capitalised it as a sentence.
+- The rule is its own bullet ("UI text") under "Rules that matter most".
+- `apps/gallery.md` has no mention of the notice, so it is unchanged.
+- The sweep (a grep of `.rs` and `.slint` string literals for exclamations and chatty words) found two doubtful strings, left for the author: Impress's "that's you!" (`crates/zyme-impress/ui/app.slint:1268`) and zyme-z's benchmark "please don't touch this window" (functional).
+Files: `crates/zyme-gallery/src/window.rs`, `CLAUDE.md`
+
+## [538] #956 — Files: a .gal's Kind reads "Gallery" (2026-12-10)
+What: A `.gal` file's Kind reads "Gallery" instead of the bare "gal", in the list's Kind lane and the inspector ("GALLERY"); the pickers reuse the list's rows. A unit test checks it.
+Where: `burn/2026-12-10-folders` via PR #970, branch `fix/538-gal-kind`.
+Choices:
+- Only `.gal` gets a name; every other kind keeps its extension, as the issue's default says.
+- `exhibition::kind_label` is the one place the name lives; the row builder (`browser.rs`) and the inspector both call it. Sorting and the pickers' extension filters still use the raw extension.
+- A folder named `x.gal` keeps its plain kind, matching `is_exhibition`.
+- Small edit outside the listed footprint: `crates/zyme-files/src/inspector.rs` (it uppercases the kind itself).
+Files: `crates/zyme-files/src/exhibition.rs`, `crates/zyme-files/src/browser.rs`, `crates/zyme-files/src/inspector.rs`, `apps/files.md`
+
+## [536] #954 — Gallery: one menu, opened by Esc; no right-click menu (2026-12-10)
+What: Gallery has one menu, toggled by Esc from any state (looking around, pointer free, menu open); a right-click opens nothing anywhere, so no second menu can stack on Esc's.
+Where: `burn/2026-12-10-folders` via PR #968, branch `fix/536-gallery-one-menu`.
+Choices:
+- Right-click in the room gets no other job (the issue's default).
+- Esc and right-click both go through a small pure `menu::State::after` (Looking, Free, Open), which `window.rs` applies; its test drives Esc, right-click, Esc from each state and finds at most one menu and no change from a right-click.
+- Esc while the pointer is free with no menu now opens the menu too ("toggles from any state"), always at the crosshair; closing it takes the pointer back. Save exhibition… and Open exhibition… still leave it free.
+- `open_menu` lost its position and `recapture` arguments, since every menu is now Esc's.
+- Outside the footprint, wording only: `crates/zyme-gallery/src/args.rs` (`--menu` help) and `crates/zyme-gallery/docs/gallery/index.md`.
+Files: `crates/zyme-gallery/src/menu.rs`, `crates/zyme-gallery/src/window.rs`, `crates/zyme-gallery/src/overlay.rs`, `crates/zyme-gallery/src/args.rs`, `crates/zyme-gallery/docs/gallery/index.md`, `apps/gallery.md`
+
+## [535] #952 — Gallery: the room's ceiling tiled into panes like the hall's lantern (2026-12-10)
+What: each room cell's ceiling panel is drawn as 3 × 3 panes, about 1.1 m with 0.1 m mullions, and the beams between cells are 0.4 m over the walls' lines. The light and the hall are unchanged.
+Where: burn/2026-12-10-gallery via PR #953.
+Choices:
+- Drawing and light are split: `Level::ceiling_panes` is what's drawn, `ceiling_panels` still feeds the bounce, so no brightness moves.
+- The beam is `WALL_THICK`, so the beams run over the walls.
+- No version bumps; gallery-core 0.3.0 and gallery-render 0.3.0 aren't on master yet.
+Files: crates/zyme-gallery-core/src/level.rs, crates/zyme-gallery-render/src/mesh.rs, apps/gallery.md
+
+## [534] #932 — Gallery: .gal exhibition files, opened as a read-only visit (2026-12-10)
+What: Gallery's menu can save the hung pictures, the space, every position and an optional description as a `.gal` zip in its output folder, and open one again. Files opens a `.gal` in Gallery on a double-click. A visit is read-only, leaves the input folder alone, and removes its unpacked copy when you leave.
+Where: burn/2026-12-10-gallery via PR #950.
+Choices:
+- The pictures are Gallery's own copies at the current Quality (1024 px, or 512 at Low).
+- The manifest records format, version, space, description and each picture's file, size, position, rotation and scale.
+- A `.gal` is untrusted: names are checked before anything is written; it allows at most 2,000 pictures, 32 MB each and 512 MB in all; magic bytes are checked.
+- Gallery's io.json entry now has an output folder, but entries written earlier still save to Home.
+- zyme-gallery-core 0.3.0, zyme-gallery 0.6.0, zyme-files 0.39.0; adds `zip` 9 (MIT).
+Files: crates/zyme-gallery-core/src/exhibition.rs, crates/zyme-gallery (exhibition, sheet, menu, window, overlay, zyme), crates/zyme-files (exhibition, browser, ui), apps/gallery.md, apps/files.md, components.md
+
+## [532] #930 — Gallery: the skylit hall, a second space with its own hanging (2026-12-10)
+What: Gallery has two spaces, the Room and the Skylit hall, switched from Space ▸. Each keeps its own hanging, saved at once, and a restart opens the last space. The hall is 40 × 20 m with an 8.5 m ceiling, a two-bay lantern of 98 glowing panes, a T divider, pilasters and a closed west door. A picture removed from the folder leaves a gap in every space.
+Where: burn/2026-12-10-gallery via PR #949.
+Choices:
+- One save document for both spaces; a room-only file stays version 1 byte for byte.
+- The divider's stem starts at the bar's middle; pilasters are 8 m apart; corners are square; mullions and rails are left out.
+- The panel uniform grew from 64 to 128 slots.
+- Draw order is panels, walls, then floor, which also sped up the room.
+- zyme-gallery-core 0.2.0, zyme-gallery-render 0.3.0, zyme-gallery 0.5.0.
+Files: crates/zyme-gallery-core (level, state, piles, space_tests), crates/zyme-gallery-render, crates/zyme-gallery, apps/gallery.md, decisions-log.md, components.md
+
+## [533] #931 — Gallery: emissive ceiling panels with a fake bounce (2026-12-10)
+What: the ceiling panels glow and light the room. Walls, floor and hung pictures brighten towards them, with no shadows and no baking, and every Quality stays within 5% of its earlier frame time.
+Where: burn/2026-12-10-gallery via PR #948.
+Choices:
+- The level's bounce is worked out once on the CPU and stored per vertex, rather than in the shader as the spec said; per-pixel doubled the frame. The pictures still compute it in the shader.
+- The falloff is (1/(1+d²/r²))² with r = 3 m, eased.
+- The ambient fell from 1.43 to 0.73.
+- No version bumps.
+Files: crates/zyme-gallery-core/src/level.rs, crates/zyme-gallery-render (lighting, mesh, lib, shaders/bounce.wgsl), apps/gallery.md
+
+## [529] #929 — Gallery: Quality and Space in Gallery's menu, Esc opens it; Settings ▸ Gallery goes (2026-12-10)
+What: Settings has no Gallery page. Gallery's menu holds Quality ▸ and Space ▸, and Esc opens it while the pointer is held. This reverses [309] and [347], recorded in decisions-log.md.
+Where: burn/2026-12-10-gallery via PR #947.
+Choices:
+- No migration: the old page already wrote the folder to io.json's gallery entry.
+- The Esc menu opens at the window's centre, and any choice takes the pointer back.
+- zyme-gallery 0.4.0, zyme-settings 0.47.0.
+Files: crates/zyme-gallery (menu, window, overlay), crates/zyme-settings, apps/gallery.md, apps/settings.md, decisions-log.md, components.md
+
 ## [528] #924 — Workspace: prune merged remote branches and delete head branches on merge (2026-12-10)
 What: 139 remote branches whose PRs were merged were deleted (167 → 28), and "Automatically delete head branches" is on. 25 branches with neither a merged PR nor their tip in master are listed on #924 for the author.
 Where: GitHub only (no files), with the author's go-ahead in chat on 10 December 2026.

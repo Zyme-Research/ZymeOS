@@ -4,16 +4,23 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
-use gallery_core::level::{ChunkKind, GRID, Level, WALL_HEIGHT};
+use gallery_core::level::{ChunkKind, Level};
+pub use gallery_core::level::{PANEL_DROP, PANEL_INSET};
+
+use crate::lighting::bounce_strength;
 
 /// Metres of world covered by one texture repeat on floors.
 pub const FLOOR_TILE: f32 = 2.0;
 /// Metres of world covered by one texture repeat on walls and the ceiling.
 pub const WALL_TILE: f32 = 4.0;
-/// Total margin per axis between a ceiling panel and its 4 m cell.
-pub const PANEL_INSET: f32 = 0.7;
-/// How far a panel hangs below the ceiling slab's bottom face.
-pub const PANEL_DROP: f32 = 0.03;
+/// Height of a row of a wall face (m). The panels' bounce on the level is
+/// worked out at its vertices and interpolated ([533]); it changes most with
+/// height (bright under the ceiling, dim at the foot), so a wall's faces are
+/// cut into rows this tall or less: three on a 6 m wall, which shows no
+/// banding, where 1 m rows cost a software rasteriser 5% of Low's frame.
+/// Along a wall and across the floor it changes slowly enough for the boxes'
+/// own corners.
+pub const BOUNCE_STEP: f32 = 2.0;
 
 /// A lit vertex. `tangent` and `bitangent` are the world directions of
 /// increasing U and V; together with the normal they are exactly the frame
@@ -26,6 +33,9 @@ pub struct Vertex {
     pub uv: [f32; 2],
     pub tangent: [f32; 3],
     pub bitangent: [f32; 3],
+    /// The panels' bounce here, 0..1 (`lighting::bounce_strength`), on the
+    /// level's floor and walls; 0 elsewhere.
+    pub bounce: f32,
 }
 
 /// Indexed triangles.
@@ -117,16 +127,48 @@ pub const FRONT_FACE: usize = 4;
 /// A `BoxGeometry(size)` centred on `center`. `uv_scale[face]` multiplies
 /// that face's 0..1 UVs (the `applyBoxUV` tiling).
 pub fn box_mesh(center: Vec3, size: Vec3, uv_scale: &[Vec2; 6]) -> Mesh {
+    segmented_box_mesh(center, size, uv_scale, [false; 6])
+}
+
+/// [`box_mesh`] with each face marked in `rows` (three's order: +X, −X,
+/// +Y, −Y, +Z, −Z) cut along its V side into rows no taller than
+/// [`BOUNCE_STEP`] (three's `heightSegments`).
+pub fn segmented_box_mesh(center: Vec3, size: Vec3, uv_scale: &[Vec2; 6], rows: [bool; 6]) -> Mesh {
     let mut mesh = Mesh::default();
-    for (face, scale) in FACES.iter().zip(uv_scale) {
-        push_face(&mut mesh, face, center, size, *scale);
+    for ((face, scale), rows) in FACES.iter().zip(uv_scale).zip(rows) {
+        let step = if rows { BOUNCE_STEP } else { f32::INFINITY };
+        push_face(&mut mesh, face, center, size, *scale, step);
     }
     mesh
 }
 
-fn push_face(mesh: &mut Mesh, face: &Face, center: Vec3, size: Vec3, uv_scale: Vec2) {
+/// Which faces of a chunk are cut into rows: the upright ones of walls,
+/// platforms and steps, whose V side is height. Slabs stay whole.
+fn upright_faces(kind: ChunkKind) -> [bool; 6] {
+    match kind {
+        ChunkKind::Floor | ChunkKind::Ceiling => [false; 6],
+        ChunkKind::Wall | ChunkKind::Trim | ChunkKind::Platform | ChunkKind::Step => {
+            [true, true, false, false, true, true]
+        }
+    }
+}
+
+/// Cells along a side of `length` metres, none longer than `step`.
+fn segments(length: f32, step: f32) -> u32 {
+    ((length / step).ceil() as u32).max(1)
+}
+
+fn push_face(
+    mesh: &mut Mesh,
+    face: &Face,
+    center: Vec3,
+    size: Vec3,
+    uv_scale: Vec2,
+    row_step: f32,
+) {
     let dims = size.to_array();
     let (width, height, depth) = (dims[face.u], dims[face.v], dims[face.w]);
+    let (grid_x, grid_y) = (1, segments(height, row_step));
     let base = mesh.vertices.len() as u32;
     let mut normal = [0.0; 3];
     normal[face.w] = face.wsign;
@@ -135,10 +177,12 @@ fn push_face(mesh: &mut Mesh, face: &Face, center: Vec3, size: Vec3, uv_scale: V
     tangent[face.u] = face.udir;
     let mut bitangent = [0.0; 3];
     bitangent[face.v] = -face.vdir;
-    for iy in 0..2 {
-        let y = iy as f32 * height - height / 2.0;
-        for ix in 0..2 {
-            let x = ix as f32 * width - width / 2.0;
+    for iy in 0..=grid_y {
+        let fy = iy as f32 / grid_y as f32;
+        let y = fy * height - height / 2.0;
+        for ix in 0..=grid_x {
+            let fx = ix as f32 / grid_x as f32;
+            let x = fx * width - width / 2.0;
             let mut p = [0.0; 3];
             p[face.u] = x * face.udir;
             p[face.v] = y * face.vdir;
@@ -146,15 +190,25 @@ fn push_face(mesh: &mut Mesh, face: &Face, center: Vec3, size: Vec3, uv_scale: V
             mesh.vertices.push(Vertex {
                 position: (Vec3::from_array(p) + center).to_array(),
                 normal,
-                uv: [ix as f32 * uv_scale.x, (1 - iy) as f32 * uv_scale.y],
+                uv: [fx * uv_scale.x, (1.0 - fy) * uv_scale.y],
                 tangent,
                 bitangent,
+                bounce: 0.0,
             });
         }
     }
-    // a = 0, b = 2, c = 3, d = 1: (a, b, d), (b, c, d).
-    mesh.indices
-        .extend([0, 2, 1, 2, 3, 1].iter().map(|i| base + i));
+    // Per cell, as three: a, b (one row up), c, d (one column on); the
+    // triangles (a, b, d), (b, c, d).
+    let row = grid_x + 1;
+    for iy in 0..grid_y {
+        for ix in 0..grid_x {
+            let a = base + ix + row * iy;
+            let b = base + ix + row * (iy + 1);
+            let c = base + ix + 1 + row * (iy + 1);
+            let d = base + ix + 1 + row * iy;
+            mesh.indices.extend([a, b, d, b, c, d]);
+        }
+    }
 }
 
 /// The UV scale `applyBoxUV` bakes into each face so one repeating texture
@@ -179,17 +233,23 @@ pub struct LevelMeshes {
 }
 
 /// Bake every chunk into world space and merge per material; build the
-/// ceiling panels, one per walkable cell.
+/// ceiling's glowing panes (the room's cells split into panes, [535]).
 pub fn level_meshes(level: &Level) -> LevelMeshes {
     let mut floor = Mesh::default();
     let mut walls = Mesh::default();
-    for chunk in level.chunks() {
+    // Freestanding walls first: drawn in front of the walls they hide, the
+    // depth test spares those walls' hidden fragments, which a software
+    // rasteriser would otherwise shade and throw away ([532]: the hall's
+    // divider stands across the first view).
+    let (round, inside) = level.chunks().split_at(level.freestanding_from());
+    for chunk in inside.iter().chain(round) {
         let is_floor = matches!(
             chunk.kind,
             ChunkKind::Floor | ChunkKind::Platform | ChunkKind::Step
         );
         let tile = if is_floor { FLOOR_TILE } else { WALL_TILE };
-        let mesh = box_mesh(chunk.center, chunk.size, &tiled_uv_scale(chunk.size, tile));
+        let uv = tiled_uv_scale(chunk.size, tile);
+        let mesh = segmented_box_mesh(chunk.center, chunk.size, &uv, upright_faces(chunk.kind));
         if is_floor {
             floor.append(&mesh);
         } else {
@@ -197,19 +257,29 @@ pub fn level_meshes(level: &Level) -> LevelMeshes {
         }
     }
 
+    // The level never moves and neither do its panels, so the bounce at its
+    // vertices is worked out once here, with the shaders' own falloff,
+    // rather than by every vertex shader every frame ([533], §6 of
+    // apps/gallery.md: on a software rasteriser that loop cost Low a sixth
+    // of its frame).
+    let lights = level.ceiling_panels();
+    for vertex in floor.vertices.iter_mut().chain(&mut walls.vertices) {
+        let p = Vec3::from_array(vertex.position);
+        vertex.bounce = bounce_strength(&lights, p, Vec3::from_array(vertex.normal));
+    }
+
     let mut panels = Mesh::default();
-    let half = (GRID - PANEL_INSET) / 2.0;
-    let y = WALL_HEIGHT - PANEL_DROP;
-    for cell in level.walkable_cells() {
-        let (x, z) = level.cell_to_world(cell.col, cell.row);
+    for panel in level.ceiling_panes() {
+        let c = panel.center;
         let base = panels.vertices.len() as u32;
         for (dx, dz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
             panels.vertices.push(Vertex {
-                position: [x + dx * half, y, z + dz * half],
+                position: [c.x + dx * panel.half.x, c.y, c.z + dz * panel.half.y],
                 normal: [0.0, -1.0, 0.0],
                 uv: [(dx + 1.0) / 2.0, (dz + 1.0) / 2.0],
                 tangent: [1.0, 0.0, 0.0],
                 bitangent: [0.0, 0.0, 1.0],
+                bounce: 0.0,
             });
         }
         panels
@@ -302,12 +372,86 @@ mod tests {
     fn level_batches_hold_every_chunk() {
         let level = Level::compile();
         let meshes = level_meshes(&level);
-        // 48 floor slabs; 48 ceiling slabs + 35 walls; 12 triangles each.
+        // 48 floor slabs; 12 triangles each, whole.
         assert_eq!(meshes.floor.triangle_count(), 48 * 12);
-        assert_eq!(meshes.walls.triangle_count(), (48 + 35) * 12);
-        assert_eq!(meshes.panels.triangle_count(), 48 * 2);
+        // The 48 ceiling slabs whole; each of the 35 walls 6 m tall, its
+        // four upright faces cut into three rows.
+        assert_eq!(
+            meshes.walls.triangle_count(),
+            48 * 12 + 35 * (4 * 3 * 2 + 2 * 2)
+        );
+        // Each cell's field drawn as 3 × 3 panes ([535]).
+        assert_eq!(meshes.panels.triangle_count(), 48 * 9 * 2);
         // A 4 m floor slab tiles twice across its top face.
         let top = &meshes.floor.vertices[8..12];
         assert_eq!(top[1].uv, [2.0, 2.0]);
+    }
+
+    #[test]
+    fn wall_rows_are_no_taller_than_the_bounce_step() {
+        let meshes = level_meshes(&Level::compile());
+        for tri in meshes.walls.indices.chunks(3) {
+            let v = |i: u32| meshes.walls.vertices[i as usize];
+            if v(tri[0]).normal[1] != 0.0 {
+                continue;
+            }
+            let ys = tri.iter().map(|&i| v(i).position[1]);
+            let span = ys.clone().fold(f32::MIN, f32::max) - ys.fold(f32::MAX, f32::min);
+            assert!(span <= BOUNCE_STEP + 1e-4, "{span}");
+        }
+    }
+
+    #[test]
+    fn the_level_carries_the_bounce_at_its_vertices() {
+        let level = Level::compile();
+        let meshes = level_meshes(&level);
+        let lights = level.ceiling_panels();
+        for v in meshes.floor.vertices.iter().chain(&meshes.walls.vertices) {
+            let p = Vec3::from_array(v.position);
+            let n = Vec3::from_array(v.normal);
+            assert_eq!(v.bounce, bounce_strength(&lights, p, n));
+        }
+        // Brighter under the ceiling than at the foot of the same wall.
+        let wall_at = |y: f32| {
+            meshes
+                .walls
+                .vertices
+                .iter()
+                .find(|v| {
+                    let p = Vec3::from_array(v.position);
+                    p.distance(Vec3::new(-15.6, y, -10.0)) < 1e-3 && v.normal == [1.0, 0.0, 0.0]
+                })
+                .map(|v| v.bounce)
+        };
+        assert!(
+            wall_at(6.0) > wall_at(0.0),
+            "{:?} {:?}",
+            wall_at(6.0),
+            wall_at(0.0)
+        );
+        assert!(meshes.panels.vertices.iter().all(|v| v.bounce == 0.0));
+    }
+
+    #[test]
+    fn the_hall_is_drawn_with_its_lantern_panes() {
+        let level = Level::of(gallery_core::Space::Hall);
+        let meshes = level_meshes(&level);
+        assert_eq!(meshes.panels.triangle_count(), 98 * 2);
+        // An 8.5 m wall is cut into five rows.
+        let mut heights: Vec<f32> = meshes
+            .walls
+            .vertices
+            .iter()
+            .filter(|v| {
+                let p = Vec3::from_array(v.position);
+                (p.x + 19.6).abs() < 1e-4 && (p.z + 8.0).abs() < 2.1 && v.normal == [1.0, 0.0, 0.0]
+            })
+            .map(|v| v.position[1])
+            .collect();
+        heights.sort_by(f32::total_cmp);
+        heights.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        assert_eq!(heights.len(), 6, "{heights:?}");
+        // The panes hang just under the lantern's roof, far above the walls.
+        assert!(meshes.panels.vertices.iter().all(|v| v.position[1] > 10.7));
     }
 }

@@ -71,7 +71,7 @@ fn find() -> Receiver<Result<Vec<Round>, String>> {
 }
 
 /// A path for the window, with ~ for Home.
-fn pretty(path: &Path) -> String {
+pub(crate) fn pretty(path: &Path) -> String {
     match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -477,9 +477,7 @@ fn show_folders(app: &App, game: &Game) {
     // sets it again.
     app.set_input_folder(folders.input.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
     app.set_input_note(match io.input() {
-        Some(zyme_io::Input { folder, missing: Some(_) }) => {
-            format!("Missing: dealing from {}", pretty(&folder)).into()
-        }
+        Some(zyme_io::Input { folder, missing: true }) => zyme_io::missing_notice(&pretty(&folder)).into(),
         None if io.takes_input() => "Not set: a round hosted here has nothing to deal.".into(),
         _ => SharedString::new(),
     });

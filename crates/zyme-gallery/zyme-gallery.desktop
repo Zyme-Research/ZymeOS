@@ -2,10 +2,11 @@
 Type=Application
 Name=Gallery
 Comment=Walk a 3D room and hang a folder's pictures on its walls (an experiment)
-Exec=zyme-gallery
+Exec=zyme-gallery %f
 Terminal=false
 Categories=Graphics;
 X-Zyme-Glyph=Ga
 X-Zyme-Icon=gallery
 X-Zyme-Input=true
+X-Zyme-Output=true
 X-Zyme-Wants-GPU=true

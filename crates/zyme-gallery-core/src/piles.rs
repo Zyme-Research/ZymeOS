@@ -20,10 +20,11 @@ pub const FLOOR_Y: f32 = 0.0;
 pub const WALL_MARGIN: f32 = 3.5;
 /// Minimum spacing between pile centres.
 pub const MIN_PILE_DIST: f32 = 2.4;
-/// Mirrors the player spawn `(0, 8)`.
-pub const PLAYER_SPAWN: (f32, f32) = (0.0, 8.0);
-/// Piles keep this far from the player spawn.
+/// Piles keep this far from the player spawn ([`Room::spawn`]).
 pub const PLAYER_CLEARANCE: f32 = 3.0;
+/// Pile centres keep this far from a freestanding wall in the pile area
+/// ([`Room::keep_out`]: the hall's divider), so no canvas starts inside it.
+pub const PARTITION_CLEARANCE: f32 = 1.5;
 /// Roughly this share of piles lean on a wall.
 pub const LEANING_FRACTION: f32 = 0.4;
 /// Vertical gap between flat-stacked layers.
@@ -89,9 +90,15 @@ fn wall_slots(room: Room) -> [WallSlot; 4] {
     ]
 }
 
-fn far_from_player(x: f32, z: f32) -> bool {
-    let (dx, dz) = (x - PLAYER_SPAWN.0, z - PLAYER_SPAWN.1);
-    dx * dx + dz * dz >= PLAYER_CLEARANCE * PLAYER_CLEARANCE
+/// Far enough from the player spawn and from any freestanding wall.
+fn far_from_player(room: Room, x: f32, z: f32) -> bool {
+    let (dx, dz) = (x - room.spawn.0, z - room.spawn.1);
+    let clear_of_walls = room.keep_out.iter().all(|p| {
+        let ox = (x - p.cx).abs() - p.sx / 2.0;
+        let oz = (z - p.cz).abs() - p.sz / 2.0;
+        ox.max(oz) >= PARTITION_CLEARANCE
+    });
+    dx * dx + dz * dz >= PLAYER_CLEARANCE * PLAYER_CLEARANCE && clear_of_walls
 }
 
 fn far_from_other_piles(x: f32, z: f32, centres: &[(f32, f32)]) -> bool {
@@ -128,7 +135,7 @@ pub fn pick_floor_centre(room: Room, centres: &[(f32, f32)], rng: &mut Rng) -> (
     let mut candidate = (0.0, 0.0);
     for _ in 0..PLACEMENT_TRIES {
         candidate = (rng.range(-half_w, half_w), rng.range(-half_d, half_d));
-        if far_from_player(candidate.0, candidate.1)
+        if far_from_player(room, candidate.0, candidate.1)
             && far_from_other_piles(candidate.0, candidate.1, centres)
         {
             return candidate;
@@ -150,7 +157,8 @@ fn pick_wall_slot(room: Room, centres: &[(f32, f32)], rng: &mut Rng) -> (WallSlo
         };
         let centre = (base.0 + slot.inward.0, base.1 + slot.inward.1);
         choice = (slot, base);
-        if far_from_player(centre.0, centre.1) && far_from_other_piles(centre.0, centre.1, centres)
+        if far_from_player(room, centre.0, centre.1)
+            && far_from_other_piles(centre.0, centre.1, centres)
         {
             return choice;
         }
@@ -258,7 +266,7 @@ pub fn drop_placement(picture: &Picture, room: Room, rng: &mut Rng) -> (Vec3, Qu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::Level;
+    use crate::level::{Level, Space};
     use crate::source::PictureId;
 
     fn pictures(count: usize) -> Vec<Picture> {
@@ -341,13 +349,33 @@ mod tests {
 
     #[test]
     fn pile_centres_keep_clear_of_the_player_spawn() {
-        let room = Level::compile().room();
-        let mut rng = Rng::new(11);
-        for _ in 0..500 {
-            let (x, z) = pick_floor_centre(room, &[], &mut rng);
-            assert!(far_from_player(x, z));
-            assert!(x.abs() <= room.width / 2.0 - WALL_MARGIN);
-            assert!(z.abs() <= room.depth / 2.0 - WALL_MARGIN);
+        for space in Space::ALL {
+            let room = Level::of(space).room();
+            let mut rng = Rng::new(11);
+            let mut clear = 0;
+            for _ in 0..500 {
+                let (x, z) = pick_floor_centre(room, &[], &mut rng);
+                clear += usize::from(far_from_player(room, x, z));
+                assert!(x.abs() <= room.width / 2.0 - WALL_MARGIN);
+                assert!(z.abs() <= room.depth / 2.0 - WALL_MARGIN);
+            }
+            // With no other piles a clear spot is always found.
+            assert_eq!(clear, 500, "{space:?}");
+        }
+    }
+
+    #[test]
+    fn hall_piles_keep_clear_of_the_divider() {
+        let room = Level::of(Space::Hall).room();
+        assert_eq!(room.keep_out.len(), 2);
+        let mut rng = Rng::new(3);
+        let placements = pile_placements(&pictures(60), room, &mut rng);
+        for p in placements {
+            for wall in room.keep_out {
+                let ox = (p.position.x - wall.cx).abs() - wall.sx / 2.0;
+                let oz = (p.position.z - wall.cz).abs() - wall.sz / 2.0;
+                assert!(ox.max(oz) > 0.5, "{p:?} by {wall:?}");
+            }
         }
     }
 

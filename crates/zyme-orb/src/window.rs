@@ -313,6 +313,8 @@ impl Running {
         }
         if update.folder.is_none() {
             self.say("no folder to show".to_owned());
+        } else if let Some(note) = update.folder.as_deref().and_then(folder::missing_note) {
+            self.say(note);
         } else if new.is_empty() {
             self.say(format!("no pictures in {name}"));
         } else if update.unsaved {

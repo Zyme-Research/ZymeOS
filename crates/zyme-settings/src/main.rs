@@ -7,9 +7,10 @@
 //! the host owns the displays, the network, Bluetooth, the clock, the sound,
 //! the keyboard and the window manager),
 //! Background (everywhere: the shell's wallpaper in the contained world too)
-//! and About; Gallery ([309], Linux only, as Gallery is), the one page
-//! that is an app's own; and Updates ([464], Linux only), which runs
-//! `zyme-update` when asked.
+//! and About; and Updates ([464], Linux only), which runs `zyme-update`
+//! when asked. No page is one app's own: Gallery's, the one there was
+//! ([309]), went in [529], its Quality to Gallery's menu and its folder to
+//! Files.
 //!
 //! `zyme-settings --page ID` opens on that area (`network`, `background`, an
 //! id from [`AREAS`]), as Hello's welcome opens it on Network ([341]). An id
@@ -33,8 +34,6 @@ mod datetime;
 mod datetime_page;
 #[cfg(target_os = "linux")]
 mod display_page;
-#[cfg(target_os = "linux")]
-mod gallery_page;
 #[cfg(target_os = "linux")]
 mod input_page;
 #[cfg(target_os = "linux")]
@@ -68,7 +67,6 @@ const AREAS: &[(&str, &str)] = &[
     ("sound", "Sound"),
     ("input", "Input"),
     ("keys", "Windows & keys"),
-    ("gallery", "Gallery"),
     ("updates", "Updates"),
     ("about", "About"),
 ];
@@ -186,9 +184,6 @@ fn run() -> Result<(), slint::PlatformError> {
         input_page::read_in_background(&app, input);
         let keys = Rc::new(RefCell::new(keys_page::Page::new(zyme_settings::Store::open())));
         keys_page::attach(&app, keys);
-        let gallery = Rc::new(RefCell::new(gallery_page::Page::new(zyme_settings::Store::open())));
-        gallery_page::attach(&app, gallery);
-        gallery_page::probe_in_background(&app);
         let updates = Rc::new(RefCell::new(update_page::Page::default()));
         let sink = update_page::worker(&app, Rc::clone(&updates), update::Updater::default());
         update_page::attach(&app, updates, sink, &opened);

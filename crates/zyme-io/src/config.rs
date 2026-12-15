@@ -32,6 +32,15 @@
 //! before this with no input for an app that takes one reads the same way,
 //! unlinked: the file can't tell the two apart.
 //!
+//! A linked input that isn't on disk (trashed, renamed outside Zyme) is
+//! missing: the app draws nothing and says so ([`Input::missing`],
+//! [`missing_notice`]) until a new input is chosen. Nothing falls back to
+//! `~/Zyme`, which isn't special: it's the starting folder, made once for a
+//! new user ([`Config::make_home_for_new_user`]) and where an app's entry
+//! is first written ([`Config::join`]), and replaceable like any other.
+//! The wiring is kept, so putting the folder back restores it
+//! (`decisions-log.md`, 10 December 2026).
+//!
 //! Every write reads the file afresh, changes one entry (or, for a rename,
 //! the entries that point into the renamed folder) and replaces the file in
 //! one rename, so a reader never sees half a file and a write by one app
@@ -95,8 +104,8 @@ impl Config {
         &self.file
     }
 
-    /// Every input's default, and where a missing input falls back to:
-    /// `~/Zyme` itself.
+    /// Every input's default, written when an app first joins: `~/Zyme`
+    /// itself. A missing input doesn't fall back to it.
     pub fn default_input(&self) -> PathBuf {
         self.home.clone()
     }
@@ -192,23 +201,53 @@ impl Config {
     /// (17 November 2026; before, a missing input was put back on every
     /// start). `takes_input` is the app's declaration. A file that can't be
     /// read leaves the app on the defaults, unwritten, and is the error.
+    ///
+    /// The default input, `~/Zyme`, is made only when this writes the
+    /// entry: an entry already there whose input is missing stays missing
+    /// (10 December 2026).
     pub fn join(&self, slug: &str, takes_input: bool) -> (AppIo, Option<io::Error>) {
-        let defaults = self.defaults(slug, takes_input);
+        self.join_with(slug, takes_input, self.defaults(slug, takes_input))
+    }
+
+    /// [`Config::join`], with the entry a new app gets given: for an app
+    /// whose entry isn't the usual defaults (Orb and Brushes draw from
+    /// `~/Zyme` and write no output folder).
+    pub fn join_with(&self, slug: &str, takes_input: bool, defaults: Folders) -> (AppIo, Option<io::Error>) {
+        let mut added = false;
         let joined = self.change(|entries| {
-            entries.entry(slug.to_owned()).or_insert_with(|| defaults.clone());
+            entries.entry(slug.to_owned()).or_insert_with(|| {
+                added = true;
+                defaults.clone()
+            });
         });
         let mut app =
             AppIo { config: self.clone(), slug: slug.to_owned(), takes_input, folders: defaults, stamp: None };
         let error = joined.err().or_else(|| app.reload().err());
-        // The fallback input always exists; a default output is made, a
-        // chosen one is let be.
-        let mut made = vec![self.default_input()];
+        // The default input is made with the entry that names it; a default
+        // output is made, a chosen one is let be.
+        let mut made = Vec::new();
+        if added && app.folders.input.as_deref() == Some(self.home()) {
+            made.push(self.default_input());
+        }
         let default_output = self.default_output(slug);
         if app.folders.output.as_ref() == Some(&default_output) {
             made.push(default_output);
         }
         let error = error.or_else(|| made.iter().find_map(|dir| fs::create_dir_all(dir).err()));
         (app, error)
+    }
+
+    /// Makes `~/Zyme` (or what a test's config stands for it) for a new
+    /// user, one with no io.json yet, so pictures can be put in it before
+    /// any app is opened. For anyone else it does nothing: a `~/Zyme` they
+    /// trashed or replaced stays so. Returns whether it made the folder.
+    /// The session calls it at start (10 December 2026; every login before).
+    pub fn make_home_for_new_user(&self) -> io::Result<bool> {
+        if self.file.exists() || self.home.is_dir() {
+            return Ok(false);
+        }
+        fs::create_dir_all(&self.home)?;
+        Ok(true)
     }
 
     /// A folder at `from` is now at `to` (renamed or moved inside Zyme):
@@ -255,10 +294,34 @@ fn stamp(file: &Path) -> Option<Stamp> {
 /// The input to draw from now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
-    /// The folder to read.
+    /// The folder chosen, as io.json names it.
     pub folder: PathBuf,
-    /// The chosen folder, when it's missing and `folder` is the fallback.
-    pub missing: Option<PathBuf>,
+    /// Whether it isn't a folder on disk now: the app draws nothing and
+    /// says so ([`missing_notice`]) until it's back or another is chosen.
+    pub missing: bool,
+}
+
+/// What an app says while its input is missing, `shown` being the folder
+/// as the app writes paths (`~` for Home): one wording for every app.
+pub fn missing_notice(shown: &str) -> String {
+    format!("{shown} is missing. Choose an input in Files.")
+}
+
+/// What Files and Nodes say when `app`'s input and output are the same
+/// folder, or one is inside the other: allowed, but the app will see its own
+/// results. `shown` writes a folder as the app writes paths. `None` when
+/// either is unset or they're apart.
+pub fn overlap_notice(app: &str, folders: &Folders, shown: impl Fn(&Path) -> String) -> Option<String> {
+    let (input, output) = (folders.input.as_deref()?, folders.output.as_deref()?);
+    if input == output {
+        Some(format!("{app}'s input and output are both {}.", shown(input)))
+    } else if output.starts_with(input) {
+        Some(format!("{app}'s output {} is inside its input {}.", shown(output), shown(input)))
+    } else if input.starts_with(output) {
+        Some(format!("{app}'s input {} is inside its output {}.", shown(input), shown(output)))
+    } else {
+        None
+    }
 }
 
 /// One app's view of its entry, kept in step with the file.
@@ -312,19 +375,14 @@ impl AppIo {
         Ok(())
     }
 
-    /// Where to draw from now: the input folder, or `~/Zyme` (made
-    /// if it's missing) when the chosen one is missing. The setting is
-    /// kept, so it comes back with the folder. `None` for an app with no
-    /// input, and for one whose input is unlinked: it draws nothing.
+    /// The input folder, and whether it's missing. A missing one draws
+    /// nothing: there's no fallback, and nothing is made (10 December
+    /// 2026). The setting is kept, so it comes back with the folder.
+    /// `None` for an app with no input, and for one whose input is
+    /// unlinked: it draws nothing either.
     pub fn input(&self) -> Option<Input> {
         let chosen = self.folders.input.as_ref()?;
-        if chosen.is_dir() {
-            return Some(Input { folder: chosen.clone(), missing: None });
-        }
-        let fallback = self.config.default_input();
-        let _ = fs::create_dir_all(&fallback);
-        let missing = (*chosen != fallback).then(|| chosen.clone());
-        Some(Input { folder: fallback, missing })
+        Some(Input { folder: chosen.clone(), missing: !chosen.is_dir() })
     }
 
     /// Where Save opens: the output folder, or the home folder when it's
@@ -533,7 +591,7 @@ mod tests {
         assert!(dir.join("Zyme").is_dir());
         assert!(dir.join("Promise").is_dir(), "the output is in Home, beside ~/Zyme");
         assert!(!dir.join("Zyme/Promise").exists());
-        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: None }));
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: false }));
         assert_eq!(app.output(), dir.join("Promise"));
 
         // No image input: no input key.
@@ -675,21 +733,76 @@ mod tests {
     }
 
     #[test]
-    fn missing_folders_fall_back_and_the_setting_stays() {
-        let (config, dir) = scratch("fallback");
+    fn a_missing_input_is_missing_not_zyme_and_the_setting_stays() {
+        let (config, dir) = scratch("missing");
         let mut app = joined(&config, "promise", true);
         let chosen = dir.join("gone");
         app.set_input(chosen.clone()).expect("set");
         app.set_output(dir.join("gone-out")).expect("set");
-        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: Some(chosen.clone()) }));
+        fs::remove_dir_all(dir.join("Zyme")).expect("~/Zyme trashed too");
+        assert_eq!(app.input(), Some(Input { folder: chosen.clone(), missing: true }));
+        assert!(!dir.join("Zyme").exists(), "no fallback is made");
         assert_eq!(Some(app.output()), std::env::home_dir());
         assert_eq!(config.read().expect("read")["promise"].input, Some(chosen.clone()));
 
-        fs::create_dir_all(&chosen).expect("back");
-        assert_eq!(app.input(), Some(Input { folder: chosen, missing: None }));
+        // Joining again, as the app's next start, doesn't make ~/Zyme
+        // either: the entry was already written.
+        let again = joined(&config, "promise", true);
+        assert_eq!(again.input(), Some(Input { folder: chosen.clone(), missing: true }));
+        assert!(!dir.join("Zyme").exists());
 
-        // An app with no input has none to fall back from.
+        fs::create_dir_all(&chosen).expect("back");
+        assert_eq!(app.input(), Some(Input { folder: chosen, missing: false }), "the wiring comes back with it");
+
+        // An app with no input has none to miss.
         assert_eq!(joined(&config, "outputs-only", false).input(), None);
+    }
+
+    #[test]
+    fn zyme_is_missing_like_any_input() {
+        let (config, dir) = scratch("zyme-missing");
+        let app = joined(&config, "z", true);
+        fs::remove_dir_all(dir.join("Zyme")).expect("trashed");
+        assert_eq!(app.input(), Some(Input { folder: dir.join("Zyme"), missing: true }));
+        assert!(!dir.join("Zyme").exists());
+        assert_eq!(missing_notice("~/Zyme"), "~/Zyme is missing. Choose an input in Files.");
+    }
+
+    #[test]
+    fn an_input_and_output_that_meet_are_said_plainly() {
+        let at = |input: &str, output: &str| Folders { input: Some(input.into()), output: Some(output.into()) };
+        let say = |folders: &Folders| overlap_notice("Promise", folders, |path| path.display().to_string());
+        assert_eq!(say(&at("/a", "/a")).as_deref(), Some("Promise's input and output are both /a."));
+        assert_eq!(say(&at("/a", "/a/b")).as_deref(), Some("Promise's output /a/b is inside its input /a."));
+        assert_eq!(say(&at("/a/b", "/a")).as_deref(), Some("Promise's input /a/b is inside its output /a."));
+        assert_eq!(say(&at("/a", "/ab")), None, "a shared name isn't a shared folder");
+        assert_eq!(say(&Folders { input: Some("/a".into()), output: None }), None);
+    }
+
+    #[test]
+    fn an_entry_given_on_joining_makes_zyme_once() {
+        let (config, dir) = scratch("join-with");
+        let given = Folders { input: Some(dir.join("Zyme")), output: None };
+        let (orb, error) = config.join_with("orb", true, given.clone());
+        assert!(error.is_none(), "{error:?}");
+        assert_eq!(orb.folders(), &given);
+        assert!(dir.join("Zyme").is_dir(), "made with the entry that names it");
+        assert!(!dir.join("Orb").exists(), "no output to make");
+        fs::remove_dir_all(dir.join("Zyme")).expect("trashed");
+        let (again, _) = config.join_with("orb", true, given);
+        assert_eq!(again.input(), Some(Input { folder: dir.join("Zyme"), missing: true }));
+        assert!(!dir.join("Zyme").exists());
+    }
+
+    #[test]
+    fn zyme_is_made_for_a_new_user_only() {
+        let (config, dir) = scratch("new-user");
+        assert!(config.make_home_for_new_user().expect("made"));
+        assert!(dir.join("Zyme").is_dir());
+        joined(&config, "z", true);
+        fs::remove_dir_all(dir.join("Zyme")).expect("trashed");
+        assert!(!config.make_home_for_new_user().expect("not made"), "io.json exists: not a new user");
+        assert!(!dir.join("Zyme").exists());
     }
 
     #[test]

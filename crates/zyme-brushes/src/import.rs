@@ -26,12 +26,9 @@ impl Importer {
     /// written to. An entry already there is kept as it is. The error, if
     /// any, is for the status line.
     pub fn join(config: &Config) -> (Importer, Option<String>) {
-        let input = config.default_input();
-        let first = config.change(|entries| {
-            entries.entry(SLUG.to_owned()).or_insert_with(|| Folders { input: Some(input), output: None });
-        });
-        let (io, error) = config.join(SLUG, true);
-        let error = first.err().or(error).map(|e| format!("Settings: {e}"));
+        let entry = Folders { input: Some(config.default_input()), output: None };
+        let (io, error) = config.join_with(SLUG, true, entry);
+        let error = error.map(|e| format!("Settings: {e}"));
         (Importer { io: Some(io), draw: Draw::new() }, error)
     }
 
@@ -40,9 +37,8 @@ impl Importer {
         Importer { io: None, draw: Draw::new() }
     }
 
-    /// Draws a picture from the input folder as `io.json` has it now, or
-    /// from `~/Zyme` if that folder is missing, and makes it the recipe's
-    /// source. Returns what the status line says: empty when a picture
+    /// Draws a picture from the input folder as `io.json` has it now (a
+    /// missing folder draws nothing) and makes it the recipe's source. Returns what the status line says: empty when a picture
     /// landed from the folder set; the recipe is left as it was when none
     /// did.
     pub fn import(&mut self, recipe: &mut Recipe) -> String {
@@ -65,15 +61,10 @@ impl Importer {
             .draw
             .draw(&input.folder, &io.config().skipped())
             .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
-        let note = match (&drawn, &input.missing) {
-            (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
-            (None, Some(missing)) => {
-                format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), Some(missing)) => {
-                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), None) => String::new(),
+        let note = match (&drawn, input.missing) {
+            (_, true) => zyme_io::missing_notice(&pretty(&input.folder)),
+            (None, false) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            (Some(_), false) => String::new(),
         };
         Ok((drawn.map(|drawn| drawn.path), note))
     }
@@ -182,18 +173,21 @@ mod tests {
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 
-    /// A chosen folder that is missing falls back to `~/Zyme`, saying so.
+    /// A chosen folder that is missing draws nothing and says so; `~/Zyme`
+    /// is no fallback.
     #[test]
-    fn a_missing_folder_falls_back() {
+    fn a_missing_folder_draws_nothing() {
         let (config, dir) = scratch("missing");
         let (mut importer, _) = Importer::join(&config);
         let gone = dir.join("gone");
         config.change(|entries| entries.get_mut(SLUG).expect("entry").input = Some(gone.clone())).expect("set");
         picture(&dir.join("Zyme/a.png"));
         let mut recipe = Recipe::new();
+        let before = recipe.clone();
         let said = importer.import(&mut recipe);
-        assert_eq!(said, format!("{} is missing: drawing from {}.", pretty(&gone), pretty(&dir.join("Zyme"))));
-        assert!(file(&recipe).ends_with("a.png"));
+        assert_eq!(said, format!("{} is missing. Choose an input in Files.", pretty(&gone)));
+        assert_eq!(recipe, before);
+        assert!(!gone.exists(), "not made again");
         fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

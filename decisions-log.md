@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-12-10 — A missing input shows nothing; ~/Zyme isn't special
+
+*The author's ruling of 10 December 2026, in #961 ([543]), after that day's audit of a trashed input; actioned in #961.*
+
+- **[decided]** **A missing input means the app shows nothing until a new input is chosen.** It doesn't fall back to `~/Zyme`: the app draws from nothing and says "{folder} is missing. Choose an input in Files." The wiring in `io.json` is kept, so putting the folder back restores it. Gallery's room is empty meanwhile and its saved hanging isn't pruned, so it comes back intact. Reverses the fallback `AppIo::input` had since 22 October 2026.
+- **[decided]** **`~/Zyme` isn't special.** It's the starting folder, made once for a new user (the session, when there's no `io.json` yet) and where an app's entry is first written (`Config::join`), and fully replaceable. No reader, poll or login makes it again.
+- **[decided]** **Files' ELSEWHERE marks a wired folder that's missing**, dimmed with "missing"; clicking it shows which apps use it, with Unlink and Choose another…, instead of an error.
+
+---
+
+## 2026-12-10 — Gallery's menu is Esc's alone; a `.gal` stays one-and-done; recovering a hung shell
+
+*The author's rulings of 10 December 2026, from that day's dump: #954 ([536]), actioned in #968; rumination #959 ([541]), closed with nothing built; rumination #960 ([542]), which spawned #965–#967.*
+
+- **[decided]** **Gallery has one menu, opened by Esc**, and no right-click menu: a right-click opens nothing anywhere, so a second menu can never stack on the first. Amends [529]'s right-click entry to the same menu.
+- **[decided]** **A saved exhibition can't be revised.** A `.gal` is a read-only snapshot, its description included; to change one, re-hang your own space and save a new file.
+- **[leaning]** **A hung shell is recovered without ending the session**: a key restarts the shell's UI and a watchdog restarts a shell that stops answering ([547], #965); a running app's taskbar entry gets Quit ([548], #966) and a key opens a Force quit window ([549], #967). None of it has a setting. All three are proposed, not yet approved.
+
+---
+
+## 2026-12-09 — Gallery has preset spaces: two, the room and the skylit hall
+
+*The author's ruling of 9 December 2026, in #915 ([520]), amended the same day; actioned in #930 ([532]).*
+
+- **[decided]** **Gallery gets preset spaces**, each a character you return to, not one generated afresh each time. **Each keeps its own hanging**, saved with the room and restored exactly on a switch, with no "are you sure" since nothing is lost. Pictures that arrive while another space is shown land in the piles; a picture that leaves the folder leaves a gap in every space it hung in. The space is chosen from Space ▸ and remembered. → `apps/gallery.md` §2, [532] (#930)
+- **Amended the same day: two spaces, not three.** Today's room and the **skylit hall**, the geometry of the author's earlier Blender gallery (`gallery24.blend`, measured in #930; its geometry only, no bake, textures or models). *The long corridor and the tall white cube first proposed are dropped.* The wall height becomes per space (room 6 m, hall 8.5 m, its lantern about 10.8 m). → `apps/gallery.md` §2, [532] (#930)
+
+---
+
+## 2026-12-09 — Settings ▸ Gallery goes; Quality and Space live in Gallery's menu, which Esc opens
+
+*The author's ruling of 9 December 2026, in #918 ([523]), actioned in #929 ([529]).*
+
+- **Reverses [decided]: "Quality: one choice … set in the Settings app"** ([309], #529, 18 November 2026) **and "the folder … set in Settings ▸ Gallery"** ([347], #600). **[decided]** **Settings has no Gallery page.** *Gallery was the only app with a page of its own in Settings, and its folder field repeated what Files already sets for every app.* Gallery's input folder is its `io.json` entry, set from Files or Nodes like every other app's; the page had written that same entry, so an install keeps its folder. → `apps/settings.md` §1–§2, `apps/gallery.md` §2, [529] (#929)
+- **[decided]** **Quality is set in Gallery's own menu** (Quality ▸), still one choice saved per machine in `settings.json`'s `gallery` area; the menu gains **Space ▸**, the one room until [532]. **Esc opens the menu** while the pointer is held and lets the pointer go; Esc again or a click outside closes it and takes the pointer back. Right-click while the pointer is free still opens it. → `apps/gallery.md` §2, [529] (#929)
+
+---
+
 ## 2026-12-09 — The working records ship publicly; §4.10 stays private
 
 *The author's ruling of 9 December 2026, in #878 ([499]), actioned in #922 ([526]).*

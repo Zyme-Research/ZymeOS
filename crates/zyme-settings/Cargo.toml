@@ -1,6 +1,6 @@
 [package]
 name = "zyme-settings"
-version = "0.46.0"
+version = "0.47.0"
 description = "Zyme OS settings: the session's settings.json, the Wayfire config made from it, and the Settings app"
 edition.workspace = true
 license.workspace = true

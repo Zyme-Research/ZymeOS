@@ -1,4 +1,4 @@
-//! The right-click menu and its Quality submenu ([383]), drawn in the
+//! Gallery's menu and its Quality and Space submenus ([383], [529]), drawn in the
 //! overlay in the design system's menu look (`ZMenu` and `MenuPanel` in
 //! `crates/zyme-app/ui/controls.slint`): a panel of the ground with the
 //! look's edge and corner and a shadow, 26px rows of Inter 12px ink with the
@@ -6,9 +6,18 @@
 //! item that opens a submenu, 9px separators; the row under the pointer
 //! washed under Original and ringed in ink under Tight bevel.
 //!
-//! It opens at the pointer while the pointer is free, flips where it would
-//! leave the window, and closes on a choice, Escape or a press outside it.
+//! There is one menu, and Escape opens it ([529], [536]): at the crosshair,
+//! letting the pointer go (`window.rs`), from looking around or with the
+//! pointer already free. It flips where it would leave the window, and
+//! closes on a choice, Escape again or a press outside it, which takes the
+//! pointer back. A right-click opens nothing (`State::after`).
+//!
+//! Exhibitions ([534]): over your own room it offers Save exhibition… and
+//! Open exhibition…; during a visit, Space ▸ and Save give way to Leave
+//! exhibition, and the exhibition's description heads the menu, wrapped in
+//! Inter 12px ink above a separator (its `note`).
 
+use gallery_core::Space;
 use zyme_settings::gallery::Quality;
 use zyme_settings::theme::Look;
 
@@ -23,9 +32,18 @@ pub enum Action {
     Look,
     /// F3's frame times, on or off.
     FrameTimes,
-    /// Choose a Quality level (written to settings.json, as Settings ▸
-    /// Gallery writes it).
+    /// Choose a Quality level (written to settings.json's `gallery` area,
+    /// where Gallery keeps it).
     Quality(Quality),
+    /// Go to a space ([532]).
+    Space(Space),
+    /// Save the space's hanging as a `.gal`, asking for a description
+    /// ([534]).
+    SaveExhibition,
+    /// Choose a `.gal` and visit it ([534]).
+    OpenExhibition,
+    /// Back to your own room, as it was ([534]).
+    LeaveExhibition,
     Close,
 }
 
@@ -66,8 +84,14 @@ impl Item {
     }
 }
 
-/// Gallery's menu: look around, the frame times, Quality's levels, close.
-pub fn items(frame_times: bool, quality: Quality) -> Vec<Item> {
+/// The spaces Space ▸ lists ([532]): the room and the skylit hall.
+pub const SPACES: [Space; 2] = Space::ALL;
+
+/// Gallery's menu: look around, the frame times, Quality's levels, the
+/// spaces (`space` the one shown), saving and opening an exhibition, close.
+/// `visiting` an exhibition ([534]), the spaces and saving give way to
+/// leaving it: a visit keeps the space it was saved in.
+pub fn items(frame_times: bool, quality: Quality, space: Space, visiting: bool) -> Vec<Item> {
     let levels = Quality::ALL
         .iter()
         .map(|&level| Item {
@@ -75,7 +99,14 @@ pub fn items(frame_times: bool, quality: Quality) -> Vec<Item> {
             ..Item::new(level_name(level), "", Action::Quality(level))
         })
         .collect();
-    vec![
+    let spaces = SPACES
+        .iter()
+        .map(|&each| Item {
+            checked: each == space,
+            ..Item::new(each.name(), "", Action::Space(each))
+        })
+        .collect();
+    let mut items = vec![
         Item::new("Look around", "Click", Action::Look),
         Item {
             checked: frame_times,
@@ -86,9 +117,30 @@ pub fn items(frame_times: bool, quality: Quality) -> Vec<Item> {
             submenu: levels,
             ..Item::new("Quality", "", Action::Look)
         },
+    ];
+    if visiting {
+        items.extend([
+            Item::separator(),
+            Item::new("Open exhibition…", "", Action::OpenExhibition),
+            Item::new("Leave exhibition", "", Action::LeaveExhibition),
+        ]);
+    } else {
+        items.extend([
+            Item {
+                action: None,
+                submenu: spaces,
+                ..Item::new("Space", "", Action::Look)
+            },
+            Item::separator(),
+            Item::new("Save exhibition…", "", Action::SaveExhibition),
+            Item::new("Open exhibition…", "", Action::OpenExhibition),
+        ]);
+    }
+    items.extend([
         Item::separator(),
         Item::new("Close", "Alt+F4", Action::Close),
-    ]
+    ]);
+    items
 }
 
 fn level_name(quality: Quality) -> &'static str {
@@ -110,6 +162,9 @@ pub struct Menu {
     /// The item whose submenu is open, and the line under the pointer in it.
     pub sub: Option<usize>,
     pub sub_highlight: Option<usize>,
+    /// Text heading the menu, above its items: a visited exhibition's
+    /// description ([534]).
+    pub note: Option<String>,
 }
 
 /// A panel's rectangle and its rows', window pixels.
@@ -117,6 +172,9 @@ pub struct Menu {
 pub struct Panel {
     pub rect: [f32; 4],
     pub rows: Vec<[f32; 4]>,
+    /// The note's lines, each with its row, and the separator under them.
+    pub note: Vec<(String, [f32; 4])>,
+    pub note_rule: Option<[f32; 4]>,
 }
 
 /// Where the open menu's panels lie.
@@ -141,6 +199,10 @@ const SEPARATOR: f32 = 9.0;
 const PAD: f32 = 4.0;
 const MIN_WIDTH: f32 = 176.0;
 const MIN_SUB_WIDTH: f32 = 160.0;
+/// The note's widest line, its line height and the most lines it shows.
+const NOTE_WIDTH: f32 = 280.0;
+const NOTE_LINE: f32 = 17.0;
+const NOTE_LINES: usize = 10;
 
 fn label_style(scale: f32) -> TextStyle {
     TextStyle::new(Face::Sans, 12.0 * scale)
@@ -204,23 +266,69 @@ impl Menu {
             highlight: None,
             sub: None,
             sub_highlight: None,
+            note: None,
         }
+    }
+
+    /// The menu headed by `note`, when there is one that isn't blank.
+    pub fn with_note(mut self, note: Option<&str>) -> Menu {
+        self.note = note
+            .map(str::trim)
+            .filter(|note| !note.is_empty())
+            .map(str::to_owned);
+        self
     }
 
     /// The panels in a `width` × `height` window.
     pub fn layout(&self, fonts: &Fonts, scale: f32, width: f32, height: f32) -> Layout {
-        let (w, h, rows) = measure(fonts, &self.items, scale, MIN_WIDTH);
+        let px = |v: f32| (v * scale).round();
+        let (mut w, mut h, mut rows) = measure(fonts, &self.items, scale, MIN_WIDTH);
+        // The note above the items: lines no wider than NOTE_WIDTH (the
+        // panel widening to take them), at most NOTE_LINES, then a rule.
+        let style = label_style(scale);
+        let lines = self.note.as_deref().map_or_else(Vec::new, |note| {
+            crate::atlas::wrap(fonts, style, note, px(NOTE_WIDTH), NOTE_LINES)
+        });
+        let line = px(NOTE_LINE);
+        let note_height = if lines.is_empty() {
+            0.0
+        } else {
+            let widest = lines
+                .iter()
+                .map(|text| crate::atlas::width(fonts, style, text))
+                .fold(0.0, f32::max);
+            w = w.max((widest + px(20.0) + 2.0 * px(PAD)).ceil());
+            px(6.0) + line * lines.len() as f32 + px(6.0) + px(SEPARATOR)
+        };
+        for row in &mut rows {
+            row.0 += note_height;
+            row.1 += note_height;
+        }
+        h += note_height;
         // At the pointer, flipped where it would leave the window, pinned
         // inside a window smaller still.
         let (ax, ay) = self.at;
         let x = if ax + w > width { ax - w } else { ax }.clamp(0.0, (width - w).max(0.0));
         let y = if ay + h > height { ay - h } else { ay }.clamp(0.0, (height - h).max(0.0));
+        let top = y + px(PAD) + px(6.0);
         let panel = Panel {
             rect: [x, y, x + w, y + h],
             rows: rows
                 .iter()
                 .map(|&(top, bottom)| [x, y + top, x + w, y + bottom])
                 .collect(),
+            note: lines
+                .into_iter()
+                .enumerate()
+                .map(|(index, text)| {
+                    let y0 = top + line * index as f32;
+                    (text, [x, y0, x + w, y0 + line])
+                })
+                .collect(),
+            note_rule: (note_height > 0.0).then(|| {
+                let y0 = y + px(PAD) + note_height - px(SEPARATOR);
+                [x, y0, x + w, y0 + px(SEPARATOR)]
+            }),
         };
         let sub = self.sub.and_then(|index| {
             let item = self.items.get(index)?;
@@ -239,6 +347,8 @@ impl Menu {
                     .iter()
                     .map(|&(top, bottom)| [sx, sy + top, sx + sw, sy + bottom])
                     .collect(),
+                note: Vec::new(),
+                note_rule: None,
             })
         });
         Layout { panel, sub }
@@ -364,6 +474,16 @@ fn paint_panel(
     painter.shadow(panel.rect, 16.0, p.scrim);
     painter.rounded(panel.rect, radius, &Painter::flat(p.ground));
     painter.rounded_border(panel.rect, radius, edge);
+    for (text, [x0, y0, _, y1]) in &panel.note {
+        let style = label_style(scale);
+        let baseline = painter.centre_line(style, *y0, *y1);
+        painter.text(style, text, x0 + px(14.0), baseline, p.ink);
+    }
+    if let Some([x0, y0, x1, y1]) = panel.note_rule {
+        let w = painter.hairline();
+        let y = y0 + ((y1 - y0 - w) / 2.0).round();
+        painter.rect(x0 + px(4.0), y, x1 - px(4.0), y + w, edge);
+    }
     for (index, (item, row)) in items.iter().zip(&panel.rows).enumerate() {
         let [x0, y0, x1, y1] = *row;
         let (x0, x1) = (x0 + px(4.0), x1 - px(4.0));
@@ -405,12 +525,74 @@ fn paint_panel(
     }
 }
 
+/// Where Gallery stands for its one menu ([536]): looking around (the
+/// pointer held), the pointer free with no menu, or the menu open (the
+/// pointer free under it). There is no state with two menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Looking,
+    Free,
+    Open,
+}
+
+/// A key or button the menu answers, or doesn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Escape,
+    RightPress,
+}
+
+impl State {
+    /// Escape toggles the one menu from any state: open, it closes and the
+    /// pointer is taken back; otherwise it opens and the pointer is let go.
+    /// A right-click changes nothing, anywhere.
+    pub fn after(self, input: Input) -> State {
+        match (input, self) {
+            (Input::Escape, State::Open) => State::Looking,
+            (Input::Escape, State::Looking | State::Free) => State::Open,
+            (Input::RightPress, state) => state,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn escape_toggles_the_one_menu_and_a_right_click_opens_nothing() {
+        let open = |state: State| usize::from(state == State::Open);
+        for start in [State::Looking, State::Free, State::Open] {
+            let mut state = start;
+            let mut most = open(state);
+            for input in [Input::Escape, Input::RightPress, Input::Escape] {
+                let before = state;
+                state = state.after(input);
+                most = most.max(open(state));
+                if input == Input::RightPress {
+                    assert_eq!(state, before, "a right-click changed {before:?}");
+                }
+            }
+            assert!(most <= 1, "two menus from {start:?}");
+            // Esc, right-click, Esc comes back to a closed menu or an open one,
+            // never more.
+            let expected = if start == State::Open {
+                State::Open
+            } else {
+                State::Looking
+            };
+            assert_eq!(state, expected, "from {start:?}");
+        }
+        assert_eq!(State::Free.after(Input::RightPress), State::Free);
+        assert_eq!(State::Looking.after(Input::RightPress), State::Looking);
+        assert_eq!(State::Open.after(Input::RightPress), State::Open);
+    }
+
     fn menu() -> Menu {
-        Menu::open((100.0, 100.0), items(false, Quality::Auto))
+        Menu::open(
+            (100.0, 100.0),
+            items(false, Quality::Auto, Space::Room, false),
+        )
     }
 
     #[test]
@@ -419,12 +601,15 @@ mod tests {
         let layout = menu().layout(&fonts, 1.0, 1280.0, 720.0);
         assert_eq!(&layout.panel.rect[..2], &[100.0, 100.0]);
         assert!(layout.panel.rect[2] - layout.panel.rect[0] >= 176.0);
-        // Five rows: four of 26px and a 9px separator, in 4px of padding.
+        // Nine rows: seven of 26px and two 9px separators, in 4px of padding.
         assert_eq!(
             layout.panel.rect[3] - layout.panel.rect[1],
-            4.0 * 26.0 + 9.0 + 8.0
+            7.0 * 26.0 + 2.0 * 9.0 + 8.0
         );
-        let near = Menu::open((1270.0, 710.0), items(false, Quality::Auto));
+        let near = Menu::open(
+            (1270.0, 710.0),
+            items(false, Quality::Auto, Space::Room, false),
+        );
         let flipped = near.layout(&fonts, 1.0, 1280.0, 720.0);
         assert_eq!(flipped.panel.rect[2], 1270.0);
         assert_eq!(flipped.panel.rect[3], 710.0);
@@ -463,10 +648,141 @@ mod tests {
 
     #[test]
     fn the_levels_mark_the_choice_and_the_switch_its_state() {
-        let all = items(true, Quality::Medium);
+        let all = items(true, Quality::Medium, Space::Room, false);
         assert!(all[1].checked, "frame times on");
         let levels = &all[2].submenu;
         assert_eq!(levels.iter().filter(|level| level.checked).count(), 1);
         assert!(levels[2].checked && levels[2].label == "Medium");
+    }
+
+    #[test]
+    fn space_lists_both_spaces_the_shown_one_checked_and_a_press_goes_there() {
+        let fonts = Fonts::new();
+        let mut menu = menu();
+        let space = menu
+            .items
+            .iter()
+            .position(|item| item.label == "Space")
+            .expect("Space ▸");
+        assert!(
+            menu.items[..space]
+                .iter()
+                .any(|item| item.label == "Quality"),
+            "Quality comes first"
+        );
+        let rooms = &menu.items[space].submenu;
+        assert_eq!(rooms.len(), 2);
+        assert!(rooms[0].checked && rooms[0].label == "Room");
+        assert!(!rooms[1].checked && rooms[1].label == "Skylit hall");
+        let in_hall = items(false, Quality::Auto, Space::Hall, false);
+        let checked: Vec<_> = in_hall[space]
+            .submenu
+            .iter()
+            .filter(|item| item.checked)
+            .map(|item| item.label)
+            .collect();
+        assert_eq!(checked, ["Skylit hall"]);
+        let layout = menu.layout(&fonts, 1.0, 1280.0, 720.0);
+        let row = layout.panel.rows[space];
+        assert!(menu.hover(menu.over(&layout, row[0] + 20.0, row[1] + 5.0)));
+        let layout = menu.layout(&fonts, 1.0, 1280.0, 720.0);
+        let hall = layout.sub.as_ref().expect("the spaces").rows[1];
+        let over = menu.over(&layout, hall[0] + 10.0, hall[1] + 5.0);
+        assert_eq!(menu.press(over), Some(Action::Space(Space::Hall)));
+    }
+
+    fn labels(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|item| item.label).collect()
+    }
+
+    #[test]
+    fn home_offers_save_and_open_and_a_visit_offers_leave_in_place_of_space() {
+        let home = items(false, Quality::Auto, Space::Hall, false);
+        assert_eq!(
+            labels(&home),
+            [
+                "Look around",
+                "Frame times",
+                "Quality",
+                "Space",
+                "",
+                "Save exhibition…",
+                "Open exhibition…",
+                "",
+                "Close"
+            ]
+        );
+        let visiting = items(false, Quality::Auto, Space::Hall, true);
+        assert_eq!(
+            labels(&visiting),
+            [
+                "Look around",
+                "Frame times",
+                "Quality",
+                "",
+                "Open exhibition…",
+                "Leave exhibition",
+                "",
+                "Close"
+            ]
+        );
+        let actions: Vec<_> = visiting.iter().filter_map(|item| item.action).collect();
+        assert!(actions.contains(&Action::LeaveExhibition));
+        assert!(!actions.contains(&Action::SaveExhibition));
+    }
+
+    #[test]
+    fn a_visits_description_heads_the_menu_wrapped_and_the_items_move_down() {
+        let fonts = Fonts::new();
+        let plain = Menu::open(
+            (100.0, 100.0),
+            items(false, Quality::Auto, Space::Hall, true),
+        );
+        let description = "Ten pictures from the summer by the sea, hung along the north \
+                           wall of the hall and round the divider.\nSecond line.";
+        let noted = plain.clone().with_note(Some(description));
+        assert_eq!(plain.clone().with_note(Some("   ")).note, None);
+        let bare = plain.layout(&fonts, 1.0, 1280.0, 720.0);
+        let layout = noted.layout(&fonts, 1.0, 1280.0, 720.0);
+        assert!(bare.panel.note.is_empty() && bare.panel.note_rule.is_none());
+        let lines: Vec<&str> = layout
+            .panel
+            .note
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert!(lines.len() >= 3, "wrapped: {lines:?}");
+        assert_eq!(lines.last(), Some(&"Second line."));
+        assert_eq!(
+            lines.concat().replace(' ', ""),
+            description.replace([' ', '\n'], "")
+        );
+        // Every line inside the panel, the items below the rule.
+        let rule = layout.panel.note_rule.expect("a rule under it");
+        for (text, row) in &layout.panel.note {
+            assert!(crate::atlas::width(&fonts, label_style(1.0), text) <= NOTE_WIDTH);
+            assert!(row[3] <= rule[1]);
+        }
+        assert!(layout.panel.rows[0][1] >= rule[3]);
+        let shift = layout.panel.rows[0][1] - bare.panel.rows[0][1];
+        assert!(shift > 0.0);
+        assert_eq!(
+            layout.panel.rect[3] - layout.panel.rect[1],
+            bare.panel.rect[3] - bare.panel.rect[1] + shift
+        );
+        // The items still act where they're drawn.
+        let leave = layout.panel.rows[5];
+        assert_eq!(
+            noted
+                .clone()
+                .press(noted.over(&layout, leave[0] + 10.0, leave[1] + 5.0)),
+            Some(Action::LeaveExhibition)
+        );
+        // The note itself is inside the panel but chooses nothing.
+        let (_, first) = &layout.panel.note[0];
+        assert_eq!(
+            noted.over(&layout, first[0] + 20.0, first[1] + 3.0),
+            Over::Panel
+        );
     }
 }

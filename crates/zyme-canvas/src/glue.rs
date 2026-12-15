@@ -460,9 +460,7 @@ macro_rules! studio_glue {
             // (17 November 2026), and Choose… sets it again.
             app.set_input_folder(folders.input.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
             app.set_input_note(match &input {
-                Some(::zyme_io::Input { folder, missing: Some(_) }) => {
-                    format!("Missing: drawing from {}", pretty(folder)).into()
-                }
+                Some(::zyme_io::Input { folder, missing: true }) => ::zyme_io::missing_notice(&pretty(folder)).into(),
                 None if io.takes_input() => "Not set: Import has nothing to draw from.".into(),
                 _ => ::slint::SharedString::new(),
             });

@@ -5,6 +5,9 @@
 //! through the [`PictureSource`] and [`StateStore`] traits.
 
 pub mod canvas;
+pub mod exhibition;
+#[cfg(test)]
+mod exhibition_tests;
 pub mod gallery;
 pub mod grab;
 pub mod input;
@@ -20,15 +23,18 @@ pub mod player;
 pub mod rng;
 pub mod scene;
 pub mod source;
+#[cfg(test)]
+mod space_tests;
 pub mod state;
 pub mod view;
 #[cfg(test)]
 mod view_tests;
 
+pub use exhibition::Exhibition;
 pub use gallery::Gallery;
 pub use input::Input;
 pub use level::HangPose;
-pub use level::Level;
+pub use level::{Level, Space};
 pub use scene::{Camera, CanvasInstance, CanvasKey, Event, FrameStats, Ghost, Hint, Scene, Tier};
 pub use source::{
     MemoryStore, Picture, PictureChange, PictureId, PictureSource, SourceError, StateStore,

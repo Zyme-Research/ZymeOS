@@ -30,6 +30,10 @@ pub(crate) struct Panes {
     pub(crate) roles: Rc<RefCell<Roles>>,
     pub(crate) elsewhere: Vec<PathBuf>,
     pub(crate) elsewhere_rows: Rc<VecModel<Place>>,
+    /// A missing folder clicked in that section ([543]), and the active
+    /// pane's folder then: the inspector shows its card until the pane goes
+    /// elsewhere, or it's back, unlinked or replaced.
+    pub(crate) missing: Option<(PathBuf, PathBuf)>,
     /// The sidebar's places, as the person arranged them, for every pane.
     pub(crate) places: Places,
     /// The sidebar's sections folded away.
@@ -76,6 +80,7 @@ impl Panes {
             roles,
             elsewhere: Vec::new(),
             elsewhere_rows: Rc::new(VecModel::default()),
+            missing: None,
             places,
             folded: Folded::default(),
             drives: drives::Watch::new(),
@@ -508,6 +513,23 @@ impl Panes {
         self.roles.borrow().own(&target).then_some(target)
     }
 
+    /// The folder the inspector's card is for ([540]): the active pane's
+    /// open folder, whatever is selected in it; a folder of your own,
+    /// browsing, in a folder (not the trash or a tag view).
+    pub(crate) fn here_target(&self) -> Option<PathBuf> {
+        let pane = self.active();
+        if pane.picking.is_some() || !pane.in_folder() {
+            return None;
+        }
+        self.roles.borrow().own(&pane.dir).then(|| pane.dir.clone())
+    }
+
+    /// "Use as … for ▸"'s folder: the open folder's from the inspector's
+    /// card (`here`), else the menu's (`io_target`).
+    fn use_target(&self, here: bool) -> Option<PathBuf> {
+        if here { self.here_target() } else { self.io_target() }
+    }
+
     /// The Docs entry "Show documentation" opens, when the menu is for one
     /// of Zyme's kinds of file (`zyme_filing::kinds`) or any other folder,
     /// with a page: the one selected thing, or with nothing selected the
@@ -555,27 +577,76 @@ impl Panes {
         }
     }
 
-    /// The apps "Use as input (or output) for ▸" lists, as it opens.
-    pub(crate) fn app_items(&self, role: Role) -> Vec<ZMenuItem> {
-        self.io_target().map(|dir| self.roles.borrow().apps(&dir, role)).unwrap_or_default()
+    /// The apps "Use as input (or output) for ▸" lists, as it opens: for
+    /// the open folder when `here` (the inspector's card), else the menu's.
+    pub(crate) fn app_items(&self, role: Role, here: bool) -> Vec<ZMenuItem> {
+        self.use_target(here).map(|dir| self.roles.borrow().apps(&dir, role)).unwrap_or_default()
     }
 
     /// An app chosen there: its input (or output) is now the target folder,
     /// and the badges move at once.
-    pub(crate) fn use_as(&mut self, role: Role, slug: &str) {
-        let Some(dir) = self.io_target() else { return };
+    pub(crate) fn use_as(&mut self, role: Role, slug: &str, here: bool) {
+        let Some(dir) = self.use_target(here) else { return };
         let set = self.roles.borrow_mut().set(slug, role, dir);
         match set {
-            Ok(()) => self.restyle(),
+            Ok(()) => {
+                self.restyle();
+                // Allowed, but said plainly.
+                let overlap = self.roles.borrow().overlap(slug);
+                if let Some(overlap) = overlap {
+                    self.active_mut().note = overlap;
+                }
+            }
             Err(err) => self.active_mut().error = err,
         }
     }
 
     /// A folder in the sidebar's section of app folders outside `~/Zyme`,
-    /// opened in the active pane.
+    /// opened in the active pane. One that's missing isn't opened: it's
+    /// selected, and the inspector shows which apps use it, with Unlink and
+    /// Choose another… ([543]).
     pub(crate) fn go_elsewhere(&mut self, index: usize) {
-        if let Some(dir) = self.elsewhere.get(index).cloned() {
+        let Some(dir) = self.elsewhere.get(index).cloned() else { return };
+        if dir.is_dir() {
+            self.missing = None;
             self.active_mut().open_dir(&dir, true);
+        } else {
+            self.missing = Some((dir, self.active().dir.clone()));
+            self.inspector.show();
+        }
+    }
+
+    /// The missing folder whose card the inspector shows, if any.
+    pub(crate) fn missing_folder(&self) -> Option<&Path> {
+        self.missing.as_ref().map(|(dir, _)| dir.as_path())
+    }
+
+    /// Unlink, on a missing folder's card: it's taken out of every app's
+    /// entry that names it.
+    pub(crate) fn unlink_missing(&mut self) {
+        let Some(dir) = self.missing_folder().map(Path::to_owned) else { return };
+        let unlinked = self.roles.borrow_mut().unlink(&dir);
+        match unlinked {
+            Ok(()) => {
+                self.missing = None;
+                self.active_mut().note = format!("unlinked {}", file_name(&dir));
+                self.restyle();
+            }
+            Err(err) => self.active_mut().error = err,
+        }
+    }
+
+    /// Choose another…, answered: every app that used the missing folder
+    /// uses `to` instead.
+    pub(crate) fn replace_missing(&mut self, from: &Path, to: &Path) {
+        let rewired = self.roles.borrow_mut().rewire(from, to);
+        match rewired {
+            Ok(()) => {
+                self.missing = None;
+                self.active_mut().note = format!("{} is used instead", file_name(to));
+                self.restyle();
+            }
+            Err(err) => self.active_mut().error = err,
         }
     }
 
@@ -1095,8 +1166,8 @@ impl Panes {
     }
 
     /// The badges' menus and "Show documentation", the inspector's input
-    /// and output with nothing selected, and the sidebar's app folders
-    /// outside `~/Zyme`.
+    /// and output for the open folder (whatever is selected, [540]), and
+    /// the sidebar's app folders outside `~/Zyme`.
     pub(crate) fn present_roles(&mut self, app: &App) {
         let target = self.io_target();
         app.set_docs_entry(self.docs_entry().unwrap_or_default().into());
@@ -1105,14 +1176,20 @@ impl Panes {
         app.set_io_menu(target.is_some());
         app.set_has_apps(roles.has_apps(Role::Output));
         app.set_has_input_apps(roles.has_apps(Role::Input));
-        let here = target.filter(|_| self.active().selection.is_empty());
+        let here = self.here_target();
         app.set_info_io(here.is_some());
+        let name = here.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
+        app.set_info_here(name.unwrap_or_default().into());
         let (inputs, outputs) =
             here.map(|dir| (roles.said(&dir, Role::Input), roles.said(&dir, Role::Output))).unwrap_or_default();
         app.set_info_inputs(inputs.into());
         app.set_info_outputs(outputs.into());
         let elsewhere = roles.elsewhere();
-        let pane = self.active();
+        let pane = &self.panes[self.active];
+        // The missing folder's card lasts while the pane stays where it was
+        // and the folder is still missing and wired.
+        let missing =
+            self.missing.take().filter(|(dir, at)| *at == pane.dir && elsewhere.contains(dir) && !dir.is_dir());
         let rows: Vec<Place> = elsewhere
             .iter()
             .map(|dir| Place {
@@ -1120,15 +1197,23 @@ impl Panes {
                     .file_name()
                     .map_or_else(|| dir.display().to_string(), |name| name.to_string_lossy().into_owned())
                     .into(),
-                current: pane.in_folder() && pane.dir == *dir,
+                current: missing.as_ref().map_or(pane.in_folder() && pane.dir == *dir, |(gone, _)| gone == dir),
                 accepts: false,
                 trash: false,
-                gone: false,
+                gone: !dir.is_dir(),
                 inputs: roles.said(dir, Role::Input).into(),
                 outputs: roles.said(dir, Role::Output).into(),
             })
             .collect();
+        app.set_info_missing(missing.is_some());
+        if let Some((dir, _)) = &missing {
+            app.set_info_io(false);
+            app.set_info_here(file_name(dir).into());
+            app.set_info_inputs(roles.said(dir, Role::Input).into());
+            app.set_info_outputs(roles.said(dir, Role::Output).into());
+        }
         drop(roles);
+        self.missing = missing;
         self.elsewhere = elsewhere;
         if !self.elsewhere_rows.iter().eq(rows.iter().cloned()) {
             self.elsewhere_rows.set_vec(rows);

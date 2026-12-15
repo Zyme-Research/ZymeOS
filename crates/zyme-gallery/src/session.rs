@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gallery_core::view;
 use gallery_core::{
-    Event, Gallery, HangPose, HungPicture, Input, Level, Picture, PictureChange, PictureId,
-    PictureSource, StateStore,
+    Event, Exhibition, Gallery, HangPose, HungPicture, Input, Level, Picture, PictureChange,
+    PictureId, PictureSource, Space, StateStore,
 };
 use gallery_render::Renderer;
 
@@ -63,6 +63,21 @@ impl ViewHost {
         })
     }
 
+    /// Every picture of `source`, each in the next free slot.
+    fn place_all(&mut self, source: &dyn PictureSource) -> Vec<HungPicture> {
+        let pictures = source.list().unwrap_or_default();
+        let total = pictures.len();
+        let hung: Vec<HungPicture> = pictures
+            .into_iter()
+            .filter_map(|picture| self.place(picture))
+            .collect();
+        eprintln!(
+            "[gallery] view-only: {} of {total} picture(s) hung",
+            hung.len()
+        );
+        hung
+    }
+
     fn free(&mut self, id: &PictureId) {
         for (_, taken) in &mut self.slots {
             if taken.as_ref() == Some(id) {
@@ -80,22 +95,28 @@ pub struct Session {
 }
 
 impl Session {
-    /// The empty room.
-    pub fn empty() -> Self {
+    /// An empty space.
+    pub fn empty(space: Space) -> Self {
         Self {
-            gallery: Gallery::empty(),
+            gallery: Gallery::empty_in(space),
             source: None,
             view: None,
         }
     }
 
     /// The room for arranging: pictures in piles or where the saved state
-    /// left them.
-    pub fn arrange(source: Arc<dyn PictureSource>, store: Box<dyn StateStore>, seed: u64) -> Self {
-        let gallery = Gallery::new(Arc::clone(&source), store, seed);
+    /// left them, in `space` or else the space last saved ([532]).
+    pub fn arrange(
+        source: Arc<dyn PictureSource>,
+        store: Box<dyn StateStore>,
+        seed: u64,
+        space: Option<Space>,
+    ) -> Self {
+        let gallery = Gallery::new_in(Arc::clone(&source), store, seed, space);
         let report = gallery.spawn_report();
         eprintln!(
-            "[gallery] spawned {} canvas body(ies) ({} restored, {} hung, {} fresh, {} stale entr{} pruned)",
+            "[gallery] {}: spawned {} canvas body(ies) ({} restored, {} hung, {} fresh, {} stale entr{} pruned)",
+            gallery.space().name(),
             gallery.canvases().len(),
             report.restored,
             report.hung,
@@ -115,24 +136,52 @@ impl Session {
     }
 
     /// The view-only room, with this binary as the host: every picture of the
-    /// source hung in the next free wall slot.
-    pub fn view_only(source: Arc<dyn PictureSource>) -> Self {
-        let mut host = ViewHost::new(&Level::compile());
-        let pictures = source.list().unwrap_or_default();
-        let total = pictures.len();
-        let hung: Vec<HungPicture> = pictures
-            .into_iter()
-            .filter_map(|picture| host.place(picture))
-            .collect();
-        eprintln!(
-            "[gallery] view-only: {} of {total} picture(s) hung",
-            hung.len()
-        );
+    /// source hung in the next free wall slot of `space`.
+    pub fn view_only(source: Arc<dyn PictureSource>, space: Space) -> Self {
+        let mut host = ViewHost::new(&Level::of(space));
+        let hung = host.place_all(source.as_ref());
         Self {
-            gallery: Gallery::view_only(hung),
+            gallery: Gallery::view_only_in(space, hung),
             source: Some(source),
             view: Some(host),
         }
+    }
+
+    /// A visit to an exhibition ([534]): its pictures hung where it says, in
+    /// its space, read-only (a view-only room with no host following a
+    /// folder: nothing is added, moved, taken down or saved), the pictures
+    /// coming from `source`, the visit's own folder.
+    pub fn visit(exhibition: &Exhibition, source: Arc<dyn PictureSource>) -> Self {
+        Self {
+            gallery: exhibition.visit(),
+            source: Some(source),
+            view: None,
+        }
+    }
+
+    /// Where the pictures come from, if anywhere.
+    pub fn source(&self) -> Option<&Arc<dyn PictureSource>> {
+        self.source.as_ref()
+    }
+
+    /// Show another space ([532], Space ▸): the room switches (arranging,
+    /// each space keeps its own hanging; view-only, the binary hangs the
+    /// folder again in the new space's slots), and the renderer draws the
+    /// new level. Returns false if it's the space shown.
+    pub fn switch_space(&mut self, space: Space, renderer: &mut Renderer) -> bool {
+        if !self.gallery.switch_space(space) {
+            return false;
+        }
+        eprintln!("[gallery] space: {}", space.name());
+        if let (Some(host), Some(source)) = (self.view.as_mut(), self.source.as_ref()) {
+            *host = ViewHost::new(self.gallery.level());
+            for hung in host.place_all(source.as_ref()) {
+                self.gallery.hang(hung);
+            }
+        }
+        renderer.set_level(self.gallery.level());
+        self.exchange(renderer);
+        true
     }
 
     /// Give the renderer the picture source. Call once, before the first
@@ -218,5 +267,11 @@ mod tests {
             host.place(picture(&format!("p{i}")));
         }
         assert_eq!(host.place(picture("late")), None);
+    }
+
+    #[test]
+    fn the_hall_has_wall_for_a_few_hundred_pictures() {
+        let hall = ViewHost::new(&Level::of(Space::Hall));
+        assert_eq!(hall.slots.len(), 263);
     }
 }

@@ -12,6 +12,7 @@ use glam::{Quat, Vec3};
 use crate::args::{Args, Pose};
 use crate::assets;
 use crate::capture::{self, Offscreen};
+use crate::exhibition::{self, Visit};
 use crate::folder::FolderSource;
 use crate::frame::Frame;
 use crate::menu::{self, Menu};
@@ -45,18 +46,31 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
             bundle.full_edge,
         )) as Arc<dyn PictureSource>
     });
-    let mut session = match source {
-        Some(source) if args.view_only => Session::view_only(source),
-        Some(source) => {
-            // Nothing is read from or written to disk unless a state file
-            // was named.
-            let store: Box<dyn StateStore> = match &args.state {
-                Some(path) => Box::new(FileStateStore::new(path.clone())),
-                None => Box::new(MemoryStore::default()),
-            };
-            Session::arrange(source, store, 1)
-        }
-        None => Session::empty(),
+    // The room unless --space names another; arranging with a state file,
+    // the space that file last showed.
+    let space = args.space.unwrap_or_default();
+    // A `.gal` is drawn as a visit to it, in its own space ([534]); its
+    // folder goes when the shot is taken.
+    let visit = args
+        .exhibition
+        .as_ref()
+        .map(|file| Visit::open(file, &exhibition::visits(&args.cache)))
+        .transpose()?;
+    let mut session = match (source, &visit) {
+        (_, Some(visit)) => Session::visit(&visit.exhibition, visit.source(bundle.full_edge)),
+        (source, None) => match source {
+            Some(source) if args.view_only => Session::view_only(source, space),
+            Some(source) => {
+                // Nothing is read from or written to disk unless a state file
+                // was named.
+                let store: Box<dyn StateStore> = match &args.state {
+                    Some(path) => Box::new(FileStateStore::new(path.clone())),
+                    None => Box::new(MemoryStore::default()),
+                };
+                Session::arrange(source, store, 1, args.space)
+            }
+            None => Session::empty(space),
+        },
     };
     let mut renderer = Renderer::with_options(
         &target.device,
@@ -73,7 +87,7 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
         rotation: Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_x(pose.pitch),
     };
 
-    if args.folder.is_some() {
+    if args.folder.is_some() || visit.is_some() {
         session
             .gallery
             .place_player(camera.position, pose.yaw, pose.pitch);
@@ -211,18 +225,27 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
         });
         let menu = shown.menu.then(|| {
             // Open a third of the way in, on Quality, Medium under the
-            // pointer.
+            // pointer; on a visit, closed, its description heading it.
             let mut menu = Menu::open(
                 ((size.0 / 3) as f32, (size.1 / 4) as f32),
                 menu::items(
                     false,
                     args.quality
                         .unwrap_or(zyme_settings::gallery::Quality::Auto),
+                    session.gallery.space(),
+                    visit.is_some(),
                 ),
+            )
+            .with_note(
+                visit
+                    .as_ref()
+                    .map(|visit| visit.exhibition.description.as_str()),
             );
-            menu.highlight = Some(2);
-            menu.sub = Some(2);
-            menu.sub_highlight = Some(2);
+            if visit.is_none() {
+                menu.highlight = Some(2);
+                menu.sub = Some(2);
+                menu.sub_highlight = Some(2);
+            }
             menu
         });
         Overlay::new(&target.device, capture::FORMAT).draw(
@@ -239,6 +262,7 @@ pub fn screenshot(out: &Path, pose: Pose, args: &Args) -> Result<(), String> {
                 palette: style.palette,
                 frame,
                 menu,
+                visiting: visit.is_some(),
                 ..Hud::plain(!free, size.0, size.1, 1.0)
             },
         );

@@ -122,7 +122,7 @@ fn main() {
         Some(folder) => {
             eprintln!("[orb] {} pictures from {}", pictures.len(), folder.display());
             let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            pictures.is_empty().then(|| format!("no pictures in {name}"))
+            folder::missing_note(folder).or_else(|| pictures.is_empty().then(|| format!("no pictures in {name}")))
         }
         None => {
             eprintln!("[orb] the input is unlinked: no pictures");

@@ -2567,7 +2567,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
     assert_eq!(ui.app.get_info_outputs(), "");
     assert!(ui.app.get_io_menu(), "empty space's menu is the open folder's");
-    ui.app.invoke_app_menu("input".into());
+    ui.app.invoke_app_menu("input".into(), false);
     let items: Vec<_> =
         ui.app.get_app_items().iter().map(|item| (item.label.to_string(), item.shortcut.to_string())).collect();
     assert_eq!(
@@ -2575,7 +2575,7 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
         [("Brushes".to_owned(), String::new()), ("Promise".to_owned(), "✓".to_owned())],
         "only apps that take an input, the current one checked"
     );
-    ui.app.invoke_app_menu("output".into());
+    ui.app.invoke_app_menu("output".into(), false);
     let ids: Vec<_> = ui.app.get_app_items().iter().map(|item| item.id.to_string()).collect();
     assert_eq!(ids, ["brushes", "promise"]);
     assert!(ui.app.get_has_apps() && ui.app.get_has_input_apps());
@@ -2587,12 +2587,13 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert!(!ui.app.get_io_menu(), "a file isn't a folder");
     ui.ctx.act(Browser::select_all);
     assert!(!ui.app.get_io_menu(), "nor are several things");
-    assert!(!ui.app.get_info_io());
+    assert!(ui.app.get_info_io(), "the inspector's card stays the open folder's");
+    assert_eq!(ui.app.get_info_here(), "Desktop");
     ui.ctx.act(|b| b.select_only(refs.clone()));
     assert!(ui.app.get_io_menu());
-    ui.app.invoke_app_menu("input".into());
+    ui.app.invoke_app_menu("input".into(), false);
     assert!(ui.app.get_app_items().iter().all(|item| item.shortcut.is_empty()));
-    ui.app.invoke_use_as("input".into(), "promise".into());
+    ui.app.invoke_use_as("input".into(), "promise".into(), false);
     assert_eq!(ui.app.get_error(), "");
     let entries = config.read().expect("read");
     assert_eq!(entries["promise"].input.as_deref(), Some(refs.as_path()));
@@ -2600,13 +2601,13 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     assert_eq!(badges_of(&ui, "refs"), ("Input for Promise".to_owned(), String::new()));
     assert_eq!(elsewhere(&ui)[1], ("refs".to_owned(), "Input for Promise".to_owned(), String::new()));
     // Its output too: one row, both badges.
-    ui.app.invoke_use_as("output".into(), "brushes".into());
+    ui.app.invoke_use_as("output".into(), "brushes".into(), false);
     assert_eq!(
         elsewhere(&ui),
         [("refs".to_owned(), "Input for Promise".to_owned(), "Output for Brushes".to_owned()), promise_out.clone()]
     );
     // An app that never joined has nothing to give an input to.
-    ui.app.invoke_use_as("input".into(), "viz".into());
+    ui.app.invoke_use_as("input".into(), "viz".into(), false);
     assert!(!ui.app.get_error().is_empty());
 
     // The section opens its folder, marked while it's open.
@@ -2621,6 +2622,8 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     // follows it, badges, section and all.
     let mut promise = config.join("promise", true).0;
     promise.set_input(pics.clone()).expect("set");
+    // Made, so it's in ~/Zyme rather than missing ([543]).
+    fs::create_dir_all(zyme.join("Brushes")).expect("made");
     config
         .change(|entries| entries.get_mut("brushes").expect("joined").output = Some(zyme.join("Brushes")))
         .expect("change");
@@ -2631,6 +2634,83 @@ fn badges_menus_and_the_sidebar_follow_io_json_both_ways() {
     ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
     assert_eq!(badges_of(&ui, "pics"), ("Input for Promise".to_owned(), String::new()));
     assert!(!ui.ctx.panes.borrow_mut().follow_disk(), "nothing more changed");
+}
+
+/// [540]: the open folder's card stays at the inspector's top while things
+/// are selected, and its "use as … ▸" acts on the open folder, never the
+/// selection; a selected folder's own menu still acts on that folder.
+#[test]
+fn the_open_folders_card_stays_while_files_are_selected() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("io-card", &["home/Zyme/pics/a.png"], &["home/Zyme/pics/sub"]);
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    let pics = zyme.join("pics");
+    picture(&pics.join("a.png"), 4, 3);
+    let (ui, config) = io_window(&zyme, &home, &scratch.0);
+    config.join("promise", true).0.set_input(pics.clone()).expect("set");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+    ui.ctx.act(|b| _ = b.open_dir(&pics, true));
+    assert!(ui.app.get_info_shown());
+
+    // A picture selected: the card is still the folder's, and working.
+    ui.ctx.act(|b| b.select_only(pics.join("a.png")));
+    assert_eq!(ui.app.get_info_selected(), 1);
+    assert!(ui.app.get_info_io());
+    assert_eq!(ui.app.get_info_here(), "pics");
+    assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+    assert!(!ui.app.get_io_menu(), "the picture's own menu has no Use as");
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui.app, "use as output ▸").any(|e| e.size().width > 0.0),
+        "the card's button is on screen"
+    );
+    ui.click("use as output ▸");
+    let ids: Vec<_> = ui.app.get_app_items().iter().map(|item| item.id.to_string()).collect();
+    assert_eq!(ids, ["brushes", "promise"], "the apps, listed for the open folder");
+    ui.app.invoke_use_as("output".into(), "brushes".into(), true);
+    assert_eq!(ui.app.get_error(), "");
+    assert_eq!(config.read().expect("read")["brushes"].output.as_deref(), Some(pics.as_path()));
+    assert_eq!(ui.ctx.panes.borrow().active().selection.len(), 1, "the selection is kept");
+    assert_eq!(ui.app.get_info_outputs(), "Output for Brushes");
+
+    // A folder selected: its own menu acts on it, the card on the open folder.
+    let sub = pics.join("sub");
+    ui.ctx.act(|b| b.select_only(sub.clone()));
+    assert!(ui.app.get_io_menu());
+    ui.app.invoke_use_as("input".into(), "brushes".into(), false);
+    assert_eq!(config.read().expect("read")["brushes"].input.as_deref(), Some(sub.as_path()));
+    assert_eq!(ui.app.get_info_here(), "pics");
+    assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+    // Brushes' output is `pics` and its input is now inside it ([546]):
+    // allowed, and said.
+    let note = ui.ctx.panes.borrow().active().note.clone();
+    assert!(note.starts_with("Brushes's input ") && note.contains("is inside its output"), "{note}");
+    // The same folder for both says so too.
+    ui.ctx.act(|b| b.select_only(sub.clone()));
+    ui.app.invoke_use_as("output".into(), "brushes".into(), false);
+    let note = ui.ctx.panes.borrow().active().note.clone();
+    assert!(note.starts_with("Brushes's input and output are both "), "{note}");
+}
+
+/// [546]: a folder open in a pane that's removed from under it takes the
+/// pane up to the nearest folder that still exists.
+#[test]
+fn a_vanished_open_folder_leaves_the_pane_on_its_parent() {
+    let dir = std::env::temp_dir().join(format!("zyme-files-vanish-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let deep = dir.join("a").join("b");
+    fs::create_dir_all(&deep).expect("folders");
+    let (send, _receive) = futures_channel::mpsc::unbounded();
+    let mut browser = Browser::new(None, Thumbnailer::new(send));
+    assert!(browser.open_dir(&deep, true));
+    fs::remove_dir_all(dir.join("a").join("b")).expect("removed");
+    assert!(browser.follow_disk());
+    assert_eq!(browser.dir, dir.join("a"), "up to the parent");
+    assert!(browser.error.is_empty(), "no error with old entries listed");
+    fs::remove_dir_all(dir.join("a")).expect("removed");
+    browser.reload(None);
+    assert_eq!(browser.dir, dir, "up past every folder that's gone");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The menu items labelled `label` on screen: how many, and the first's y.
@@ -3801,4 +3881,51 @@ fn tags_are_made_renamed_merged_deleted_and_dropped_on_from_tags() {
     ui.app.invoke_ask_confirmed();
     assert_eq!(status(&ui), "empty deleted");
     assert!(sidebar(&ui).is_empty());
+}
+
+/// [543]: a wired folder that's gone is listed under ELSEWHERE as missing,
+/// dimmed; clicking it opens nothing, and the inspector says which apps
+/// use it, with Unlink, which takes it out of their entries.
+#[test]
+fn a_missing_folder_is_marked_in_elsewhere_and_can_be_unlinked() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("io-missing", &[], &["home/Zyme/pics", "home/Desktop/refs"]);
+    let home = scratch.0.join("home");
+    let zyme = home.join("Zyme");
+    let refs = home.join("Desktop/refs");
+    let (ui, config) = io_window(&zyme, &home, &scratch.0);
+    config.join("promise", true).0.set_input(refs.clone()).expect("set");
+    assert!(ui.ctx.panes.borrow_mut().follow_disk());
+    ui.ctx.act(|b| _ = b.open_dir(&zyme, true));
+    let gone = |ui: &Window| -> Vec<(String, bool)> {
+        ui.app.get_elsewhere().iter().map(|place| (place.name.to_string(), place.gone)).collect()
+    };
+    assert_eq!(gone(&ui), [("Brushes".to_owned(), false), ("refs".to_owned(), false), ("Promise".to_owned(), false)]);
+
+    // Trashed: still listed, marked missing, and nothing makes it again.
+    fs::remove_dir_all(&refs).expect("trashed");
+    ui.ctx.with(|_| {});
+    assert_eq!(gone(&ui)[1], ("refs".to_owned(), true));
+    assert!(!ui.app.get_info_missing());
+
+    // Clicked: no error and no move; the row is selected and the
+    // inspector shows its apps.
+    ui.app.invoke_go_elsewhere(1);
+    assert_eq!(ui.app.get_error(), "");
+    assert_eq!(ui.ctx.panes.borrow().active().dir, zyme, "nothing is opened");
+    assert!(ui.app.get_elsewhere().row_data(1).is_some_and(|place| place.current));
+    assert!(ui.app.get_info_shown());
+    assert!(ui.app.get_info_missing());
+    assert_eq!(ui.app.get_info_here(), "refs");
+    assert_eq!(ui.app.get_info_inputs(), "Input for Promise");
+    assert!(!refs.exists());
+
+    // Unlink: Promise's input is taken out, and the row goes.
+    ui.app.invoke_unlink_missing();
+    assert_eq!(ui.app.get_error(), "");
+    let entries = config.read().expect("read");
+    assert_eq!(entries["promise"].input, None);
+    assert_eq!(entries["promise"].output, Some(home.join("Promise")), "the output is let be");
+    assert!(!ui.app.get_info_missing());
+    assert_eq!(gone(&ui).len(), 2);
 }

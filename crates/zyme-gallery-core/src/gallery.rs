@@ -9,15 +9,15 @@ use glam::{Quat, Vec3};
 use crate::canvas::Canvas;
 use crate::grab::Grab;
 use crate::input::Input;
-use crate::level::Level;
+use crate::level::{Level, Space};
 use crate::lod::Lod;
 use crate::physics::{FIXED_DT, Physics};
 use crate::piles;
-use crate::player::Player;
+use crate::player::{Player, SPAWN};
 use crate::rng::Rng;
 use crate::scene::{Camera, CanvasInstance, CanvasKey, Event, FrameStats, Hint, Scene};
 use crate::source::{Picture, PictureChange, PictureId, PictureSource, StateStore};
-use crate::state::{self, Debounce, SavedState};
+use crate::state::{self, Debounce, SavedSpaces, SavedState};
 use crate::view::{self, HungPicture};
 
 /// Anti-teleport clamp on one frame's delta, seconds.
@@ -56,6 +56,9 @@ pub struct SpawnReport {
 /// The room and everything in it.
 pub struct Gallery {
     level: Level,
+    /// The saved hangings of the spaces not shown ([532]), kept to be
+    /// written back beside the shown one's and restored on a switch.
+    elsewhere: SavedSpaces,
     physics: Physics,
     player: Player,
     mode: Mode,
@@ -87,15 +90,21 @@ pub struct Gallery {
 impl Gallery {
     /// An empty room.
     pub fn empty() -> Self {
-        let level = Level::compile();
+        Self::empty_in(Space::Room)
+    }
+
+    /// An empty space.
+    pub fn empty_in(space: Space) -> Self {
+        let level = Level::of(space);
         let mut physics = Physics::new(&level);
-        let player = Player::new(&mut physics);
+        let player = spawn_player(&level, &mut physics);
         let camera = Camera {
             position: player.eye(&physics),
             rotation: player.rotation(),
         };
         Self {
             level,
+            elsewhere: SavedSpaces::default(),
             physics,
             player,
             mode: Mode::Arrange,
@@ -131,17 +140,34 @@ impl Gallery {
     /// saved entry whose picture is gone spawns nothing. `seed` fixes the pile
     /// layout. Pictures added to or removed from the source while the room
     /// runs appear and disappear, and every change is saved back to `store`.
-    pub fn new(source: Arc<dyn PictureSource>, mut store: Box<dyn StateStore>, seed: u64) -> Self {
-        let mut gallery = Self::empty();
+    ///
+    /// The room opens in the space it was last saved in ([532]).
+    pub fn new(source: Arc<dyn PictureSource>, store: Box<dyn StateStore>, seed: u64) -> Self {
+        Self::new_in(source, store, seed, None)
+    }
+
+    /// [`Gallery::new`], in `space` if one is given rather than the space
+    /// last saved.
+    pub fn new_in(
+        source: Arc<dyn PictureSource>,
+        mut store: Box<dyn StateStore>,
+        seed: u64,
+        space: Option<Space>,
+    ) -> Self {
+        // A store with nothing readable starts fresh.
+        let mut saved = store
+            .load()
+            .map(|json| SavedSpaces::parse(&json))
+            .unwrap_or_default();
+        let space = space.unwrap_or(saved.space);
+        let mut gallery = Self::empty_in(space);
         gallery.rng = Rng::new(seed);
         // A source that cannot list starts an empty room; the watch may still
-        // deliver pictures later. A store with nothing readable starts fresh.
+        // deliver pictures later.
         let pictures = source.list().unwrap_or_default();
-        let saved = store
-            .load()
-            .map(|json| SavedState::parse(&json))
-            .unwrap_or_default();
-        let reconciled = state::reconcile(pictures, &saved);
+        let shown = saved.take(space);
+        gallery.elsewhere = saved;
+        let reconciled = state::reconcile(pictures, &shown);
         gallery.report = SpawnReport {
             restored: reconciled.restored.len(),
             hung: reconciled.restored.iter().filter(|(_, e)| e.hung).count(),
@@ -170,7 +196,12 @@ impl Gallery {
     /// one. The host may [`Gallery::hang`] and [`Gallery::take_away`] pictures
     /// while the room runs.
     pub fn view_only(pictures: Vec<HungPicture>) -> Self {
-        let mut gallery = Self::empty();
+        Self::view_only_in(Space::Room, pictures)
+    }
+
+    /// [`Gallery::view_only`] in `space`.
+    pub fn view_only_in(space: Space, pictures: Vec<HungPicture>) -> Self {
+        let mut gallery = Self::empty_in(space);
         gallery.mode = Mode::ViewOnly;
         for picture in pictures {
             gallery.hang(picture);
@@ -251,8 +282,13 @@ impl Gallery {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        let json = SavedState::snapshot(&self.canvases, &self.physics).to_json();
-        if let Err(err) = store.save(&json) {
+        let mut document = self.elsewhere.clone();
+        document.space = self.level.space();
+        document.put(
+            self.level.space(),
+            SavedState::snapshot(&self.canvases, &self.physics),
+        );
+        if let Err(err) = store.save(&document.to_json()) {
             self.events.push(Event::SaveFailed(err));
         }
     }
@@ -334,6 +370,11 @@ impl Gallery {
         self.grab.forget(canvas.key);
         self.lod.forget(canvas.key, &mut self.events);
         self.physics.remove_body(canvas.body);
+        // It leaves every space it hung in, not only this one: a gap stays
+        // where it was, and nothing else moves.
+        for (_, hanging) in &mut self.elsewhere.hangings {
+            hanging.forget(canvas.picture.id.as_str());
+        }
         self.events.push(Event::PictureRemoved {
             key: canvas.key,
             id: canvas.picture.id,
@@ -359,6 +400,61 @@ impl Gallery {
     /// The static level.
     pub fn level(&self) -> &Level {
         &self.level
+    }
+
+    /// The space shown.
+    pub fn space(&self) -> Space {
+        self.level.space()
+    }
+
+    /// Show another space ([532]). Every canvas leaves the old one (raising
+    /// [`Event::PictureRemoved`]) and the player starts afresh at the new
+    /// one's spawn. Arranging, the old space's hanging is kept and the new
+    /// one's restored exactly; pictures it has never held drop into its
+    /// piles; and the document, the new space with it, is written at once.
+    /// View-only, the new space starts empty for the host to hang again.
+    /// Returns false, doing nothing, if `space` is the one shown. The host
+    /// gives the renderer the new [`Gallery::level`].
+    pub fn switch_space(&mut self, space: Space) -> bool {
+        let leaving = self.level.space();
+        if space == leaving {
+            return false;
+        }
+        let snapshot = SavedState::snapshot(&self.canvases, &self.physics);
+        let mut pictures = Vec::with_capacity(self.canvases.len());
+        for canvas in std::mem::take(&mut self.canvases) {
+            self.lod.forget(canvas.key, &mut self.events);
+            self.events.push(Event::PictureRemoved {
+                key: canvas.key,
+                id: canvas.picture.id.clone(),
+            });
+            pictures.push(canvas.picture);
+        }
+        if self.standing.take().is_some() {
+            self.events.push(Event::StandingInFront(None));
+        }
+        self.level = Level::of(space);
+        self.physics = Physics::new(&self.level);
+        self.player = spawn_player(&self.level, &mut self.physics);
+        self.camera = self.true_camera();
+        self.grab = Grab::new();
+        self.accumulator = 0.0;
+        self.settle_pending = false;
+        self.settle_was_active = false;
+        if self.mode == Mode::Arrange {
+            self.elsewhere.put(leaving, snapshot);
+            let arriving = self.elsewhere.take(space);
+            let reconciled = state::reconcile(pictures, &arriving);
+            for (picture, entry) in reconciled.restored {
+                if let Some((position, rotation)) = entry.pose {
+                    self.spawn_canvas(picture, position, rotation, entry.scale, entry.hung);
+                }
+            }
+            self.spawn_piles(reconciled.fresh);
+            self.events.push(Event::LayoutChanged);
+            self.flush();
+        }
+        true
     }
 
     /// The player.
@@ -566,6 +662,12 @@ impl Gallery {
     pub fn drain_events(&mut self) -> std::vec::Drain<'_, Event> {
         self.events.drain(..)
     }
+}
+
+/// The player at a level's spawn, standing on its floor.
+fn spawn_player(level: &Level, physics: &mut Physics) -> Player {
+    let ((x, z), yaw) = level.spawn();
+    Player::at(physics, Vec3::new(x, SPAWN.y, z), yaw)
 }
 
 #[cfg(test)]

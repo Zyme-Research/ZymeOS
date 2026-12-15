@@ -119,15 +119,27 @@ pub fn trashed_file(item: &TrashItem) -> PathBuf {
 }
 
 /// Puts each item back where it came from. A name that's been taken there
-/// since gets ` 2` (` 3`…), and a folder that's gone is made again. Returns
-/// where each landed, or the first failure; what went before it stays put.
+/// since gets ` 2` (` 3`…), and a folder that's gone is made again. A folder
+/// that lands under another name is followed in the input/output config, so
+/// an app wired to it keeps it. Returns where each landed, or the first
+/// failure; what went before it stays put.
 pub fn put_back(items: Vec<TrashItem>) -> Result<Vec<PathBuf>, String> {
+    put_back_following(items, zyme_io::follow_rename)
+}
+
+/// [`put_back`], with what follows a folder that came back under another
+/// name given, so a test can point it at a scratch config.
+fn put_back_following(items: Vec<TrashItem>, follow_to: impl Fn(&Path, &Path)) -> Result<Vec<PathBuf>, String> {
     let mut landed = Vec::new();
     for item in items {
         let parent = item.original_parent.clone();
         fs::create_dir_all(&parent).map_err(|e| describe(&parent, &e))?;
         let target = free_name(&parent, &item.name);
+        let original = item.original_path();
         bin::restore(item, &target)?;
+        if target != original && target.is_dir() {
+            follow_to(&original, &target);
+        }
         landed.push(target);
     }
     Ok(landed)
@@ -544,6 +556,39 @@ mod tests {
         let moved = paste(&[renamed], &elsewhere, Paste::Move).expect("move");
         assert!(app.refresh());
         assert_eq!(app.folders().input, Some(moved[0].join("faces")));
+    }
+
+    /// [544]: a trashed folder that comes back as "Name 2" (its name was
+    /// taken meanwhile) takes the apps wired to it along.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_folder_put_back_under_another_name_is_followed_in_the_io_config() {
+        scratch_trash();
+        let scratch = Scratch::new("put-back-follow");
+        let config = zyme_io::Config::at(scratch.0.join("config/zyme/io.json"), scratch.0.join("Zyme"));
+        let (mut app, error) = config.join("promise", true);
+        assert!(error.is_none());
+        let wired = scratch.0.join("Refs");
+        fs::create_dir_all(wired.join("faces")).expect("dirs");
+        app.set_input(wired.join("faces")).expect("set");
+
+        trash(std::slice::from_ref(&wired)).expect("trash");
+        fs::create_dir_all(&wired).expect("a new folder of that name");
+        let follow = |from: &Path, to: &Path| {
+            config.follow_rename(from, to).expect("follow");
+        };
+        let landed = put_back_following(ours(&scratch.0), follow).expect("put back");
+        assert_eq!(landed, [scratch.0.join("Refs 2")]);
+        assert!(app.refresh());
+        assert_eq!(app.folders().input, Some(scratch.0.join("Refs 2/faces")));
+
+        // Back under its own name, nothing needs telling.
+        fs::remove_dir_all(&wired).expect("gone");
+        trash(&landed).expect("trash");
+        let told = std::cell::Cell::new(false);
+        let landed = put_back_following(ours(&scratch.0), |_, _| told.set(true)).expect("put back");
+        assert_eq!(landed, [scratch.0.join("Refs 2")]);
+        assert!(!told.get());
     }
 
     #[test]

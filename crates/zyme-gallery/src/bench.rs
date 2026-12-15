@@ -23,8 +23,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gallery_core::{Input, MemoryStore, PictureSource};
+use gallery_core::{Input, MemoryStore, PictureSource, Space};
 use gallery_render::Renderer;
+use glam::Vec3;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -50,6 +51,20 @@ const STEP: f32 = 1.0 / 60.0;
 const SEED: u64 = 20_261_117;
 /// Pointer travel per frame that turns the view 90° in one second.
 const QUARTER_TURN: f32 = std::f32::consts::FRAC_PI_2 / 60.0 / 0.002;
+
+/// Where the walk starts, if not at the space's spawn. The walk was laid
+/// out for the room's open floor; from the hall's spawn by the west door it
+/// would spend a quarter of the run with the divider filling the view and as
+/// long again against the north wall and the divider's bar, which measures
+/// standing nose to a wall rather than the hall. So in the hall it starts
+/// by the same door wall in the south aisle, looking east, and tours the
+/// floor as it does in the room ([532], `apps/gallery.md` §6).
+pub fn start(space: Space) -> Option<(Vec3, f32)> {
+    match space {
+        Space::Room => None,
+        Space::Hall => Some((Vec3::new(-17.5, 1.7, 6.5), -std::f32::consts::FRAC_PI_2)),
+    }
+}
 
 /// The scripted walk: what the player does on frame `frame` of `total`. The
 /// phases are fixed fractions of the run, so a shorter run is the same walk
@@ -180,10 +195,19 @@ impl Run {
         // The benchmark never touches a state file: every run starts from the
         // same fresh piles (or the same wall slots, view-only).
         let session = if args.view_only {
-            Session::view_only(source)
+            Session::view_only(source, args.space.unwrap_or_default())
         } else {
-            Session::arrange(source, Box::new(MemoryStore::default()), SEED)
+            Session::arrange(
+                source,
+                Box::new(MemoryStore::default()),
+                SEED,
+                Some(args.space.unwrap_or_default()),
+            )
         };
+        let mut session = session;
+        if let Some((eye, yaw)) = start(session.gallery.space()) {
+            session.gallery.place_player(eye, yaw, 0.0);
+        }
         let mut renderer = Renderer::with_options(
             device,
             queue,

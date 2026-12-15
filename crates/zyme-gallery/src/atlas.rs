@@ -593,6 +593,54 @@ pub fn elide(fonts: &Fonts, style: TextStyle, text: &str, room: f32) -> String {
     String::new()
 }
 
+/// `text` broken into lines no wider than `room`: at its own line breaks,
+/// then between words, a word wider than `room` broken where it must; at
+/// most `most` lines, the last cut short with an ellipsis when more would
+/// follow ([534]: an exhibition's description in the menu).
+pub fn wrap(fonts: &Fonts, style: TextStyle, text: &str, room: f32, most: usize) -> Vec<String> {
+    let fits = |line: &str| width(fonts, style, line) <= room;
+    let mut lines: Vec<String> = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let tried = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if fits(&tried) {
+                line = tried;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            // A word too wide for a line of its own is broken in it.
+            for ch in word.chars() {
+                line.push(ch);
+                if !fits(&line) && line.chars().count() > 1 {
+                    line.pop();
+                    lines.push(std::mem::replace(&mut line, ch.to_string()));
+                }
+            }
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if lines.len() > most {
+        lines.truncate(most);
+        if let Some(last) = lines.last_mut() {
+            *last = elide(fonts, style, &format!("{last} …"), room);
+            if !last.ends_with('…') {
+                last.push('…');
+            }
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,14 +11,22 @@
 //! listing, the watching and the copies. When the input changes, the old
 //! folder's pictures are reported removed and the new one's added, so the
 //! room re-piles without a restart.
+//!
+//! An input that's missing from disk (trashed, say) is an empty room, as an
+//! unlinked one is, and nothing falls back to `~/Zyme` ([543]). Its
+//! hanging is kept: the window's store writes nothing while the input is
+//! missing ([`HeldStore`]), and when the folder is back the window reads
+//! the room again from it, so every picture returns where it hung.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use gallery_core::{Picture, PictureChange, PictureId, PictureSource, SourceError, Tier};
-use zyme_io::{AppIo, Config, Folders};
+use gallery_core::{
+    Picture, PictureChange, PictureId, PictureSource, SourceError, StateStore, Tier,
+};
+use zyme_io::{AppIo, Config};
 
 use crate::folder::FolderSource;
 
@@ -29,8 +37,9 @@ pub const TITLE: &str = "Gallery";
 /// The Wayland app_id: the `.desktop` file's name, so the shell matches the
 /// window to its start-menu entry.
 pub const APP_ID: &str = "zyme-gallery";
-/// How often io.json is looked at (one `stat`) for a rewired input.
-const FOLLOW_EVERY: Duration = Duration::from_millis(500);
+/// How often io.json is looked at (one `stat`) for a rewired input, and
+/// by the window for a missing one.
+pub const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 
 /// `<cache>/zyme/gallery`: where the 256 px and 1024 px copies go.
 pub fn cache() -> Option<PathBuf> {
@@ -46,22 +55,78 @@ pub fn state() -> Option<PathBuf> {
     Some(config.file().parent()?.join(format!("{SLUG}-room.json")))
 }
 
-/// Its io.json entry. An app that never ran gets `~/Zyme` in and no
-/// output: `Config::join` alone would give it an output folder
-/// (`~/Gallery`) it never writes. An entry already there is kept.
+/// Its io.json entry. An app that never ran gets `~/Zyme` in and, since
+/// exhibitions ([534]), `~/Gallery` out, where Save exhibition… writes its
+/// `.gal` files; until then Gallery wrote nothing and joined with no
+/// output. An entry already there is kept as it is, so one from before
+/// [534] has no output and saves into Home, as any app whose output is
+/// unlinked does, until one is set (Files' Use as output for ▸ Gallery).
 pub fn join(config: &Config) -> AppIo {
-    let default = config.default_input();
-    let _ = config.change(|entries| {
-        entries.entry(SLUG.to_owned()).or_insert_with(|| Folders {
-            input: Some(default.clone()),
-            output: None,
-        });
-    });
     let (io, error) = config.join(SLUG, true);
     if let Some(err) = error {
         eprintln!("[gallery] io.json: {err}");
     }
     io
+}
+
+/// Where Save exhibition… writes ([534]): io.json's output for `gallery` as
+/// set, whether or not it's there (the save makes it), or Home when it's
+/// unlinked or there's no io.json.
+pub fn output_folder() -> PathBuf {
+    Config::open()
+        .map(|config| join(&config).export_folder())
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Gallery's input folder as io.json has it, if it's missing from disk:
+/// set, but not a folder now. `None` when it's there, unlinked, or there's
+/// no entry to read.
+pub fn input_missing(config: &Config) -> Option<PathBuf> {
+    let folders = config.read().ok()?.remove(SLUG)?;
+    folders.input.filter(|folder| !folder.is_dir())
+}
+
+/// The room's store, held while Gallery's input is missing: a save then
+/// writes nothing, so the empty room doesn't prune the hanging, and it
+/// comes back intact with the folder ([543]). Asked at each save, so a
+/// folder trashed just before the window closes is caught too.
+pub struct HeldStore {
+    store: Box<dyn StateStore>,
+    config: Config,
+}
+
+impl HeldStore {
+    /// `store`, held while `config`'s `gallery` input is missing.
+    pub fn new(store: Box<dyn StateStore>, config: Config) -> Self {
+        Self { store, config }
+    }
+}
+
+impl StateStore for HeldStore {
+    fn load(&mut self) -> Option<String> {
+        self.store.load()
+    }
+
+    fn save(&mut self, json: &str) -> Result<(), SourceError> {
+        if let Some(folder) = input_missing(&self.config) {
+            eprintln!(
+                "[gallery] {} is missing: the room isn't written",
+                folder.display()
+            );
+            return Ok(());
+        }
+        self.store.save(json)
+    }
+}
+
+/// `path` as it's shown to the person: `~/…` inside Home.
+pub fn shown(path: &std::path::Path) -> String {
+    match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(PathBuf::from)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 /// The pictures of whatever folder io.json names for `gallery`.
@@ -75,8 +140,8 @@ pub struct ZymeSource {
 struct Following {
     /// Its entry, kept in step with io.json; `None` with no config folder.
     io: Option<AppIo>,
-    /// The folder shown, `None` when the input is unlinked (an empty room),
-    /// and the port's source on it.
+    /// The folder shown, `None` when the input is unlinked or missing (an
+    /// empty room), and the port's source on it.
     folder: Option<PathBuf>,
     source: Option<FolderSource>,
     /// What the room has been told is there, to take away on a rewire.
@@ -93,13 +158,15 @@ impl ZymeSource {
     /// Following `io` (or showing nothing without one), caching in `cache`
     /// full-size copies of `full_edge` px.
     pub fn with(io: Option<AppIo>, cache: PathBuf, full_edge: u32) -> Self {
-        let folder = io
-            .as_ref()
-            .and_then(|io| io.input())
-            .map(|input| input.folder);
-        match &folder {
-            Some(folder) => eprintln!("[gallery] pictures from {}", folder.display()),
-            None => eprintln!("[gallery] the input is unlinked: an empty room"),
+        let input = io.as_ref().and_then(AppIo::input);
+        let folder = shown_folder(input.clone());
+        match (&folder, &input) {
+            (Some(folder), _) => eprintln!("[gallery] pictures from {}", folder.display()),
+            (None, Some(input)) => eprintln!(
+                "[gallery] {} is missing: an empty room",
+                input.folder.display()
+            ),
+            (None, None) => eprintln!("[gallery] the input is unlinked: an empty room"),
         }
         let source = folder
             .clone()
@@ -124,6 +191,13 @@ impl ZymeSource {
     }
 }
 
+/// The folder to show for `input`: none when it's unlinked or missing.
+fn shown_folder(input: Option<zyme_io::Input>) -> Option<PathBuf> {
+    input
+        .filter(|input| !input.missing)
+        .map(|input| input.folder)
+}
+
 impl Following {
     /// The folder io.json names now, if it's moved since it was last looked
     /// at: `Some(new)`, where `new` is `None` for an unlinked input.
@@ -134,7 +208,7 @@ impl Following {
         self.looked = now;
         let io = self.io.as_mut()?;
         io.refresh();
-        let folder = io.input().map(|input| input.folder);
+        let folder = shown_folder(io.input());
         (folder != self.folder).then_some(folder)
     }
 
@@ -160,7 +234,7 @@ impl PictureSource for ZymeSource {
             // Listing reads each picture's header, once, on this frame.
             match &folder {
                 Some(folder) => eprintln!("[gallery] now showing {}", folder.display()),
-                None => eprintln!("[gallery] the input was unlinked"),
+                None => eprintln!("[gallery] the input was unlinked or is missing"),
             }
             let gone = std::mem::take(&mut following.shown);
             following.source = folder
@@ -204,6 +278,8 @@ mod tests {
     use std::fs;
     use std::thread;
 
+    use zyme_io::Folders;
+
     use super::*;
 
     /// A home with an io.json, removed when the test ends.
@@ -242,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn joins_with_zyme_in_and_no_output() {
+    fn joins_with_zyme_in_and_gallery_out() {
         let home = Home::new("join");
         let config = home.config();
         let io = join(&config);
@@ -252,7 +328,9 @@ mod tests {
             .remove(SLUG)
             .expect("an entry");
         assert_eq!(folders.input, Some(home.0.join("Zyme")));
-        assert_eq!(folders.output, None);
+        // Where exhibitions are saved ([534]), made as it joins.
+        assert_eq!(folders.output, Some(home.0.join("Gallery")));
+        assert!(home.0.join("Gallery").is_dir());
         assert_eq!(io.folders(), &folders);
         // Joining again keeps what's there.
         config
@@ -270,6 +348,8 @@ mod tests {
             join(&config).folders().input,
             Some(home.0.join("elsewhere"))
         );
+        // An entry from before [534], with no output, keeps none.
+        assert_eq!(join(&config).folders().output, None);
     }
 
     #[test]
@@ -317,6 +397,51 @@ mod tests {
         // The new folder's pictures are served; the old one's aren't.
         assert!(source.bytes(&PictureId::new("b.png"), Tier::Full).is_ok());
         assert!(source.bytes(&PictureId::new("a.png"), Tier::Full).is_err());
+    }
+
+    #[test]
+    fn a_missing_input_is_an_empty_room_and_its_hanging_is_kept() {
+        let home = Home::new("missing");
+        home.picture("Zyme/a.png");
+        home.picture("Wall/b.png");
+        let config = home.config();
+        let mut io = join(&config);
+        io.set_input(home.0.join("Wall")).expect("wires");
+        let source = ZymeSource::with(Some(join(&config)), home.0.join("cache"), 1024);
+        assert_eq!(names(&source.list().expect("lists")), ["b.png"]);
+        let memory = gallery_core::MemoryStore::with("hung");
+        let mut store = HeldStore::new(Box::new(memory.clone()), config.clone());
+        assert_eq!(input_missing(&config), None);
+
+        // Trashed: the room empties, and nothing falls back to ~/Zyme.
+        fs::rename(home.0.join("Wall"), home.0.join("Trashed")).expect("trashes");
+        assert_eq!(input_missing(&config), Some(home.0.join("Wall")));
+        let mut changes = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while changes.is_empty() && Instant::now() < deadline {
+            changes.extend(source.poll_changes());
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(changes, [PictureChange::Removed(PictureId::new("b.png"))]);
+        assert!(!home.0.join("Wall").exists(), "not made again");
+        let fresh = ZymeSource::with(Some(join(&config)), home.0.join("cache"), 1024);
+        assert_eq!(fresh.list().expect("lists"), Vec::new());
+        // The empty room's save writes nothing: the hanging stays.
+        store.save("empty").expect("held");
+        assert_eq!(store.load().as_deref(), Some("hung"));
+        assert_eq!(
+            config.read().expect("reads")[SLUG].input,
+            Some(home.0.join("Wall")),
+            "the wiring is kept"
+        );
+
+        // Put back: saved again, and shown again.
+        fs::rename(home.0.join("Trashed"), home.0.join("Wall")).expect("puts back");
+        assert_eq!(input_missing(&config), None);
+        store.save("again").expect("saves");
+        assert_eq!(memory.document().as_deref(), Some("again"));
+        let back = ZymeSource::with(Some(join(&config)), home.0.join("cache"), 1024);
+        assert_eq!(names(&back.list().expect("lists")), ["b.png"]);
     }
 
     #[test]

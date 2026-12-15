@@ -21,7 +21,7 @@ use std::sync::Arc;
 use gallery_core::scene::{BACKGROUND_SRGB, GHOST_COLOR_SRGB, GHOST_OPACITY};
 use gallery_core::{CanvasKey, Event, Level, PictureSource, Scene};
 
-use lighting::{Lights, PANEL_COLOR, hex_to_linear};
+use lighting::{Lights, PANEL_COLOR, hex_to_linear, panel_uniform};
 use mesh::{Mesh, Vertex};
 use pictures::{Bound, Pictures};
 use textures::{GpuTexture, Pixels, TextureError};
@@ -114,20 +114,23 @@ struct Globals {
     params: [f32; 4],
 }
 
-/// Per-instance data of the unlit pipeline: a model matrix and a tint
-/// (linear RGB multiplier, opacity).
+/// Per-instance data of the unlit pipeline: a model matrix, a tint (linear
+/// RGB multiplier, opacity) and whether the panels' bounce shades it (x: 1
+/// for a canvas, 0 for the emissive panels and the ghost).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 struct Instance {
     model: [[f32; 4]; 4],
     tint: [f32; 4],
+    shade: [f32; 4],
 }
 
 impl Instance {
-    fn new(model: Mat4, rgb: Vec3, opacity: f32) -> Self {
+    fn new(model: Mat4, rgb: Vec3, opacity: f32, shaded: bool) -> Self {
         Self {
             model: model.to_cols_array_2d(),
             tint: rgb.extend(opacity).to_array(),
+            shade: [if shaded { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -191,6 +194,8 @@ pub struct Renderer {
     targets: Option<Targets>,
     globals: wgpu::Buffer,
     globals_bind: wgpu::BindGroup,
+    /// The ceiling panels for the bounce, rewritten with the level.
+    panels_uniform: wgpu::Buffer,
     lights: Lights,
     level_pipeline: wgpu::RenderPipeline,
     floor: LitBatch,
@@ -248,11 +253,15 @@ struct UnlitPipelines {
     blended: wgpu::RenderPipeline,
 }
 
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x3, 4 => Float32x3
+// Location 11, the bounce, after the instance attributes (5 to 10), which
+// share the unlit pipeline's locations.
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x3, 4 => Float32x3,
+    11 => Float32
 ];
-const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-    5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
+    10 => Float32x4
 ];
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -441,17 +450,33 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // The ceiling panels for the bounce: fixed for the level's life, and
+        // rewritten when the space changes ([`Renderer::set_level`]).
+        let panels_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ceiling panels"),
+            contents: bytemuck::cast_slice(&panel_uniform(&level.ceiling_panels())),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                uniform_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
+            ],
         });
         let globals_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
             layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: panels_uniform.as_entire_binding(),
+                },
+            ],
         });
 
         // --- Lit level pipeline ------------------------------------------
@@ -468,7 +493,13 @@ impl Renderer {
         });
         let level_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("level"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/level.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("shaders/bounce.wgsl"),
+                    include_str!("shaders/level.wgsl")
+                )
+                .into(),
+            ),
         });
         let level_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("level"),
@@ -599,7 +630,13 @@ impl Renderer {
         });
         let unlit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("unlit"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/unlit.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("shaders/bounce.wgsl"),
+                    include_str!("shaders/unlit.wgsl")
+                )
+                .into(),
+            ),
         });
         let unlit_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -658,6 +695,7 @@ impl Renderer {
                 Mat4::IDENTITY,
                 hex_to_linear(PANEL_COLOR),
                 1.0,
+                false,
             )),
             usage: wgpu::BufferUsages::VERTEX,
         });
@@ -670,6 +708,7 @@ impl Renderer {
             targets: None,
             globals,
             globals_bind,
+            panels_uniform,
             lights: Lights::gallery(),
             level_pipeline,
             floor: LitBatch {
@@ -692,6 +731,21 @@ impl Renderer {
             pictures: None,
             static_texture_bytes: texture_bytes,
         })
+    }
+
+    /// Draw another level from the next frame on ([532], a switch of
+    /// space): its floor, walls and panels, and its panels' bounce. The
+    /// maps, pipelines and pictures stay.
+    pub fn set_level(&mut self, level: &Level) {
+        let meshes = mesh::level_meshes(level);
+        self.floor.mesh = GpuMesh::new(&self.device, "level-floor", &meshes.floor);
+        self.walls.mesh = GpuMesh::new(&self.device, "level-walls", &meshes.walls);
+        self.panels = GpuMesh::new(&self.device, "ceiling-panels", &meshes.panels);
+        self.queue.write_buffer(
+            &self.panels_uniform,
+            0,
+            bytemuck::cast_slice(&panel_uniform(&level.ceiling_panels())),
+        );
     }
 
     /// Where picture bytes come from. Starts the decode workers. Call once,
@@ -840,6 +894,7 @@ impl Renderer {
                     ),
                     Vec3::ONE,
                     1.0,
+                    true,
                 )
             }));
         // The placement ghost rides in the same buffer, after the canvases.
@@ -849,6 +904,7 @@ impl Renderer {
                 Mat4::from_scale_rotation_translation(ghost.size, ghost.rotation, ghost.position),
                 Vec3::new(r, g, b),
                 GHOST_OPACITY,
+                false,
             ));
         }
         if self.instance_scratch.len() > self.instance_capacity {
@@ -906,16 +962,21 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.globals_bind, &[]);
 
-            pass.set_pipeline(&self.level_pipeline);
-            for batch in [&self.floor, &self.walls] {
-                pass.set_bind_group(1, &batch.bind, &[]);
-                batch.mesh.draw(&mut pass, &mut info);
-            }
-
+            // The panels first: they hang just under the ceiling, so the
+            // lit ceiling behind them then fails the depth test instead of
+            // being shaded and drawn over ([532]: the hall's lantern is a
+            // large part of the frame, and a software rasteriser pays for
+            // every fragment it shades).
             pass.set_pipeline(&self.unlit.double_sided);
             pass.set_bind_group(1, &self.white_bind, &[]);
             pass.set_vertex_buffer(1, self.panel_instance.slice(..));
             self.panels.draw(&mut pass, &mut info);
+
+            pass.set_pipeline(&self.level_pipeline);
+            for batch in [&self.walls, &self.floor] {
+                pass.set_bind_group(1, &batch.bind, &[]);
+                batch.mesh.draw(&mut pass, &mut info);
+            }
 
             let count = scene.canvases.len() as u32;
             if count > 0 {

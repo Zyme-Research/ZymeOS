@@ -382,7 +382,7 @@ impl Review {
     }
 
     /// Import: a picture drawn at random from the input folder as `io.json`
-    /// has it now (or `~/Zyme` if it's missing, said so), taken in.
+    /// has it now, taken in. A missing folder draws nothing, said so.
     pub fn import(&mut self) -> Vec<Job> {
         let Some(io) = &mut self.io else {
             self.status = "No home folder to draw from.".to_owned();
@@ -401,23 +401,14 @@ impl Review {
             }
         };
         let Some(drawn) = drawn else {
-            self.status = match &input.missing {
-                Some(missing) => {
-                    format!(
-                        "Nothing to import: {} is missing, and {} is empty.",
-                        pretty(missing),
-                        pretty(&input.folder)
-                    )
-                }
-                None => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            self.status = if input.missing {
+                zyme_io::missing_notice(&pretty(&input.folder))
+            } else {
+                format!("Nothing to import: put pictures in {}.", pretty(&input.folder))
             };
             return Vec::new();
         };
-        let jobs = self.add(&[drawn.path]);
-        if let (Some(missing), false) = (&input.missing, jobs.is_empty()) {
-            self.status = format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder));
-        }
-        jobs
+        self.add(&[drawn.path])
     }
 
     /// The `index` of the picture numbered `id` in `batch`, if it's still

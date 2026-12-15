@@ -2,8 +2,8 @@
 //! Low, that bundles the cheap knobs the room has: anti-aliasing, the
 //! full-size picture copy, texture filtering and the render scale.
 //!
-//! The choice is `settings.json`'s `gallery` area, set in the Settings app
-//! (`zyme_settings::gallery`, which also holds Auto's rule); [`Chooser`]
+//! The choice is `settings.json`'s `gallery` area, set in Gallery's own menu
+//! (Quality ▸, [529]; `zyme_settings::gallery` holds it and Auto's rule); [`Chooser`]
 //! reads it at start and looks again every 500 ms, as `zyme` looks at
 //! io.json. `--quality` names one for a run instead, and then the file isn't
 //! followed.
@@ -173,8 +173,8 @@ impl Chooser {
         self.choice
     }
 
-    /// A choice made in Gallery's own menu ([383]): written to
-    /// settings.json, as Settings ▸ Gallery writes it, while the file is
+    /// A choice made in Gallery's menu ([383], where it is set since
+    /// [529]): written to settings.json's `gallery` area while the file is
     /// followed; for this run alone under `--quality`. Returns whether it
     /// changed.
     pub fn choose(&mut self, choice: Quality) -> bool {

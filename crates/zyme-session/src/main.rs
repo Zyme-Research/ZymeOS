@@ -1,8 +1,8 @@
 //! Starts the Zyme session: Wayfire, configured to manage windows and stay
 //! out of the way, which then starts `zyme-shell --panels` (`CONTEXT.md` §4.2).
 //!
-//! It makes `~/Zyme`, where pictures live and every app draws from until
-//! pointed elsewhere, if it's missing (no `Default` in it), names the
+//! It makes `~/Zyme`, the starting folder every input begins at, for a new
+//! user (no io.json yet; no `Default` in it), names the
 //! desktop for the apps that ask (portals, `OnlyShowIn=`), lets Slint apps
 //! draw without a Vulkan GPU, leaves every window's frame to the compositor,
 //! sends the session's output to a log file instead of the console, makes
@@ -197,13 +197,15 @@ fn main() -> ExitCode {
         _ => {}
     }
 
-    // `~/Zyme`: where pictures live and every input starts (`decisions-log.md`,
-    // 3 November 2026), there before any app is opened so pictures can be put
-    // in it first. Not having one isn't a reason to refuse a session.
-    if let Some(zyme) = zyme_io::default_input()
-        && let Err(err) = fs::create_dir_all(&zyme)
+    // `~/Zyme`: where every input starts (`decisions-log.md`, 3 November
+    // 2026), there before any app is opened so pictures can be put in it
+    // first. Made once, for a new user (no io.json yet): after that it's a
+    // folder like any other, and one trashed stays trashed (10 December
+    // 2026). Not having one isn't a reason to refuse a session.
+    if let Some(config) = zyme_io::Config::open()
+        && let Err(err) = config.make_home_for_new_user()
     {
-        eprintln!("zyme-session: can't make {}: {err}", zyme.display());
+        eprintln!("zyme-session: can't make {}: {err}", config.home().display());
     }
 
     let mut wayfire = Command::new("wayfire");

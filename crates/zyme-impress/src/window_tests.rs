@@ -1684,3 +1684,25 @@ fn every_screen_rendered() {
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn a_rewire_made_elsewhere_is_seen_without_a_restart() {
+    let dir = scratch("rewire");
+    let mut game = named(&dir, "ann");
+    let folder = dir.join("elsewhere-with-a-longer-name");
+    fs::create_dir_all(&folder).expect("folder");
+    for n in 0..3 {
+        fs::write(folder.join(format!("p{n}.png")), format!("picture {n}")).expect("picture");
+    }
+    game.count_pictures();
+    assert_eq!(game.pictures, Some(0), "the default input is empty");
+    // Files' menus or Nodes point Impress's input somewhere else.
+    config(&dir)
+        .change(|entries| {
+            entries.get_mut(zyme_impress::SLUG).expect("joined").input = Some(folder.clone());
+        })
+        .expect("rewired");
+    game.count_pictures();
+    assert_eq!(game.pictures, Some(3), "the new input is read without a restart");
+    let _ = fs::remove_dir_all(&dir);
+}

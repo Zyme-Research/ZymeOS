@@ -1,7 +1,7 @@
 //! The heads-up display and Gallery's chrome, drawn by the binary on top of
 //! the frame the renderer produced ([383]): the crosshair, the hint line,
 //! the start card, the F3 numbers, the window's own frame and title bar
-//! (`frame`) and the right-click menu (`menu`), in Inter and JetBrains Mono
+//! (`frame`) and Gallery's menu (`menu`), in Inter and JetBrains Mono
 //! from the coverage atlas (`atlas`), in the desktop's colours and look.
 //!
 //! Everything is quads (`paint`), laid out again only when what is shown
@@ -17,6 +17,7 @@ use crate::frame::Frame;
 use crate::menu::Menu;
 use crate::paint::{Painter, Quad};
 use crate::palette::{Palette, Rgba, with_alpha};
+use crate::sheet::Sheet;
 
 /// Crosshair: a 6 px dot, `rgba(255, 255, 255, 0.75)`.
 const CROSSHAIR: Rgba = [1.0, 1.0, 1.0, 0.75];
@@ -35,7 +36,12 @@ pub const CARD_BODY: [&str; 2] = [
     "Click a canvas to pick it up · aim at a wall and click to hang it",
     "click a hung piece to take it down · scroll to resize",
 ];
-pub const CARD_KEYS: &str = "Esc lets go of the pointer   F3 frame times   right-click menu";
+/// The card's lines during a visit to an exhibition ([534]).
+pub const VISIT_BODY: [&str; 2] = [
+    "An exhibition: look around, nothing can be moved",
+    "Esc, then Leave exhibition, takes you back to your own room",
+];
+pub const CARD_KEYS: &str = "Esc menu   F3 frame times";
 
 /// The design system's type scale (`Theme.text-*`, `core/app-feel.md`).
 const TEXT_XS: f32 = 11.0;
@@ -65,8 +71,15 @@ pub struct Hud {
     pub palette: Palette,
     /// Gallery's own frame and bar, while it draws them.
     pub frame: Option<Frame>,
-    /// The right-click menu, while open.
+    /// Gallery's menu, while open.
     pub menu: Option<Menu>,
+    /// The Save exhibition sheet, while open ([534]).
+    pub sheet: Option<Sheet>,
+    /// A line to say what just happened (an exhibition saved, or why it
+    /// couldn't be opened), shown for a few seconds ([534]).
+    pub notice: Option<String>,
+    /// Visiting an exhibition: the card says it can't be changed ([534]).
+    pub visiting: bool,
 }
 
 impl Hud {
@@ -83,6 +96,9 @@ impl Hud {
             palette: Palette::default(),
             frame: None,
             menu: None,
+            sheet: None,
+            notice: None,
+            visiting: false,
         }
     }
 }
@@ -142,7 +158,7 @@ fn card(painter: &mut Painter<'_>, hud: &Hud, body: [f32; 4]) {
         TextStyle::new(Face::Sans, TEXT_XS * s).tracked(0.064 * TEXT_XS * s)
     };
     let title = CARD_TITLE.to_uppercase();
-    let body_text = CARD_BODY.join("\n");
+    let body_text = if hud.visiting { VISIT_BODY } else { CARD_BODY }.join("\n");
     let header_size = (
         painter.width(header, &title) + px(16.0),
         if bevel {
@@ -283,8 +299,34 @@ fn build(painter: &mut Painter<'_>, hud: &Hud) {
     if let Some(frame) = &hud.frame {
         frame.paint(painter, w, h);
     }
+    if let Some(notice) = &hud.notice {
+        // Top centre of the room, Inter at the base size on a plate.
+        let style = TextStyle::new(Face::Sans, TEXT_BASE * s);
+        let text = atlas::elide(painter.fonts, style, notice, body[2] - body[0] - px(48.0));
+        let (width, height) = lines_size(painter, style, &text);
+        let x = (body[0] + (body[2] - body[0] - width) / 2.0).round();
+        let y = body[1] + px(16.0);
+        let radius = if hud.look.bevel() { 3.0 } else { 0.0 };
+        painter.rounded(
+            [x - px(10.0), y, x + width + px(10.0), y + height + px(12.0)],
+            radius,
+            &Painter::flat(PLATE),
+        );
+        lines(
+            painter,
+            style,
+            &text,
+            x,
+            y + px(6.0),
+            with_alpha(ROOM_TEXT, 1.0),
+        );
+    }
     if let Some(menu) = &hud.menu {
         menu.paint(painter, hud.look, &hud.palette, w, h);
+    }
+    if let Some(sheet) = &hud.sheet {
+        painter.rect(body[0], body[1], body[2], body[3], BACKDROP);
+        sheet.paint(painter, hud.look, &hud.palette, w, h);
     }
 }
 

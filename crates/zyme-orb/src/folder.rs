@@ -38,11 +38,8 @@ pub const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 /// alone would give it an output folder (`~/Orb`) it never writes. An entry
 /// already there is kept.
 pub fn join(config: &Config) -> AppIo {
-    let default = config.default_input();
-    let _ = config.change(|entries| {
-        entries.entry(crate::SLUG.to_owned()).or_insert_with(|| Folders { input: Some(default.clone()), output: None });
-    });
-    let (io, error) = config.join(crate::SLUG, true);
+    let entry = Folders { input: Some(config.default_input()), output: None };
+    let (io, error) = config.join_with(crate::SLUG, true, entry);
     if let Some(err) = error {
         eprintln!("[orb] io.json: {err}");
     }
@@ -67,6 +64,14 @@ fn stamp(path: &Path) -> Option<Stamp> {
         _ => return None,
     };
     Some(Stamp { modified: meta.modified().ok(), size: meta.len() })
+}
+
+/// What's said when the folder shown is missing from disk (trashed, say):
+/// the wall is empty until it's back or another input is chosen, and
+/// nothing falls back to `~/Zyme` ([543]). `None` when it's there.
+pub fn missing_note(folder: &Path) -> Option<String> {
+    let home = std::env::home_dir();
+    (!folder.is_dir()).then(|| zyme_io::missing_notice(&crate::panel::tilde(folder, home.as_deref())))
 }
 
 /// The pictures directly in `folder` with their stamps, by name. A folder
@@ -339,6 +344,17 @@ mod tests {
 
         assert_eq!(names(&list(&dir)), ["a.jpg", "b.PNG", "c.webp", "d.jpeg", "piece.zyme"]);
         assert_eq!(list(&dir.join("missing")), Vec::<PathBuf>::new());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_folder_is_said_and_not_made() {
+        let dir = scratch("missing-note");
+        assert_eq!(missing_note(&dir), None);
+        let gone = dir.join("gone");
+        assert_eq!(missing_note(&gone), Some(format!("{} is missing. Choose an input in Files.", gone.display())));
+        assert_eq!(list(&gone), Vec::<PathBuf>::new());
+        assert!(!gone.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "zyme-gallery"
-version = "0.3.0"
+version = "0.6.0"
 description = "Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
 edition.workspace = true
 license.workspace = true
@@ -46,6 +46,10 @@ dirs.workspace = true
 # Auto's rule, zyme-settings' library alone (no Slint, no Qt), as the shell
 # and the session link it.
 zyme-settings.workspace = true
+# Exhibitions ([534]): a `.gal` is a zip of the copies and a manifest. No
+# default features (no AES, bzip2, zstd, xz…): stored and deflated entries
+# only, deflate through flate2's zlib-rs, already in the tree. MIT.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Tests only, never the binary ([383]): `AppWindow` itself, rendered on Qt
 # by the ignored `app_window_rendered` to make the reference pictures that

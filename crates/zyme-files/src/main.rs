@@ -97,6 +97,8 @@
 //! Right step to the previous or next picture in the listing's order, and
 //! Esc, Space or a click close it, leaving that picture selected. Where
 //! Look can't be started, a double-click shows the large view instead.
+//! A Gallery exhibition (`.gal`, [534]) shows Gallery's icon and opens in
+//! Gallery as a read-only visit ([`exhibition`]).
 //! Never while picking or saving.
 //!
 //! The inspector on the right ([`inspector`]) shows the active pane's
@@ -165,6 +167,7 @@
 //! drives as they arrive, so Files never does that by itself.
 
 mod browser;
+mod exhibition;
 mod inspector;
 mod keyed;
 mod orb;

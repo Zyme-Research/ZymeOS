@@ -1924,9 +1924,8 @@ impl Studio {
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
-    /// again if it changed), or from `~/Zyme` if that folder is
-    /// missing. What it says goes on the status line: an empty folder, or
-    /// the fallback.
+    /// again if it changed); a missing folder draws nothing. What it says
+    /// goes on the status line: an empty folder, or a missing one.
     fn draw(&mut self) -> Result<Option<Drawn>, String> {
         let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
         io.refresh();
@@ -1935,15 +1934,10 @@ impl Studio {
             .draw
             .draw(&input.folder, &io.config().skipped())
             .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
-        self.status = match (&drawn, &input.missing) {
-            (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
-            (None, Some(missing)) => {
-                format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), Some(missing)) => {
-                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), None) => String::new(),
+        self.status = match (&drawn, input.missing) {
+            (_, true) => zyme_io::missing_notice(&pretty(&input.folder)),
+            (None, false) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            (Some(_), false) => String::new(),
         };
         Ok(drawn)
     }

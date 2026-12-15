@@ -450,11 +450,14 @@ impl Said {
 }
 
 /// Why the opening has no pictures to deal: Zyme Draw's two states of the
-/// image list, an error reading the folder or a folder with none.
+/// image list, an error reading the folder or a folder with none, and an
+/// input folder that's missing from disk (it draws nothing, 10 December
+/// 2026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shortage {
     Error(String),
     Empty(PathBuf),
+    Missing(PathBuf),
 }
 
 impl Shortage {
@@ -468,6 +471,7 @@ impl Shortage {
                     folder.display()
                 )
             }
+            Shortage::Missing(folder) => zyme_io::missing_notice(&folder.display().to_string()),
         }
     }
 }
@@ -829,6 +833,9 @@ impl Studio {
         let Some(input) = io.input() else {
             return Err(Shortage::Error("Input folder is not configured.".to_owned()));
         };
+        if input.missing {
+            return Err(Shortage::Missing(input.folder));
+        }
         let skipped = io.config().skipped();
         let mut pictures: Vec<Drawn> = Vec::new();
         // The draw starts a new round once every picture's been seen: a
@@ -2057,6 +2064,10 @@ impl Studio {
                     panel.title = say("INPUT FOLDER ERROR");
                     panel.lines.push(Said::error(e.as_str()));
                     panel.lines.push(Said::hint("Go back to setup to pick a different folder."));
+                }
+                Some(shortage @ Shortage::Missing(_)) => {
+                    panel.title = say("INPUT FOLDER MISSING");
+                    panel.lines.push(Said::error(shortage.notice()));
                 }
                 Some(Shortage::Empty(_)) => {
                     panel.title = say("NO IMAGES FOUND");

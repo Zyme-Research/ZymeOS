@@ -765,6 +765,13 @@ impl Nodes {
             Some((false, was)) => format!("{name} now {} {now}, not {was}", says(role).1),
             None => format!("{name} now {} {now}", says(role).1),
         };
+        // Allowed, but said plainly.
+        if let Some(folders) = watch.entries().get(app)
+            && let Some(overlap) =
+                zyme_io::overlap_notice(&name, folders, |path| graph::pretty(path, self.home.as_deref()))
+        {
+            self.status = format!("{}. {overlap}", self.status);
+        }
         self.rebuild();
         Ok(())
     }
@@ -1502,7 +1509,10 @@ mod tests {
         let entries = scratch.config.read().expect("io.json");
         assert_eq!(entries["promise"].output, Some(scratch.dir.join("Zyme")));
         assert_eq!(entries["promise"].input, Some(scratch.dir.join("Zyme")));
-        assert_eq!(view.status, "Promise now saves into ~/Zyme, not ~/Promise");
+        assert_eq!(
+            view.status,
+            "Promise now saves into ~/Zyme, not ~/Promise. Promise's input and output are both ~/Zyme."
+        );
         assert_eq!(wires(&view), ["Zyme → Promise", "Promise → Zyme"]);
         let _ = fs::remove_dir_all(&scratch.dir);
     }

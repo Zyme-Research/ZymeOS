@@ -215,7 +215,9 @@ impl Studio {
         let (input, output, skip) = match &mut self.io {
             Some(io) => {
                 io.refresh();
-                (io.input().map(|input| input.folder), io.folders().output.clone(), io.config().skipped())
+                // A missing input offers nothing, rather than a read error.
+                let input = io.input().filter(|input| !input.missing).map(|input| input.folder);
+                (input, io.folders().output.clone(), io.config().skipped())
             }
             None => (None, None, Vec::new()),
         };

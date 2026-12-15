@@ -568,7 +568,11 @@ impl Inspector {
             [one] => (
                 "SELECTED".to_owned(),
                 one.name.clone(),
-                if one.dir { "FOLDER".to_owned() } else { one.kind.to_uppercase() },
+                if one.dir {
+                    "FOLDER".to_owned()
+                } else {
+                    crate::exhibition::kind_label(&one.kind, one.dir).to_uppercase()
+                },
                 if one.dir { String::new() } else { listing::size_label(one.size) },
                 one.modified.map(listing::date_label).unwrap_or_default(),
                 String::new(),

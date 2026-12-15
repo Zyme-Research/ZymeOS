@@ -1,5 +1,6 @@
 //! The `"gallery"` area ([309]): how much detail Gallery draws its room
-//! with, as Settings ▸ Gallery writes it and `zyme-gallery` follows it.
+//! with, as Gallery's own menu writes it (Quality ▸, since [529]) and
+//! `zyme-gallery` follows it. No Settings page sets it.
 //!
 //! ```json
 //! "gallery": { "quality": "low" }
@@ -13,14 +14,14 @@
 //! **Auto** picks a level from the graphics adapter: [`auto`], a plain rule
 //! over three facts ([`Adapter`]: what kind of device, whether it was reached
 //! through OpenGL, and its name), with no GPU type in it, so Gallery (which
-//! asks its own adapter) and the Settings page (which says what Auto would
-//! pick on this computer) share it, and it is tested with stand-ins.
+//! asks its own adapter) needs nothing of wgpu here, and it is tested with
+//! stand-ins.
 //!
 //! What each level bundles (anti-aliasing, the full-size copy, texture
 //! filtering, the render scale) is Gallery's own (`zyme-gallery`'s
-//! `quality`); this is only the choice and Auto's rule. The first area that
-//! belongs to one app rather than to the session: the author's choice for
-//! Gallery, not a rule (`apps/settings.md` §2).
+//! `quality`); this is only the choice and Auto's rule. An area that
+//! belongs to one app rather than to the session, kept in the session's
+//! store because Gallery already kept it here (`apps/settings.md` §2).
 
 use serde::{Deserialize, Serialize};
 

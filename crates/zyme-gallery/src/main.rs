@@ -10,6 +10,9 @@ mod assets;
 mod atlas;
 mod bench;
 mod capture;
+mod exhibition;
+#[cfg(test)]
+mod exhibition_tests;
 mod folder;
 mod frame;
 mod gpu;
@@ -23,6 +26,7 @@ mod palette;
 mod perf;
 mod quality;
 mod session;
+mod sheet;
 mod shot;
 mod store;
 mod upscale;
@@ -82,7 +86,14 @@ fn main() {
             let state = (!args.view_only).then(|| args.state.clone().unwrap_or(default_state));
             window::run(
                 args.size,
-                window::Room { source, state },
+                window::Room {
+                    source,
+                    state,
+                    space: args.space,
+                    exhibition: args.exhibition.clone(),
+                    visits: exhibition::visits(&args.cache),
+                    zyme: args.folder.is_none().then(zyme_io::Config::open).flatten(),
+                },
                 quality::Chooser::user(args.quality),
                 args.msaa,
             )

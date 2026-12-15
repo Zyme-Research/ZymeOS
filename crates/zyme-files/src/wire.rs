@@ -183,6 +183,24 @@ impl Ctx {
         );
     }
 
+    /// Choose another…, on a missing folder's card ([543]): Files is asked
+    /// for a folder, in a window of its own as any app asks, starting from
+    /// the nearest folder still there, and every app that used the missing
+    /// one uses it instead.
+    pub(crate) fn choose_missing(&self) {
+        let Some(from) = self.panes.borrow().missing_folder().map(Path::to_owned) else { return };
+        let start = from.ancestors().find(|dir| dir.is_dir()).map(Path::to_owned).unwrap_or_default();
+        let ctx = self.clone();
+        let asked = slint::spawn_local(async move {
+            if let Some(to) = zyme_app::pick_folder_in("Choose another folder", &start).await {
+                ctx.with(|panes| panes.replace_missing(&from, &to));
+            }
+        });
+        if let Err(err) = asked {
+            self.act(|b| b.error = err.to_string());
+        }
+    }
+
     /// `work` on a thread of its own, then `done` with what it gave, as an
     /// action. A drive that never answers leaves the note as it was.
     fn drive_job<T: Send + 'static>(
@@ -411,14 +429,14 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
     // The app list for "Use as … for ▸", asked for as it opens. Not an
     // action: it changes nothing.
     let c = ctx.clone();
-    app.on_app_menu(move |name| {
+    app.on_app_menu(move |name, here| {
         if let Some(app) = c.app.upgrade() {
-            let items = c.panes.borrow().app_items(roles::role(&name));
+            let items = c.panes.borrow().app_items(roles::role(&name), here);
             app.set_app_items(ModelRc::from(Rc::new(VecModel::from(items))));
         }
     });
     let c = ctx.clone();
-    app.on_use_as(move |name, slug| c.with(|panes| panes.use_as(roles::role(&name), &slug)));
+    app.on_use_as(move |name, slug, here| c.with(|panes| panes.use_as(roles::role(&name), &slug, here)));
     let c = ctx.clone();
     app.on_show_docs(move |entry| c.with(|panes| panes.show_docs(&entry)));
     let c = ctx.clone();
@@ -453,6 +471,10 @@ pub(crate) fn wire(app: &App, ctx: &Ctx) {
             c.with(|panes| panes.go_elsewhere(index));
         }
     });
+    let c = ctx.clone();
+    app.on_unlink_missing(move || c.with(Panes::unlink_missing));
+    let c = ctx.clone();
+    app.on_choose_missing(move || c.choose_missing());
     let c = ctx.clone();
     app.on_go_drive(move |index| {
         if let Ok(index) = usize::try_from(index) {

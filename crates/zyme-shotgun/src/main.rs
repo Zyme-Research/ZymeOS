@@ -213,9 +213,9 @@ impl Studio {
         }
     }
 
-    /// Draws a picture from the input folder as `io.json` has it now, or
-    /// from `~/Zyme` if that folder is missing, saying so on the
-    /// status line, as Z does.
+    /// Draws a picture from the input folder as `io.json` has it now; a
+    /// missing folder draws nothing, saying so on the status line, as Z
+    /// does.
     fn draw(&mut self) -> Result<Option<Drawn>, String> {
         let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
         io.refresh();
@@ -224,15 +224,10 @@ impl Studio {
             .draw
             .draw(&input.folder, &io.config().skipped())
             .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
-        self.status = match (&drawn, &input.missing) {
-            (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
-            (None, Some(missing)) => {
-                format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), Some(missing)) => {
-                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), None) => String::new(),
+        self.status = match (&drawn, input.missing) {
+            (_, true) => zyme_io::missing_notice(&pretty(&input.folder)),
+            (None, false) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            (Some(_), false) => String::new(),
         };
         Ok(drawn)
     }
@@ -381,7 +376,7 @@ fn show_folders(app: &App, studio: &Studio) {
     // 2026), and Choose… sets it again.
     app.set_input_folder(folders.input.as_deref().map_or_else(|| "not set".to_owned(), pretty).into());
     app.set_input_note(match &input {
-        Some(zyme_io::Input { folder, missing: Some(_) }) => format!("Missing: drawing from {}", pretty(folder)).into(),
+        Some(zyme_io::Input { folder, missing: true }) => zyme_io::missing_notice(&pretty(folder)).into(),
         None if io.takes_input() => "Not set: Import has nothing to draw from.".into(),
         _ => SharedString::new(),
     });

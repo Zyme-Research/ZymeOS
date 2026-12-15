@@ -1,7 +1,8 @@
 // Port of three.js r169 MeshStandardMaterial as the level uses it:
 // metalness 0, roughness 1 x map, colour / normal / roughness / AO maps,
-// lit by one hemisphere, one ambient and one shadowless directional light.
-// No tone mapping; sRGB output.
+// lit by one hemisphere, one ambient and one shadowless directional light,
+// plus the ceiling panels' fake bounce (bounce.wgsl, prepended by the
+// renderer). No tone mapping; sRGB output.
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -41,6 +42,8 @@ struct VsOut {
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
     @location(4) bitangent: vec3<f32>,
+    // The panels' bounce, 0..1, interpolated from the vertices.
+    @location(5) bounce: f32,
 }
 
 @vertex
@@ -50,6 +53,10 @@ fn vs_main(
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec3<f32>,
     @location(4) bitangent: vec3<f32>,
+    // The panels' bounce, 0..1, worked out once on the CPU with the same
+    // falloff (mesh.rs, lighting.rs `bounce_strength`): the level and its
+    // panels never move, and the walls are cut into 2 m rows for it.
+    @location(11) bounce: f32,
 ) -> VsOut {
     var out: VsOut;
     out.clip = globals.view_proj * vec4<f32>(position, 1.0);
@@ -58,6 +65,7 @@ fn vs_main(
     out.uv = uv;
     out.tangent = tangent;
     out.bitangent = bitangent;
+    out.bounce = bounce;
     return out;
 }
 
@@ -139,7 +147,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Ambient + hemisphere irradiance, RE_IndirectDiffuse_Physical. With no
     // environment map the indirect specular term is zero.
     let hemi_weight = 0.5 * dot(n, vec3<f32>(0.0, 1.0, 0.0)) + 0.5;
-    let irradiance = globals.ambient.rgb + mix(globals.ground.rgb, globals.sky.rgb, hemi_weight);
+    // The bounce adds to it, more towards the panels ([533]).
+    let bounce = panels.color.rgb * in.bounce;
+    let irradiance = globals.ambient.rgb + bounce
+        + mix(globals.ground.rgb, globals.sky.rgb, hemi_weight);
     var indirect_diffuse = irradiance * diffuse_color * RECIPROCAL_PI;
 
     // aomap_fragment: occlusion scales indirect diffuse only.

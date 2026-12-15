@@ -1591,9 +1591,8 @@ impl Studio {
     }
 
     /// Draws a picture from the input folder as `io.json` has it now (read
-    /// again if it changed), or from `~/Zyme` if that folder is
-    /// missing. What it says goes on the status line: an empty folder, or
-    /// the fallback.
+    /// again if it changed); a missing folder draws nothing. What it says
+    /// goes on the status line: an empty folder, or a missing one.
     fn draw(&mut self) -> Result<Option<zyme_io::Drawn>, String> {
         let Some(io) = &mut self.io else { return Err("no home folder to draw from".to_owned()) };
         io.refresh();
@@ -1602,15 +1601,10 @@ impl Studio {
             .draw
             .draw(&input.folder, &io.config().skipped())
             .map_err(|e| format!("can't read {}: {e}", pretty(&input.folder)))?;
-        self.status = match (&drawn, &input.missing) {
-            (None, None) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
-            (None, Some(missing)) => {
-                format!("Nothing to import: {} is missing, and {} is empty.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), Some(missing)) => {
-                format!("{} is missing: drawing from {}.", pretty(missing), pretty(&input.folder))
-            }
-            (Some(_), None) => String::new(),
+        self.status = match (&drawn, input.missing) {
+            (_, true) => zyme_io::missing_notice(&pretty(&input.folder)),
+            (None, false) => format!("Nothing to import: put pictures in {}.", pretty(&input.folder)),
+            (Some(_), false) => String::new(),
         };
         Ok(drawn)
     }
@@ -2924,7 +2918,7 @@ mod tests {
     }
 
     #[test]
-    fn draws_from_the_input_folder_as_set_and_falls_back_when_it_is_gone() {
+    fn draws_from_the_input_folder_as_set_and_nothing_when_it_is_gone() {
         let (config, dir) = scratch("draw");
         let (io, error) = config.join(SLUG, true);
         assert!(error.is_none());
@@ -2940,11 +2934,12 @@ mod tests {
         assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(mine.join("a.png")));
         assert_eq!(studio.status, "");
 
-        // Gone: the fallback is drawn from, and said.
+        // Gone: nothing is drawn, not ~/Zyme, and it's said.
         std::fs::remove_dir_all(&mine).expect("remove");
         RgbaImage::new(2, 2).save(dir.join("Zyme/b.png")).expect("png");
-        assert_eq!(studio.draw().expect("draw").map(|d| d.path), Some(dir.join("Zyme/b.png")));
-        assert!(studio.status.contains("is missing: drawing from"), "{}", studio.status);
+        assert_eq!(studio.draw(), Ok(None));
+        assert!(studio.status.ends_with("is missing. Choose an input in Files."), "{}", studio.status);
+        assert!(!mine.exists(), "not made again");
         assert_eq!(config.read().expect("read")[SLUG].input, Some(mine), "the setting stays");
     }
 

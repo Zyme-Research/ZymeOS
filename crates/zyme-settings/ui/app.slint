@@ -729,22 +729,6 @@ component ServerField inherits ZField {
     accessible-label: "Pull server";
 }
 
-// Gallery's Pictures folder ([347]): a typed path, applied on Enter and when
-// the field is left, as the Pull server's is.
-component FolderField inherits ZField {
-    in property <string> folder;
-    callback left(string);
-    init => { self.text = root.folder; }
-    changed folder => { self.text = root.folder; }
-    changed has-focus => {
-        if !self.has-focus { root.left(self.text); }
-    }
-    mono: true;
-    placeholder: "~/Zyme";
-    accessible-role: text-input;
-    accessible-label: "Pictures folder";
-}
-
 // A recent picture: its thumbnail in a hairline square, the current one in ink.
 component RecentTile inherits Rectangle {
     in property <RecentPicture> picture;
@@ -1154,22 +1138,6 @@ export component App inherits AppWindow {
     callback keys-restore();
     callback keys-placement(name: string);
     callback keys-mode(name: string);
-
-    // Gallery ([309]): its Quality as stored ("auto", "high", "medium",
-    // "low"); what Auto picks on this computer, in a line; a save that
-    // failed ("" for none). `gallery-probed` brings what Auto picks in from
-    // the thread that asked the graphics adapter: the level's label, "" for
-    // no adapter, and the adapter's name.
-    in property <string> gallery-quality: "auto";
-    in property <string> gallery-auto;
-    in property <string> gallery-status;
-    // Its Pictures folder ([347]): Gallery's io.json input ("" unlinked), and
-    // a line for what applying it did or why not.
-    in property <string> gallery-folder;
-    in property <string> gallery-folder-status;
-    callback gallery-folder-accepted(text: string);
-    callback gallery-quality-chosen(name: string);
-    callback gallery-probed(level: string, adapter: string);
 
     // Updates ([464]): the installed Zyme OS; the line saying where things
     // stand; why the last run failed, in words and in apt's own lines; the
@@ -2399,69 +2367,6 @@ export component App inherits AppWindow {
                                 ZButton { text: "Cascade"; active: root.placement == "cascade"; clicked => { root.keys-placement("cascade"); } }
                             }
                         }
-                    }
-                }
-            }
-
-            // Gallery ([309]): the one page that is an app's own, by the
-            // author's choice for Gallery. Its folder, applied as typed, and one choice,
-            // written as it's made.
-            if root.areas[root.current].id == "gallery": VerticalLayout {
-                spacing: 12px;
-                alignment: start;
-                Label { text: "GALLERY"; }
-                Rectangle { height: Theme.hairline; background: Theme.line; }
-                VerticalLayout {
-                    spacing: 4px;
-                    Label { text: "PICTURES FOLDER"; height: 22px; }
-                    FolderField {
-                        folder: root.gallery-folder;
-                        accepted(text) => { root.gallery-folder-accepted(text); }
-                        left(text) => { root.gallery-folder-accepted(text); }
-                    }
-                    Text {
-                        min-height: 22px;
-                        text: root.gallery-folder-status != "" ? root.gallery-folder-status : "The folder Gallery piles its pictures from. Empty leaves it with none. An open Gallery follows the change.";
-                        font-size: Theme.text-sm;
-                        color: root.gallery-folder-status != "" ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
-                        height: 22px;
-                        text: "How much detail Gallery draws its room with";
-                        font-size: Theme.text-sm;
-                        color: CustomTheme.app-ground-muted;
-                        vertical-alignment: center;
-                    }
-                    ControlRow {
-                        label: "QUALITY";
-                        HorizontalLayout {
-                            spacing: 4px;
-                            ZButton { text: "Auto"; active: root.gallery-quality == "auto"; clicked => { root.gallery-quality-chosen("auto"); } }
-                            ZButton { text: "High"; active: root.gallery-quality == "high"; clicked => { root.gallery-quality-chosen("high"); } }
-                            ZButton { text: "Medium"; active: root.gallery-quality == "medium"; clicked => { root.gallery-quality-chosen("medium"); } }
-                            ZButton { text: "Low"; active: root.gallery-quality == "low"; clicked => { root.gallery-quality-chosen("low"); } }
-                        }
-                    }
-                    Text {
-                        min-height: 22px;
-                        text: root.gallery-status != "" ? root.gallery-status : root.gallery-auto;
-                        font-size: Theme.text-sm;
-                        color: root.gallery-status != "" ? CustomTheme.app-ground-ink : CustomTheme.app-ground-muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        min-height: 22px;
-                        text: "Lower levels draw the room smaller and softer, for a slower computer. An open Gallery follows the change.";
-                        font-size: Theme.text-sm;
-                        color: CustomTheme.app-ground-muted;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
                     }
                 }
             }

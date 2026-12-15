@@ -525,6 +525,17 @@ impl Browser {
             self.stamp = Stamp::of(&self.dir, self.show_hidden);
             match listing::read(&self.dir) {
                 Ok(entries) => self.entries = entries,
+                Err(err) if !self.dir.is_dir() => {
+                    // The open folder is gone (deleted by the desktop, a
+                    // terminal or another pane): go up to the nearest one
+                    // that still exists rather than list what's no longer there.
+                    if let Some(up) = self.dir.ancestors().skip(1).find(|up| up.is_dir()).map(Path::to_path_buf)
+                        && self.open_dir(&up, false)
+                    {
+                        return;
+                    }
+                    self.error = ops::describe(&self.dir, &err);
+                }
                 Err(err) => self.error = ops::describe(&self.dir, &err),
             }
         }
@@ -560,6 +571,11 @@ impl Browser {
                     self.unthumbable.remove(path);
                 }
             }
+            self.reload(None);
+            return true;
+        }
+        // An empty folder that's gone looks the same as one that's empty.
+        if self.in_folder() && !self.dir.as_os_str().is_empty() && !self.dir.is_dir() {
             self.reload(None);
             return true;
         }
@@ -800,6 +816,11 @@ impl Browser {
         } else if entry.viewable() {
             let path = entry.path.clone();
             self.look_at(path);
+        } else if exhibition::is_exhibition(&entry.kind, entry.dir) {
+            // An exhibition opens in Gallery, a read-only visit ([534]).
+            if let Err(err) = exhibition::open(&entry.path) {
+                self.error = format!("can't open {} in Gallery: {err}", entry.name);
+            }
         } else if let Err(err) = zyme_filing::opener::open(&entry.path) {
             self.error = format!("can't open {}: {err}", entry.name);
         }
@@ -1146,8 +1167,17 @@ impl Browser {
             return;
         }
         let n = items.len();
+        let was: Vec<PathBuf> = items.iter().map(TrashItem::original_path).collect();
         match ops::put_back(items) {
-            Ok(_) => self.note = format!("put back {}", count(n)),
+            Ok(landed) => {
+                self.note = match was.iter().zip(&landed).find(|(was, now)| was != now) {
+                    Some((_, now)) if n == 1 => {
+                        format!("put back as {}", now.file_name().unwrap_or_default().to_string_lossy())
+                    }
+                    Some(_) => format!("put back {}, some under a new name", count(n)),
+                    None => format!("put back {}", count(n)),
+                };
+            }
             Err(err) => self.error = err,
         }
         self.selection.clear();
@@ -1313,8 +1343,9 @@ impl Browser {
             dir: entry.dir,
             size: if entry.dir { SharedString::new() } else { listing::size_label(entry.size).into() },
             modified: entry.modified.map(listing::date_label).unwrap_or_default().into(),
-            kind: entry.kind.as_str().into(),
+            kind: exhibition::kind_label(&entry.kind, entry.dir).into(),
             glyph: entry.glyph().into(),
+            icon: exhibition::icon(&entry.kind, entry.dir).into(),
             selected: self.selection.contains(&entry.path),
             thumb: self.thumbs.get(&entry.path).map(|(_, image)| image.clone()).unwrap_or_default(),
             has_thumb: self.thumbs.contains_key(&entry.path),

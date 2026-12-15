@@ -589,9 +589,12 @@ impl Game {
     }
 
     /// The folder a deal draws from, and what it leaves out (every app's
-    /// output).
-    fn input(&self) -> Option<(std::path::PathBuf, Vec<std::path::PathBuf>)> {
-        let folder = self.io.as_ref()?.input()?.folder;
+    /// output). Reads `io.json` again first, so a rewire made in Files or
+    /// Nodes is seen at once, as the other apps do.
+    fn input(&mut self) -> Option<(std::path::PathBuf, Vec<std::path::PathBuf>)> {
+        let io = self.io.as_mut()?;
+        io.refresh();
+        let folder = io.input()?.folder;
         let skip = self.config.as_ref().map(Config::skipped).unwrap_or_default();
         Some((folder, skip))
     }
@@ -645,6 +648,11 @@ impl Game {
             self.status = "No input folder to deal from: choose one in Settings.".to_owned();
             return;
         };
+        // A missing input deals nothing (10 December 2026).
+        if !folder.is_dir() {
+            self.status = zyme_io::missing_notice(&crate::window::pretty(&folder));
+            return;
+        }
         let theme = self.next_theme();
         let dealt = deal::deal(&mut self.draw, &folder, &skip, theme)
             .map(|deal| deal.with(self.toolset).keeping(self.keep).shaped(self.shape));

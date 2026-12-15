@@ -14,8 +14,8 @@
 //! follows, [396]), [`mode`]
 //! (Floating or Tiled mode, chosen in Hello's welcome or Settings, [341],
 //! [355]; [`tiling`] tiles or floats the open windows when it changes), and
-//! [`gallery`] (Gallery's Quality, which Gallery follows: the first area
-//! that is an app's own, [309]) and [`lite`] (Zyme Lite's Threads and the
+//! [`gallery`] (Gallery's Quality, which Gallery writes from its own menu
+//! and follows: the first area that is an app's own, [309], [529]) and [`lite`] (Zyme Lite's Threads and the
 //! engine it was told to fall back to, [404]).
 //!
 //! The library is portable: on macOS and Windows it just stores the file.

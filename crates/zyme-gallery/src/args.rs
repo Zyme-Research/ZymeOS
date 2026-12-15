@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use gallery_core::Space;
 use zyme_settings::gallery::Quality;
 use zyme_settings::theme::Look;
 
@@ -54,6 +55,9 @@ pub struct Args {
     pub size: (u32, u32),
     /// The picture folder, if one was given.
     pub folder: Option<PathBuf>,
+    /// An exhibition (`FILE.gal`, [534]) to visit as the window opens, or
+    /// to draw with `--screenshot`.
+    pub exhibition: Option<PathBuf>,
     /// Where cached 256 px and 1024 px copies go.
     pub cache: PathBuf,
     /// The saved-state file, if one was named.
@@ -66,6 +70,9 @@ pub struct Args {
     pub msaa: Option<u32>,
     /// `--quality`: the level for this run, instead of settings.json's.
     pub quality: Option<Quality>,
+    /// `--space`: the space to open in, instead of the one last saved
+    /// ([532]).
+    pub space: Option<Space>,
     /// Open the room view-only: pictures hung on the walls by the binary
     /// acting as host, no grab, no piles, no saved state.
     pub view_only: bool,
@@ -85,7 +92,7 @@ pub struct Shown {
     pub frame: Option<Look>,
     /// `--card`: the start card, the pointer free.
     pub card: bool,
-    /// `--menu`: the right-click menu open on its Quality submenu.
+    /// `--menu`: Gallery's menu open on its Quality submenu.
     pub menu: bool,
 }
 
@@ -97,10 +104,12 @@ pub const DEFAULT_STATE: &str = "data/state.json";
 pub const DEFAULT_CACHE: &str = "data/derivatives-rs";
 
 pub const USAGE: &str = "\
-usage: zyme-gallery [options] [FOLDER]
+usage: zyme-gallery [options] [FOLDER] [FILE.gal]
 
   FOLDER              folder of pictures (PNG, JPEG, WebP). Default: the
                       io.json input `gallery` (~/Zyme), followed as it changes
+  FILE.gal            an exhibition to visit, read-only, as the window opens
+                      (with --screenshot: drawn in place of a folder)
   --cache <dir>       where cached 256 px / 1024 px copies go
                       (default ~/.cache/zyme/gallery)
   --state <file>      saved layout (default ~/.config/zyme/gallery-room.json;
@@ -120,8 +129,8 @@ usage: zyme-gallery [options] [FOLDER]
                       with --screenshot: draw Gallery's own frame and title
                       bar in that look, focused, in the Grey theme
   --card              with --screenshot: draw the start card (pointer free)
-  --menu              with --screenshot: draw the right-click menu, open on
-                      its Quality levels
+  --menu              with --screenshot: draw Gallery's menu, open on its
+                      Quality levels
   --compare <a.png> <b.png>
                       print how far apart two same-sized images are
   --bench             run a scripted 20 s walk through FOLDER with vertical sync
@@ -135,9 +144,12 @@ usage: zyme-gallery [options] [FOLDER]
                       how much detail the room is drawn with, for this run:
                       antialiasing, the full-size copies, texture filtering
                       and the render scale. Default: the one chosen in
-                      Settings > Gallery, followed as it changes (auto until
+                      Gallery's menu (Esc), followed as it changes (auto until
                       one is); high for --bench and --screenshot. auto picks
                       from the graphics adapter
+  --space <room|hall> the space to open in: the room or the skylit hall.
+                      Default: the one last shown (Esc menu, Space); the room
+                      for --bench, --screenshot and --view-only
   --msaa <1|4>        samples per pixel, instead of the quality level's (4 as
                       the JavaScript build; 1 turns antialiasing off)
   --size <WxH>        window or off-screen size in pixels (default 1280x720,
@@ -190,12 +202,14 @@ impl Args {
         let mut pose = None;
         let mut compare = None;
         let mut folder = None;
+        let mut exhibition = None;
         let mut cache = crate::zyme::cache().unwrap_or_else(|| PathBuf::from(DEFAULT_CACHE));
         let mut state = None;
         let (mut carry, mut hang, mut hud) = (false, false, false);
         let mut view_only = false;
         let mut msaa = None;
         let mut quality = None;
+        let mut space = None;
         let mut shown = Shown::default();
         while let Some(arg) = args.next() {
             let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -235,6 +249,13 @@ impl Args {
                         format!("--quality takes auto, high, medium or low, got {name:?}")
                     })?);
                 }
+                "--space" => {
+                    let name = value("--space")?;
+                    space = Some(
+                        Space::from_slug(&name)
+                            .ok_or_else(|| format!("--space takes room or hall, got {name:?}"))?,
+                    );
+                }
                 "--carry" => carry = true,
                 "--hang" => {
                     carry = true;
@@ -257,6 +278,12 @@ impl Args {
                 other if other.starts_with('-') => {
                     return Err(format!("unknown argument {other:?}"));
                 }
+                other
+                    if exhibition.is_none()
+                        && crate::exhibition::is_exhibition(std::path::Path::new(other)) =>
+                {
+                    exhibition = Some(PathBuf::from(other));
+                }
                 other if folder.is_none() => folder = Some(PathBuf::from(other)),
                 other => return Err(format!("unexpected extra argument {other:?}")),
             }
@@ -269,10 +296,12 @@ impl Args {
                 command: Command::Bench { present, frames },
                 size: size.unwrap_or(BENCH_SIZE),
                 folder,
+                exhibition,
                 cache,
                 state,
                 msaa,
                 quality,
+                space,
                 view_only,
                 carry,
                 hang,
@@ -286,10 +315,12 @@ impl Args {
                 command: Command::Compare { a, b },
                 size,
                 folder,
+                exhibition,
                 cache,
                 state,
                 msaa,
                 quality,
+                space,
                 view_only,
                 carry,
                 hang,
@@ -307,10 +338,12 @@ impl Args {
             command,
             size,
             folder,
+            exhibition,
             cache,
             state,
             msaa,
             quality,
+            space,
             view_only,
             carry,
             hang,
@@ -425,6 +458,34 @@ mod tests {
         assert!(parse("--quality").is_err());
         assert!(parse("--quality ultra").is_err());
         assert!(parse("--quality High").is_err());
+    }
+
+    #[test]
+    fn space_names_where_to_open() {
+        let args = parse("").expect("parses").expect("not help");
+        assert_eq!(args.space, None);
+        let args = parse("--bench pics --offscreen --space hall")
+            .expect("parses")
+            .expect("not help");
+        assert_eq!(args.space, Some(Space::Hall));
+        let args = parse("--space room").expect("parses").expect("not help");
+        assert_eq!(args.space, Some(Space::Room));
+        assert!(parse("--space").is_err());
+        assert!(parse("--space corridor").is_err());
+    }
+
+    #[test]
+    fn a_gal_file_is_an_exhibition_to_visit() {
+        let args = parse("summer.gal").expect("parses").expect("not help");
+        assert_eq!(args.exhibition, Some(PathBuf::from("summer.gal")));
+        assert_eq!(args.folder, None);
+        let args = parse("pics Summer.GAL").expect("parses").expect("not help");
+        assert_eq!(args.folder, Some(PathBuf::from("pics")));
+        assert_eq!(args.exhibition, Some(PathBuf::from("Summer.GAL")));
+        assert_eq!(
+            parse("").expect("parses").expect("not help").exhibition,
+            None
+        );
     }
 
     #[test]

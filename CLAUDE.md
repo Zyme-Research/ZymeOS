@@ -17,6 +17,7 @@ Nothing else unless the issue or a piece file points there.
 
 - Decisions carry tags: **[decided]**, **[leaning]**, **[open]**, **[idea]**. If something contradicts a [decided] item, say so before changing anything.
 - **Portability:** apps never touch Wayland or X; every app runs on Slint's Qt backend through `zyme_app::init` (`CONTEXT.md` §4.5, `core/drag-and-drop.md`).
+- **UI text:** says plainly what is, what to do, or what happened. No flavour text (quips, asides, personality lines) unless the author asked for it.
 - **Issues:** labels, routes (`small` on `fix/NN-…`, `large` on `feature/NN-…`, each a PR that passes CI) and dependencies are in `CONTEXT.md` §10 "Issues".
 - Simplest viable MVP first. Explain the *why* of architecture, not just the code.
 - Don't pre-create empty files or folders. A component gets its folder when work on it starts.

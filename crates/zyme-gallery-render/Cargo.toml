@@ -1,6 +1,6 @@
 [package]
 name = "zyme-gallery-render"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zyme OS Gallery's renderer: wgpu, drawing the room into a texture view it is handed, on Vulkan or OpenGL (stewratt/zymeGallery's gallery-render, an experiment)"
 edition.workspace = true
 license.workspace = true

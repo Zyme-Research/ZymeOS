@@ -18,6 +18,24 @@
 //! }
 //! ```
 //!
+//! Since [532] the same document holds every [`Space`]'s hanging: the room's
+//! stays in `canvases`, where the JavaScript build reads it, and the others
+//! go under `spaces`, each with its own `canvases`, beside the space last
+//! shown. A document with only the room in it is still exactly version 1:
+//!
+//! ```json
+//! {
+//!   "version": 1,
+//!   "canvases": { },
+//!   "space": "hall",
+//!   "spaces": {
+//!     "hall": {
+//!       "canvases": { }
+//!     }
+//!   }
+//! }
+//! ```
+//!
 //! This module only turns the document into poses and back. Where it is kept
 //! is the [`crate::StateStore`]'s business.
 
@@ -27,6 +45,7 @@ use glam::{Quat, Vec3};
 use serde_json::Value;
 
 use crate::canvas::Canvas;
+use crate::level::Space;
 use crate::physics::Physics;
 use crate::source::Picture;
 
@@ -83,10 +102,14 @@ impl SavedState {
     /// (the room starts fresh, everything in the pile); an entry that is
     /// malformed loses only its own pose.
     pub fn parse(json: &str) -> Self {
-        let Ok(Value::Object(root)) = serde_json::from_str::<Value>(json) else {
-            return Self::default();
-        };
-        let Some(Value::Object(canvases)) = root.get("canvases") else {
+        serde_json::from_str::<Value>(json)
+            .map(|root| Self::from_value(&root))
+            .unwrap_or_default()
+    }
+
+    /// The `canvases` of a JSON object: the document's root, or a space's.
+    fn from_value(value: &Value) -> Self {
+        let Some(Value::Object(canvases)) = value.get("canvases") else {
             return Self::default();
         };
         let canvases = canvases
@@ -107,6 +130,16 @@ impl SavedState {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, entry)| entry)
+    }
+
+    /// Forget a picture's entry, if it has one.
+    pub fn forget(&mut self, name: &str) {
+        self.canvases.retain(|(n, _)| n != name);
+    }
+
+    /// True if no entry has a pose to write.
+    pub fn is_empty(&self) -> bool {
+        self.canvases.iter().all(|(_, entry)| entry.pose.is_none())
     }
 
     /// Snapshot every live canvas straight off its rigid body. Only pictures
@@ -134,6 +167,14 @@ impl SavedState {
     /// newline, keys in the order the JavaScript writes them. Numbers are the
     /// exact `f32` values widened to double, as JavaScript prints them.
     pub fn to_json(&self) -> String {
+        let mut out = String::from("{\n  \"version\": 1,\n  \"canvases\": ");
+        self.write_canvases(&mut out, 1);
+        out.push_str("\n}\n");
+        out
+    }
+
+    /// The `canvases` object, its key `depth` levels in (two spaces each).
+    fn write_canvases(&self, out: &mut String, depth: usize) {
         fn num(out: &mut String, value: f32) {
             let value = if value.is_finite() { value } else { 0.0 };
             // Display for f64 is the shortest text that round-trips.
@@ -144,15 +185,19 @@ impl SavedState {
             num(out, value);
             out.push_str(if last { "\n" } else { ",\n" });
         }
-        fn xyz(out: &mut String, v: Vec3) {
+        let pad = "  ".repeat(depth);
+        let entry_pad = format!("{pad}  ");
+        let field_pad = format!("{pad}    ");
+        let inner_pad = format!("{pad}      ");
+        let xyz = |out: &mut String, v: Vec3| {
             out.push_str("{\n");
-            field(out, "        ", "x", v.x, false);
-            field(out, "        ", "y", v.y, false);
-            field(out, "        ", "z", v.z, true);
-            out.push_str("      }");
-        }
+            field(out, &inner_pad, "x", v.x, false);
+            field(out, &inner_pad, "y", v.y, false);
+            field(out, &inner_pad, "z", v.z, true);
+            let _ = write!(out, "{field_pad}}}");
+        };
 
-        let mut out = String::from("{\n  \"version\": 1,\n  \"canvases\": {");
+        out.push('{');
         let entries: Vec<_> = self
             .canvases
             .iter()
@@ -162,31 +207,109 @@ impl SavedState {
             out.push_str(if index == 0 { "\n" } else { ",\n" });
             // serde_json escapes the name exactly as JSON.stringify would.
             let key = serde_json::to_string(name).unwrap_or_else(|_| "\"\"".into());
-            let _ = writeln!(out, "    {key}: {{");
-            let _ = writeln!(out, "      \"hung\": {},", entry.hung);
-            out.push_str("      \"position\": ");
-            xyz(&mut out, *position);
-            out.push_str(",\n      \"rotation\": {\n");
-            field(&mut out, "        ", "x", rotation.x, false);
-            field(&mut out, "        ", "y", rotation.y, false);
-            field(&mut out, "        ", "z", rotation.z, false);
-            field(&mut out, "        ", "w", rotation.w, true);
-            out.push_str("      },\n      \"wall\": ");
+            let _ = writeln!(out, "{entry_pad}{key}: {{");
+            let _ = writeln!(out, "{field_pad}\"hung\": {},", entry.hung);
+            let _ = write!(out, "{field_pad}\"position\": ");
+            xyz(out, *position);
+            let _ = writeln!(out, ",\n{field_pad}\"rotation\": {{");
+            field(out, &inner_pad, "x", rotation.x, false);
+            field(out, &inner_pad, "y", rotation.y, false);
+            field(out, &inner_pad, "z", rotation.z, false);
+            field(out, &inner_pad, "w", rotation.w, true);
+            let _ = write!(out, "{field_pad}}},\n{field_pad}\"wall\": ");
             if entry.hung {
                 // The front (+Z) faces out along the wall's inward normal.
-                xyz(&mut out, *rotation * Vec3::Z);
+                xyz(out, *rotation * Vec3::Z);
             } else {
                 out.push_str("null");
             }
-            out.push_str(",\n      \"scale\": ");
-            num(&mut out, entry.scale);
-            out.push_str("\n    }");
+            let _ = write!(out, ",\n{field_pad}\"scale\": ");
+            num(out, entry.scale);
+            let _ = write!(out, "\n{entry_pad}}}");
         }
-        out.push_str(if entries.is_empty() {
-            "}\n}\n"
-        } else {
-            "\n  }\n}\n"
-        });
+        if !entries.is_empty() {
+            let _ = write!(out, "\n{pad}");
+        }
+        out.push('}');
+    }
+}
+
+/// The whole document: every space's hanging and the space last shown.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavedSpaces {
+    /// The space shown when it was saved, which opens next time.
+    pub space: Space,
+    /// Each space's hanging; a space with none may be missing.
+    pub hangings: Vec<(Space, SavedState)>,
+}
+
+impl SavedSpaces {
+    /// Read a document as leniently as [`SavedState::parse`]: the room's
+    /// hanging from `canvases`, the others' from `spaces`, and the space
+    /// shown from `space` (the room if it's missing or unknown).
+    pub fn parse(json: &str) -> Self {
+        let Ok(root) = serde_json::from_str::<Value>(json) else {
+            return Self::default();
+        };
+        let space = root
+            .get("space")
+            .and_then(Value::as_str)
+            .and_then(Space::from_slug)
+            .unwrap_or_default();
+        let mut hangings = vec![(Space::Room, SavedState::from_value(&root))];
+        if let Some(Value::Object(spaces)) = root.get("spaces") {
+            hangings.extend(spaces.iter().filter_map(|(slug, value)| {
+                let space = Space::from_slug(slug).filter(|s| *s != Space::Room)?;
+                Some((space, SavedState::from_value(value)))
+            }));
+        }
+        Self { space, hangings }
+    }
+
+    /// Take a space's hanging out, leaving none in its place.
+    pub fn take(&mut self, space: Space) -> SavedState {
+        match self.hangings.iter().position(|(s, _)| *s == space) {
+            Some(index) => self.hangings.remove(index).1,
+            None => SavedState::default(),
+        }
+    }
+
+    /// Put a space's hanging in, replacing any it had.
+    pub fn put(&mut self, space: Space, state: SavedState) {
+        self.take(space);
+        self.hangings.push((space, state));
+    }
+
+    /// The document. With the room shown and no other space hung it is
+    /// exactly [`SavedState::to_json`]'s, the version 1 the JavaScript
+    /// writes; otherwise `space` and `spaces` follow `canvases`.
+    pub fn to_json(&self) -> String {
+        let room = self.hangings.iter().find(|(s, _)| *s == Space::Room);
+        let mut out = String::from("{\n  \"version\": 1,\n  \"canvases\": ");
+        match room {
+            Some((_, state)) => state.write_canvases(&mut out, 1),
+            None => out.push_str("{}"),
+        }
+        if self.space != Space::Room {
+            let _ = write!(out, ",\n  \"space\": \"{}\"", self.space.slug());
+        }
+        let mut others: Vec<&(Space, SavedState)> = self
+            .hangings
+            .iter()
+            .filter(|(s, state)| *s != Space::Room && !state.is_empty())
+            .collect();
+        others.sort_by_key(|(s, _)| s.index());
+        if !others.is_empty() {
+            out.push_str(",\n  \"spaces\": {");
+            for (index, (space, state)) in others.iter().enumerate() {
+                out.push_str(if index == 0 { "\n" } else { ",\n" });
+                let _ = write!(out, "    \"{}\": {{\n      \"canvases\": ", space.slug());
+                state.write_canvases(&mut out, 3);
+                out.push_str("\n    }");
+            }
+            out.push_str("\n  }");
+        }
+        out.push_str("\n}\n");
         out
     }
 }
@@ -405,6 +528,51 @@ mod tests {
             assert_eq!(Some(entry), state.get(name));
         }
         assert_eq!(again.to_json(), json);
+    }
+
+    #[test]
+    fn every_space_shares_one_document() {
+        let room = SavedState::parse(FROM_JS);
+        // The room alone, shown: exactly the version-1 document.
+        let alone = SavedSpaces {
+            space: Space::Room,
+            hangings: vec![(Space::Room, room.clone())],
+        };
+        assert_eq!(alone.to_json(), room.to_json());
+        assert_eq!(
+            SavedSpaces::default().to_json(),
+            SavedState::default().to_json()
+        );
+
+        // The hall shown and hung: `space` and `spaces` follow `canvases`.
+        let mut both = alone.clone();
+        both.space = Space::Hall;
+        both.put(Space::Hall, room.clone());
+        let json = both.to_json();
+        assert!(json.contains("\n  \"space\": \"hall\",\n  \"spaces\": {\n    \"hall\": {\n      \"canvases\": {\n        \"composition_20260621_155253.png\": {\n          \"hung\": false,"));
+        let back = SavedSpaces::parse(&json);
+        assert_eq!(back.space, Space::Hall);
+        // Poseless entries aren't written, in either space.
+        let written = SavedState::parse(&room.to_json());
+        assert_eq!(back.hangings.len(), 2);
+        for (_, state) in &back.hangings {
+            assert_eq!(state, &written);
+        }
+        assert_eq!(back.to_json(), json);
+        // The JavaScript reads the room's hanging as it always did.
+        assert_eq!(SavedState::parse(&json), written);
+
+        // A space it doesn't know, or the room under `spaces`, is ignored.
+        let odd = SavedSpaces::parse(
+            r#"{"space": "corridor", "canvases": {}, "spaces": {"corridor": {}, "room": {}}}"#,
+        );
+        assert_eq!(odd.space, Space::Room);
+        assert_eq!(odd.hangings.len(), 1);
+        let mut odd = odd;
+        assert_eq!(odd.take(Space::Hall), SavedState::default());
+        let mut forgetful = written.clone();
+        forgetful.forget("on the \"wall\".jpg");
+        assert_eq!(forgetful.canvases.len(), 1);
     }
 
     #[test]

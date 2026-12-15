@@ -42,9 +42,15 @@ pub struct Player {
 }
 
 impl Player {
+    /// A player at the room's [`SPAWN`], facing north.
     pub fn new(physics: &mut Physics) -> Self {
+        Self::at(physics, SPAWN, 0.0)
+    }
+
+    /// A player whose capsule starts at `translation`, facing `yaw`.
+    pub fn at(physics: &mut Physics, translation: Vec3, yaw: f32) -> Self {
         let (body, _) = physics.world.insert(
-            RigidBodyBuilder::kinematic_position_based().translation(SPAWN),
+            RigidBodyBuilder::kinematic_position_based().translation(translation),
             ColliderBuilder::capsule_y(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS),
         );
         let controller = KinematicCharacterController {
@@ -66,11 +72,11 @@ impl Player {
             controller,
             flat_controller,
             shape: Capsule::new_y(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS),
-            yaw: 0.0,
+            yaw,
             pitch: 0.0,
             vertical_velocity: 0.0,
             grounded: false,
-            prev_translation: SPAWN,
+            prev_translation: translation,
         }
     }
 

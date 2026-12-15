@@ -7,7 +7,9 @@
 //! Every input starts at `~/Zyme` itself ([`default_input`]) and every
 //! output at `~/<App>`, the app's name ([`app_name`]) in Home beside
 //! `~/Zyme`: `~/Z`, `~/Promise` (`decisions-log.md`, 12 November 2026).
-//! Either can be pointed anywhere.
+//! Either can be pointed anywhere, and `~/Zyme` is no fallback: an input
+//! that's missing draws nothing until it's back or another is chosen
+//! (`decisions-log.md`, 10 December 2026).
 //!
 //! The folder is read straight from disk on every draw, with no daemon and no
 //! index, so anything put in it is in the next draw. Its subfolders count
@@ -50,7 +52,7 @@ pub mod recent;
 pub mod settings;
 mod stamp;
 pub mod uri;
-pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename};
+pub use config::{AppIo, Config, Folders, Input, Role, Watch, follow_rename, missing_notice, overlap_notice};
 pub use derived::{Derived, LIBRARY_FILE, LIBRARY_VERSION, record_derived, reference};
 pub use stamp::{stamp, stamp_now, unclaimed, write_whole};
 pub use uri::{file_uri, local_path, uri_list};
@@ -76,7 +78,7 @@ pub fn home() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Zyme"))
 }
 
-/// Where every app draws from until it can be pointed elsewhere: `~/Zyme`
+/// Every input's default, written when an app first joins: `~/Zyme`
 /// itself, whether or not it exists yet. Subfolders split it for one app.
 pub fn default_input() -> Option<PathBuf> {
     home()
@@ -97,33 +99,54 @@ pub fn app_name(slug: &str) -> String {
 /// Everything that can be drawn from the folder at `root`, sorted: the
 /// rasters, and `.zyme` pieces whole. A subfolder in `skip` (other apps'
 /// outputs: [`Config::skipped`]) isn't walked; `root` itself always is.
+/// A subfolder or file that can't be read is passed over ([`images_counted`]
+/// says how many); only an unreadable `root` fails.
 pub fn images(root: &Path, skip: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk(root, skip, &mut found)?;
-    found.sort();
-    Ok(found)
+    images_counted(root, skip).map(|(found, _)| found)
 }
 
-fn walk(dir: &Path, skip: &[PathBuf], found: &mut Vec<PathBuf>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+/// [`images`], and how many subfolders and files the walk couldn't read and
+/// passed over, for a "passed over N" note.
+pub fn images_counted(root: &Path, skip: &[PathBuf]) -> io::Result<(Vec<PathBuf>, usize)> {
+    let mut found = Vec::new();
+    let mut unreadable = 0;
+    let entries = fs::read_dir(root)?;
+    walk(entries, skip, &mut found, &mut unreadable);
+    found.sort();
+    Ok((found, unreadable))
+}
+
+/// Walks one folder's entries. Anything that can't be read, an entry, its
+/// type or a subfolder, is counted in `unreadable` and passed over.
+fn walk(entries: fs::ReadDir, skip: &[PathBuf], found: &mut Vec<PathBuf>, unreadable: &mut usize) {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *unreadable += 1;
+            continue;
+        };
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let path = entry.path();
         // A symlinked folder isn't followed, so a link can't loop the walk;
         // a symlinked file counts if it points at an image.
-        if entry.file_type()?.is_dir() {
+        let Ok(kind) = entry.file_type() else {
+            *unreadable += 1;
+            continue;
+        };
+        if kind.is_dir() {
             if is_piece(&path) {
                 found.push(path);
             } else if !is_bundle(&path) && !skip.contains(&path) {
-                walk(&path, skip, found)?;
+                match fs::read_dir(&path) {
+                    Ok(inside) => walk(inside, skip, found, unreadable),
+                    Err(_) => *unreadable += 1,
+                }
             }
         } else if is_image(&path) && path.is_file() {
             found.push(path);
         }
     }
-    Ok(())
 }
 
 /// Whether `path` is a `.zyme` piece: a folder with the extension (any
@@ -157,6 +180,7 @@ pub struct Draw {
     root: Option<PathBuf>,
     seen: HashSet<PathBuf>,
     last: Option<PathBuf>,
+    unreadable: usize,
     rng: fastrand::Rng,
 }
 
@@ -168,13 +192,14 @@ impl Default for Draw {
 
 impl Draw {
     pub fn new() -> Draw {
-        Draw { root: None, seen: HashSet::new(), last: None, rng: fastrand::Rng::new() }
+        Draw { root: None, seen: HashSet::new(), last: None, unreadable: 0, rng: fastrand::Rng::new() }
     }
 
     /// A random image from `root` this session hasn't seen, or `None` if
     /// the folder is empty. Once every image has been seen, a new round
     /// starts, and its first draw is never the image the last round ended
-    /// on. A folder that's gone is made again, and is empty. The folder is
+    /// on. A folder that's gone draws nothing and isn't made again: a
+    /// reader never recreates a missing input (10 December 2026). The folder is
     /// passed each time because it's the config's to say ([`AppIo::input`]);
     /// when it changes, what was seen is forgotten. Subfolders in `skip`
     /// aren't drawn from ([`images`]).
@@ -184,8 +209,12 @@ impl Draw {
             self.last = None;
             self.root = Some(root.to_owned());
         }
-        fs::create_dir_all(root)?;
-        let all = images(root, skip)?;
+        if !root.is_dir() {
+            self.unreadable = 0;
+            return Ok(None);
+        }
+        let (all, unreadable) = images_counted(root, skip)?;
+        self.unreadable = unreadable;
         let mut fresh: Vec<&PathBuf> = all.iter().filter(|path| !self.seen.contains(*path)).collect();
         if fresh.is_empty() {
             self.seen.clear();
@@ -197,6 +226,12 @@ impl Draw {
         self.seen.insert(path.clone());
         self.last = Some(path.clone());
         Ok(Some(Drawn { path: path.clone(), derived_from: path.to_string_lossy().into_owned() }))
+    }
+
+    /// How many subfolders and files the last draw couldn't read and passed
+    /// over, for a "passed over N" note.
+    pub fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     #[cfg(test)]
@@ -296,10 +331,10 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_is_made_and_draws_nothing() {
+    fn a_missing_folder_draws_nothing_and_is_not_made() {
         let root = scratch("missing").join("Zyme");
         assert_eq!(Draw::new().draw(&root, &[]).expect("draw"), None);
-        assert!(root.is_dir());
+        assert!(!root.exists(), "a reader never recreates a missing input");
     }
 
     #[test]
@@ -360,6 +395,34 @@ mod tests {
             Draw::new().draw(&root.join("Promise"), &skip).expect("draw").map(|d| d.path),
             Some(root.join("Promise/deep/out.png"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_subfolder_is_passed_over_not_fatal() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("unreadable");
+        for name in ["a.png", "open/b.png", "locked/c.png"] {
+            touch(&root.join(name));
+        }
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+        // Root reads a mode-000 folder anyway, so there's nothing to test.
+        if fs::read_dir(&locked).is_ok() {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
+            return;
+        }
+        let result = images_counted(&root, &[]);
+        let mut draw = Draw::seeded(1);
+        let drawn = draw.draw(&root, &[]);
+        let unreadable = draw.unreadable();
+        // The root itself unreadable still fails.
+        let root_err = images(&locked, &[]);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        assert_eq!(result.expect("walk"), (vec![root.join("a.png"), root.join("open/b.png")], 1));
+        assert!(drawn.expect("draw").is_some());
+        assert_eq!(unreadable, 1);
+        assert!(root_err.is_err());
     }
 
     #[test]

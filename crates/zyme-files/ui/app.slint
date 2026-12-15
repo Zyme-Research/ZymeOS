@@ -28,7 +28,7 @@
 // With nothing selected in a folder of your own, the inspector's PULL fetches
 // that many new pictures from the server into it. A folder that's some app's
 // input or output (io.json) carries an `in` or `out` badge after its name, and
-// its menu (and the inspector, with nothing selected) sets which app's it is;
+// its menu (and the inspector, for the open folder) sets which app's it is;
 // the folders io.json names outside ~/Zyme are listed under the places.
 // The places are the person's: "Add to Places" on a folder or a step of the
 // path, or a folder dragged onto the PLACES heading, adds one; a place's menu
@@ -39,6 +39,7 @@ import { Theme, AppWindow, CustomTheme, ZPicture, ZSide, ZSidePanel } from "@zym
 export { Theme }
 import { ZButton, ZDocs, ZField, ZKey, ZKeysSheet, ZMenu, ZMenuItem, ZSlider } from "@zyme/controls.slint";
 import { KeyRow } from "@zyme/canvas.slint";
+import { ZIcon } from "@zyme/icons.slint";
 
 // One entry in the folder, labelled by the Rust side.
 export struct Row {
@@ -48,6 +49,9 @@ export struct Row {
     modified: string,
     kind: string,
     glyph: string,
+    // A file of Zyme's with a Plain icon of its own: a Gallery exhibition
+    // (`.gal`) shows Gallery's, "gallery" ([534]). Empty for the rest.
+    icon: string,
     selected: bool,
     // The grid's thumbnail, once a worker has made it.
     thumb: image,
@@ -67,7 +71,8 @@ export struct Place {
     accepts: bool,
     // The trash: what lands here is thrown away, so it's always a move.
     trash: bool,
-    // A kept place whose folder isn't there (a disk not mounted).
+    // A kept place whose folder isn't there (a disk not mounted), or an
+    // app's folder that's missing (ELSEWHERE, [543]).
     gone: bool,
     // Some app's input or output, as a row's.
     inputs: string,
@@ -543,8 +548,9 @@ component PlaceRow inherits Selectable {
     in property <string> key;
     in property <string> inputs;
     in property <string> outputs;
-    // A place whose folder is gone: muted, and saying so.
+    // A place whose folder is gone: muted, and saying so, in `gone-word`.
     in property <bool> gone;
+    in property <string> gone-word: "gone";
     // A drive not mounted: muted, saying nothing.
     in property <bool> dim;
     // A mounted drive: "eject" at the right, which takes its own presses.
@@ -585,7 +591,7 @@ component PlaceRow inherits Selectable {
             TagKeyCap { key: root.key; }
         }
         if root.count != "" || root.gone: Text {
-            text: root.gone ? "gone" : root.count;
+            text: root.gone ? root.gone-word : root.count;
             font-family: Theme.mono;
             font-size: Theme.text-xs;
             color: CustomTheme.side-left-muted;
@@ -802,7 +808,14 @@ component ListRow inherits Selectable {
                 height: 15px;
                 ink: CustomTheme.app-ground-muted;
             }
-            if !root.item.dir: Text {
+            if !root.item.dir && root.item.icon != "": ZIcon {
+                x: 1px;
+                y: (parent.height - self.height) / 2;
+                width: 18px;
+                name: root.item.icon;
+                ink: CustomTheme.app-ground-muted;
+            }
+            if !root.item.dir && root.item.icon == "": Text {
                 x: 2px;
                 text: "—";
                 font-family: Theme.mono;
@@ -891,8 +904,16 @@ component GridCell inherits Selectable {
                 height: parent.height;
                 source: root.item.thumb;
             }
+            // An exhibition shows Gallery's icon ([534]).
+            if !root.item.dir && !root.item.has-thumb && root.item.icon != "": ZIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 40px;
+                name: root.item.icon;
+                ink: CustomTheme.app-ground-muted;
+            }
             // Other files show their kind as type, the way apps show a glyph.
-            if !root.item.dir && !root.item.has-thumb: Text {
+            if !root.item.dir && !root.item.has-thumb && root.item.icon == "": Text {
                 text: root.item.glyph == "" ? "—" : root.item.glyph;
                 font-family: Theme.mono;
                 font-size: Theme.text-md;
@@ -1700,7 +1721,10 @@ component Detail inherits HorizontalLayout {
 // a picture, only the plain details. One picture anywhere also shows the
 // metadata embedded in it, if any (a ComfyUI or A1111 recipe), under the
 // lineage. With nothing selected, the open
-// folder's name and how many pictures it holds.
+// folder's name and how many pictures it holds. In a folder of your own the
+// open folder's card leads, selected or not ([540]): its name, the apps it's
+// the input or output of, and "use as input/output ▸", which always act on
+// the open folder; a selection's details follow under a line.
 component Inspector inherits VerticalLayout {
     // How many are selected; 0 shows the folder.
     in property <int> selected;
@@ -1743,16 +1767,23 @@ component Inspector inherits VerticalLayout {
     // welcome opens it): the heading and the button in the alarm hue, and a
     // line saying where to start, until the first pull.
     in property <bool> pull-marked;
-    // With nothing selected in a folder of your own: which apps it's the
-    // input or output of, a line each, and the two choices, as the folder's
-    // menu has them. `use-as` opens the app list ("input" or "output") at
-    // a point in window coordinates.
+    // In a folder of your own, whatever is selected: the open folder's name
+    // (`here`), which apps it's the input or output of, a line each, and the
+    // two choices, as the folder's menu has them. `use-as` opens the app
+    // list ("input" or "output") at a point in window coordinates, for the
+    // open folder.
     in property <bool> io;
+    in property <string> here;
     in property <string> inputs;
     in property <string> outputs;
     in property <bool> has-apps;
     in property <bool> has-input-apps;
     callback use-as(string, length, length);
+    // A missing folder clicked in ELSEWHERE ([543]): its name is `here`,
+    // its apps `inputs` and `outputs`, with Unlink and Choose another….
+    in property <bool> missing;
+    callback unlink();
+    callback choose-another();
     callback add-tag(string);
     callback remove-tag(string);
     callback show-in-folder();
@@ -1776,9 +1807,50 @@ component Inspector inherits VerticalLayout {
             alignment: start;
             spacing: 10px;
 
-            RightLabel { text: root.heading; }
-            if root.selected == 0: Text {
-                text: root.name;
+            // A missing folder's card, above all else.
+            if root.missing: RightLabel { text: "MISSING FOLDER"; }
+            if root.missing: Text {
+                text: root.here;
+                font-size: Theme.text-md;
+                color: CustomTheme.side-right-muted;
+                overflow: elide;
+            }
+            if root.missing: Text {
+                text: "It isn't on disk. The apps below draw nothing from it until it's back or they use another folder.";
+                font-size: Theme.text-sm;
+                color: CustomTheme.side-right-muted;
+                wrap: word-wrap;
+            }
+            if root.missing: RightLabel { text: "APPS"; }
+            if root.missing && root.inputs != "": Text {
+                text: root.inputs;
+                font-size: Theme.text-sm;
+                color: CustomTheme.side-right-ink;
+            }
+            if root.missing && root.outputs != "": Text {
+                text: root.outputs;
+                font-size: Theme.text-sm;
+                color: CustomTheme.side-right-ink;
+            }
+            if root.missing: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                ZButton {
+                    text: "unlink";
+                    clicked => { root.unlink(); }
+                }
+                ZButton {
+                    text: "choose another…";
+                    clicked => { root.choose-another(); }
+                }
+            }
+            if root.missing: HRule { }
+
+            // The open folder's card: with nothing selected the heading and
+            // name are the folder's anyway; with a selection, its own.
+            if root.selected == 0 || root.io: RightLabel { text: root.selected == 0 ? root.heading : "FOLDER"; }
+            if root.selected == 0 || root.io: Text {
+                text: root.selected == 0 ? root.name : root.here;
                 font-size: Theme.text-md;
                 color: CustomTheme.side-right-ink;
                 overflow: elide;
@@ -1821,6 +1893,10 @@ component Inspector inherits VerticalLayout {
                     clicked => { root.use-as("output", self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
             }
+
+            // The selection, under the card.
+            if root.selected > 0 && root.io: HRule { }
+            if root.selected > 0: RightLabel { text: root.heading; }
             if root.picture: Picture {
                 height: 180px;
                 source: root.thumb;
@@ -2205,14 +2281,21 @@ export component App inherits AppWindow {
     in property <bool> has-apps;
     in property <bool> has-input-apps;
     // Asks for the apps "Use as … for ▸" lists, for its role ("input" or
-    // "output"); they arrive in `app-items` before it opens.
-    callback app-menu(string);
+    // "output") and whether it's the inspector card's, for the open folder
+    // (else the menu's); they arrive in `app-items` before it opens.
+    callback app-menu(string, bool);
     in property <[ZMenuItem]> app-items;
-    // An app chosen there: the role and the app's slug.
-    callback use-as(string, string);
-    // The inspector, with nothing selected in a folder of your own: which
-    // apps it's the input or output of.
+    // An app chosen there: the role, the app's slug, and whether it's for
+    // the open folder.
+    callback use-as(string, string, bool);
+    // The inspector's card, in a folder of your own, whatever is selected
+    // ([540]): which apps the open folder is the input or output of, and
+    // its name.
     in property <bool> info-io;
+    in property <bool> info-missing;
+    callback unlink-missing();
+    callback choose-missing();
+    in property <string> info-here;
     in property <string> info-inputs;
     in property <string> info-outputs;
     // The menu ends with "Show documentation" (`@zyme`'s ZDocs, last, under
@@ -2233,6 +2316,9 @@ export component App inherits AppWindow {
     property <length> menu-x;
     property <length> menu-y;
     property <string> app-role;
+    // The app list was opened from the inspector's card: it's for the
+    // open folder, not the selection.
+    property <bool> app-here;
     // A badge's hover, in window coordinates; nothing shows when empty.
     out property <string> tip-text;
     property <length> tip-x;
@@ -2338,10 +2424,11 @@ export component App inherits AppWindow {
     }
 
     // The app list for "Use as input (or output) for ▸", at a point.
-    function open-apps(role: string, x: length, y: length) {
+    function open-apps(role: string, here: bool, x: length, y: length) {
         root.tip-text = "";
         root.app-role = role;
-        root.app-menu(role);
+        root.app-here = here;
+        root.app-menu(role, here);
         apps.open(x, y);
     }
 
@@ -2728,6 +2815,8 @@ export component App inherits AppWindow {
                                         name: folder.name;
                                         inputs: folder.inputs;
                                         outputs: folder.outputs;
+                                        gone: folder.gone;
+                                        gone-word: "missing";
                                         selected: folder.current;
                                         pressed => {
                                             root.go-elsewhere(index);
@@ -2893,11 +2982,15 @@ export component App inherits AppWindow {
                         remove-tag(tag) => { root.remove-tag(tag); }
                         show-in-folder => { root.show-in-folder(); }
                         io: root.info-io;
+                        here: root.info-here;
                         inputs: root.info-inputs;
                         outputs: root.info-outputs;
                         has-apps: root.has-apps;
                         has-input-apps: root.has-input-apps;
-                        use-as(role, x, y) => { root.open-apps(role, x, y); }
+                        use-as(role, x, y) => { root.open-apps(role, true, x, y); }
+                        missing: root.info-missing;
+                        unlink => { root.unlink-missing(); keys.focus(); }
+                        choose-another => { root.choose-missing(); keys.focus(); }
                         done => { keys.focus(); }
                     }
                 }
@@ -3088,7 +3181,7 @@ export component App inherits AppWindow {
                 root.add-place();
             } else if id == "use-input" || id == "use-output" {
                 // The apps, in a second menu standing where this one was.
-                root.open-apps(id == "use-input" ? "input" : "output", root.menu-x, root.menu-y);
+                root.open-apps(id == "use-input" ? "input" : "output", false, root.menu-x, root.menu-y);
             } else if id == "open-orb" {
                 root.open-in-orb();
             } else if id == ZDocs.id {
@@ -3200,7 +3293,7 @@ export component App inherits AppWindow {
         height: parent.height;
         items: root.app-items;
         closed => { keys.focus(); }
-        chosen(id) => { root.use-as(root.app-role, id); }
+        chosen(id) => { root.use-as(root.app-role, id, root.app-here); }
     }
 
     property <[ZMenuItem]> folder-items: [
