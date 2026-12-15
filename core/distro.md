@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux
 connects: [shell, design-system, file-format, recursion-server]
-updated: 2026-12-06
+updated: 2026-12-15
 ---
 
 # Distro
@@ -145,6 +145,22 @@ Zyme OS on Linux is a **Debian derivative**: stock Debian stable, plus a Zyme ap
 ## 3. Leaning
 
 - **Rootless Podman + `cargo-deb`** for builds, rather than `sbuild`/`pbuilder`. *Pure Rust crates don't need Debian source packages, and Podman needs no daemon.* Revisit if packages ever go to Debian proper.
+- **A fourth loop: develop on an installed Zyme OS.** The dev host dual-boots Zyme OS from its own SSD, so loops 1 and 2 can run on the real target: the repo checked out in Zyme OS, `cargo run` there, and `zbuild`'s `.deb`s installed into the running system. *The VM tests integration, not performance (§2); the installed system is real hardware, a real GPU, display scaling and input, which the VM can't show, and the author lives in it. Loop 3 stays on the workbench: an ISO is only needed for what the installer, the boot, `build/live/` or the metapackage's list touches.* Not yet tried.
+  - **Split by what's touched.** Apps, the shell, visual polish and frame rates: in Zyme OS. Packaging, the ISO, the installer, the boot splash and a release: on the workbench with `zvm`. Branches move between the two through GitHub; commit and push before rebooting.
+  - **Toolchain**, installed by hand and never added to `zyme-desktop` or the live package list: `git`, `build-essential`, `pkg-config libfontconfig-dev libxkbcommon-dev qt6-base-dev` (CI's list), `rustup` (it reads `rust-toolchain.toml`), `podman` for `zbuild`'s trixie container, and Claude Code. *A machine with these drifts from what a person installs, so a fresh install in `zvm` still judges packaging.*
+  - **Loop 1:** `cargo run -p zyme-<slug>` runs an app in the live session, through `zyme_app::init`, as on any host. For the shell, `cargo build -p zyme-shell` and run the built binary in place of the installed one.
+  - **Loop 2:** `build/zbuild` fills `dist/repo` as always; the system reads it directly, no `zbuild serve`, through a second source beside the release one, `/etc/apt/sources.list.d/zyme-dev.sources`:
+
+    ```
+    Types: deb
+    URIs: file:/home/user/zymeOS/dist/repo
+    Suites: ./
+    Trusted: yes
+    ```
+
+    then `sudo apt update && sudo apt upgrade`. Each dev build's `~git<commits>` version is newer than the last, so apt takes it, as in the VM; a package installed at a release version (`-1`) stays until its crate's version moves (`vm/README.md`). apt may warn that it reads a file in a home folder unsandboxed, as root; harmless here.
+  - **Getting back from a bad build.** The session restarts a crashed shell, but gives up after five crashes in a minute (§2). Keep a way in that doesn't need the shell: a text console (Ctrl+Alt+F2) or SSH from another machine. `dist/repo` keeps every built version (`dpkg-scanpackages --multiversion`), so `apt-cache madison <package>` lists them and `sudo apt install <package>=<version> --allow-downgrades` puts the last good one back.
+  - **Disk:** `target/` grows up to 50 GB before `zbuild check` trims it, plus the trixie container image and `dist/repo`; size the SSD's free space for that.
 
 ## 4. Open questions
 

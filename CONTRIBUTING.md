@@ -34,6 +34,12 @@ On a PR from a fork, the first two only print warnings, and a maintainer will so
 
 Keep a change to the thing it's for: no drive-by reformatting, and no new empty files or folders. Apps never touch Wayland or X directly (`CONTEXT.md` §4.5).
 
+## Building in public
+
+The repository's history before it went public lives in a private archive, so an older issue or PR number in `WORKLOG.md`, the decisions log or a commit message (`ZymeOS-archive#NN`) points there and can't be opened. `WORKLOG.md` marks where the public numbers begin. The `[NN]` prefixes run on unbroken.
+
+Everything in a PR is published for good, so keep hostnames, home paths, addresses and anything else personal out of commits, descriptions and screenshots. If you bundle an asset, add its row to `THIRD-PARTY.md` in the same PR.
+
 ## Licence
 
 By contributing you agree your work is licensed under the project's licence, GPL-3.0-or-later.

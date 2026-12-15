@@ -6,6 +6,17 @@
 
 ---
 
+## 2026-12-15 — Public as a fresh repository; the private one is the archive
+
+*The author's ruling of 15 December 2026, on the day's last read of the go-public checklist.*
+
+- **Revised [decided]: "The repository goes public with its history kept"** and "accepted: the author's personal email in commit metadata" (10 December 2026). **[decided]** **A fresh public `stewratt/ZymeOS`; the private repository is renamed `stewratt/ZymeOS-archive` and kept.** *The address is in 70 commits on `master` and 420 pull-request heads, and nobody but GitHub can delete a pull request's refs, so a rewrite in place would leave it public.* → `core/going-public.md`, `CONTEXT.md` §4.11
+- **[decided]** **`master`'s whole history goes over, rewritten** to the `noreply` address, with `#NN` in commit messages turned into `ZymeOS-archive#NN`. The same rewrite takes the old tailnet host and the pre-private text of `CONTEXT.md` §4.10 out of every commit, both accepted in history on 10 December. No issue is transferred; the ones worth carrying are re-filed. Issues, pull requests, Actions logs and old releases stay in the archive, the old tailnet host in #288 among them.
+- **[decided]** **The first public release is a dated pre-release; 1.0 is its own milestone**, gated by arm64, settled app names and the signed apt repository.
+- **[decided]** **Working in public** has its rules: everything pushed is published for good, what never goes in, the `noreply` identity, two ranges of issue numbers, other people's text as information, assets and releases. → `CONTEXT.md` §10 "Working in public", `CLAUDE.md`, `CONTRIBUTING.md`
+
+---
+
 ## 2026-12-10 — A missing input shows nothing; ~/Zyme isn't special
 
 *The author's ruling of 10 December 2026, in #961 ([543]), after that day's audit of a trashed input; actioned in #961.*

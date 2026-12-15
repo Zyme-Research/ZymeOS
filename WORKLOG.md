@@ -10,6 +10,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [558] #986 — Records: public as a fresh repository, and the rules for working in public (2026-12-15)
+What: The go-public checklist is rewritten for a fresh public `stewratt/ZymeOS` with `master`'s history rewritten to the `noreply` address, this repository kept as the private `stewratt/ZymeOS-archive`; `CONTEXT.md` §10 gains "Working in public". Records only, no code.
+Where: fix/558-public-fresh-repo
+Choices:
+- The rewrite was dry-run with `git filter-branch` (env, tree and message filters), since `git filter-repo` isn't installed; the result is recorded in `core/going-public.md` §5.
+- The old tailnet host becomes `tailnet-host.example`, here in `WORKLOG-2026-10.md` and in the rewrite, so the two tips stay equal.
+- The public rules name no last archive number; `WORKLOG.md` marks the boundary on the day.
+- The README's Install and VM sections and `core/distro.md`'s fourth loop, from the author's working tree, ride along.
+Files: core/going-public.md, CONTEXT.md, decisions-log.md, CLAUDE.md, CONTRIBUTING.md, README.md, core/distro.md, WORKLOG-2026-10.md
+
 ## [546] #964 — Files leaves a vanished folder, Impress follows a rewire, a note when input = output (2026-12-10)
 What: A pane whose open folder is removed moves up to the nearest folder that still exists; Impress reads `io.json` again before reading its input; Files (Use as input/output) and Nodes say plainly when an app's input and output are the same folder or one is inside the other.
 Where: `burn/2026-12-10-folders` via PR #976, branch `fix/546-folder-edges`.
