@@ -6,19 +6,28 @@ source, author and licence, and points at the licence text beside each where
 one exists. Rust crate dependencies are not listed here: `cargo deny check
 licenses` holds them to an allow-list, and `Cargo.lock` names them.
 
-Anything marked **Source unknown** has no provenance recorded in the
-repository. It is listed so the author can supply the source and licence, or
-replace or remove the asset. Nothing below is guessed.
+Where a source rests on the author's word and not on a record kept at the
+time, the entry says so.
 
-## Drawn for the project (GPL-3.0-or-later)
+## Made for the project (GPL-3.0-or-later)
 
-The SVG icons under `crates/zyme-app/ui/icons/`, the Zyme logo and its
-copies (`crates/zyme-shell/ui/assets/`, the installer's `branding/zyme/` and
-the Plymouth splash frames in `build/meta/zyme-splash/`), the brush stamps
-under `crates/zyme-brushes/brushes/` and the test sheets
-(`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
-`crates/zyme-gallery/testdata/`) are the project's own and are covered by the
-GPL like the code.
+These are the author's own work and are covered by the GPL like the code:
+
+- the SVG icons under `crates/zyme-app/ui/icons/`;
+- the Zyme logo and its copies (`crates/zyme-shell/ui/assets/`, the
+  installer's `branding/zyme/` and the Plymouth splash frames in
+  `build/meta/zyme-splash/`);
+- the brush stamps under `crates/zyme-brushes/brushes/`;
+- the test sheets (`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
+  `crates/zyme-gallery/testdata/`);
+- Deck's flip sound (`crates/zyme-deck/sounds/cardflip.mp3`), its card plates
+  `01.png` to `08.png` (`crates/zyme-deck/plates/`) and its 29 card faces
+  (`crates/zyme-deck/faces/`). The sound and plates were first made for Zyme
+  Draw, the author's earlier JavaScript version.
+
+The author confirmed on 15 December 2026 that the brush stamps, the test
+sheets and Deck's sound, plates and faces are their own; no earlier record of
+it was kept.
 
 ## Fonts
 
@@ -52,19 +61,8 @@ beside it.
 
 | Asset | Where | Source | Licence |
 |---|---|---|---|
-| `Planks034B` (colour, normal, roughness, ambient occlusion) | `crates/zyme-gallery/textures/Planks034B/` | ambientCG naming; **unconfirmed**, the download page and date are not recorded | CC0 if confirmed |
-| `Plaster002` (colour, normal, roughness) | `crates/zyme-gallery/textures/Plaster002/` | ambientCG naming; **unconfirmed**, the download page and date are not recorded | CC0 if confirmed |
-
-## Deck: sound, plates and faces
-
-| Asset | Where | Source | Licence |
-|---|---|---|---|
-| `cardflip.mp3` | `crates/zyme-deck/sounds/` | Copied unchanged from Zyme Draw. **Source unknown: the author to supply, or replace** | Unknown |
-| Card plates `01.png` to `08.png` | `crates/zyme-deck/plates/` | Copied unchanged from Zyme Draw. **Source unknown: the author to supply, or replace** | Unknown |
-| Card faces (29 images) | `crates/zyme-deck/faces/` | **Source unknown: the author to supply, or replace** | Unknown |
-
-Issue #874 (the plates' likeness to published card games) was closed as not
-planned, so the author's word on provenance is the only record.
+| `Planks034B` (colour, normal, roughness, ambient occlusion) | `crates/zyme-gallery/textures/Planks034B/` | ambientCG, by the author's account (15 December 2026) and by the files' names; the download page and date were not recorded | CC0-1.0 |
+| `Plaster002` (colour, normal, roughness) | `crates/zyme-gallery/textures/Plaster002/` | ambientCG, on the same footing | CC0-1.0 |
 
 ## Shell
 
@@ -75,8 +73,11 @@ copies, covered above). If a wallpaper is added, list its source here.
 ## Bootloader
 
 `build/live/config/bootloaders/isolinux/isolinux.bin` and `ldlinux.c32` are
-SYSLINUX binaries. **Source unknown: the author to confirm where they came
-from** (and so their licence, believed GPL-2.0-or-later).
+symbolic links, to `/usr/lib/ISOLINUX/isolinux.bin` and
+`/usr/lib/syslinux/modules/bios/ldlinux.c32`: the repository holds no
+bootloader binary. When the ISO is built they resolve inside the Debian trixie
+container to the files of Debian's `isolinux` and `syslinux-common` packages
+(SYSLINUX, GPL-2.0-or-later), which the ISO then carries.
 
 ## Debian packages
 

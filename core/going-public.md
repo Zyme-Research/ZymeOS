@@ -43,7 +43,7 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 - [ ] The working tree is clean: the README's Install section and `core/distro.md`'s fourth loop are committed, and the logo files are either tracked or ignored.
 - [x] PR #951 is merged (15 December 2026).
 - [ ] The README's two screenshots are in.
-- [ ] Asset sources: supply what `THIRD-PARTY.md` lists as still owed. Deck's `cardflip.mp3`, plates and faces; Gallery's two textures; the ISO's isolinux binaries. Confirm the brush stamps and test sheets are the author's own.
+- [x] Asset sources, on the author's word of 15 December 2026: Deck's `cardflip.mp3`, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's (CC0), the download unrecorded; the isolinux entries are symbolic links, so the repository holds no bootloader binary. `THIRD-PARTY.md` says so.
 - [ ] `apps/lite.md` §4: the licence of SD 1.5's weights is read before any release carries them publicly (`decisions-log.md` 2026-11-26).
 - [ ] The author's GitHub account: "Keep my email addresses private" and "Block command line pushes that expose my email" are on.
 - [ ] This machine's `git config user.email` for the repository is `74335366+stewratt@users.noreply.github.com`. Same on the Mac and on an installed Zyme OS that commits.

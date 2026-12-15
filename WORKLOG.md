@@ -10,6 +10,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [559] #988 — THIRD-PARTY.md: the author's word on every asset marked Source unknown (2026-12-15)
+What: `THIRD-PARTY.md` has no "Source unknown" left: Deck's sound, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's; the isolinux entries are symbolic links. Records only.
+Where: fix/559-third-party-sources
+Choices:
+- Each entry that rests on the author's word of 15 December says so, since no record was kept at the time.
+- The textures are entered as CC0-1.0 on the author's account and the files' names; they were not checked against ambientCG's downloads.
+- Deck's assets move into the "Made for the project" list, and the note on #874 goes with their old section.
+- The bootloader entry now says the repository holds no binary: the two files are links that resolve to Debian's packages in the build container.
+Files: THIRD-PARTY.md, core/going-public.md
+
 ## [558] #986 — Records: public as a fresh repository, and the rules for working in public (2026-12-15)
 What: The go-public checklist is rewritten for a fresh public `stewratt/ZymeOS` with `master`'s history rewritten to the `noreply` address, this repository kept as the private `stewratt/ZymeOS-archive`; `CONTEXT.md` §10 gains "Working in public". Records only, no code.
 Where: fix/558-public-fresh-repo
