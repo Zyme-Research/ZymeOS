@@ -2,6 +2,8 @@
 
 A compact history of completed GitHub issues, newest first. Each entry is written first and is the PR body (`CLAUDE.md` "Records"). Entries [01]–[100] are in `WORKLOG-2026-10.md`.
 
+**Two repositories' numbers.** Entries up to [562], and [557], were written in the private archive (`stewratt/ZymeOS-archive`), and their `#` numbers are its issues and pull requests, which can't be opened. From [563] on, `#` numbers are this repository's.
+
 ```
 ## [NN] #<issue> — <title> (<date>)
 What: 1–2 lines on what was done.
@@ -9,6 +11,17 @@ Where: the branch name (or spawned #N, #N / closed-no-action).
 Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
+
+## [563] #43 — Records: the switch to this repository, and where the archive's numbers end (2026-12-16)
+What: The history is rewritten and pushed to a new private `stewratt/ZymeOS`; the old repository is `stewratt/ZymeOS-archive`. `core/going-public.md` is ticked for what is done and this file says where the numbers change.
+Where: fix/563-switch-records
+Choices:
+- ZymeOS-archive#990 was merged in the archive first, on the author's word, so no pull request was stranded; its issue dropped out of the list, leaving 42 to file.
+- The issues were filed in the archive's order, so they are #1 to #42 here.
+- Three settings GitHub refuses on a private repository (secret scanning, private vulnerability reporting, approval for fork PRs) are listed to turn on the moment it is public.
+- The wiki and Projects are off; branch protection is the archive's, admins not included.
+- CI's first cold run here installed no system libraries and cached the empty result: the runner's package lists were stale. `check.yml` now runs `apt-get update` first, and the cache's version is 2. Topics were set; the social preview image is left to the author.
+Files: core/going-public.md, WORKLOG.md, .github/workflows/check.yml
 
 ## [557] #985 — Terminal: the cursor drifts right of the text as a line gets longer (2026-12-15)
 What: The cell width is measured as 1010 digits' width less 10 digits', over 1000, so it is the text's own spacing and the cursor, selection and clicks line up with the text at any length and size. Closes #985.

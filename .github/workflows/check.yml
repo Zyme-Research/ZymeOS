@@ -54,11 +54,18 @@ jobs:
       # The headers the build container installs (build/Containerfile),
       # restored from a cache: a cold install took 0.3 to 5.8 minutes, by
       # Ubuntu mirror luck. Bump `version` to force a fresh install.
+      # Fresh package lists first: with the runner image's own, a cold install
+      # asked the mirror for a .deb it no longer had (404), installed nothing,
+      # and the action saved that empty result as the cache (16 December 2026,
+      # the first run in this repository).
+      - name: Package lists
+        run: sudo apt-get update
+
       - name: System libraries
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
           packages: pkg-config libfontconfig-dev libxkbcommon-dev qt6-base-dev
-          version: "1"
+          version: "2"
 
       # The version comes from rust-toolchain.toml, the one place that names it.
       - name: Toolchain
