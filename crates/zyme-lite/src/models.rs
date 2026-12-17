@@ -211,7 +211,7 @@ pub struct Release {
 /// [410]'s bundle, attached to the ISO release that first fetches it. A
 /// later release keeps this tag until the export changes. *If the release
 /// is published under another tag, this line is the one edit.*
-pub const RELEASE: Release = Release { owner: "stewratt", repo: "ZymeOS", tag: "zyme-os-20261125-zyme-lite-fetch" };
+pub const RELEASE: Release = Release { owner: "stewratt", repo: "ZymeOS", tag: "zyme-os-20261217" };
 
 /// One asset a split file is cut into: plain bytes, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_release_pins_are_whole() {
-        assert_eq!(RELEASE.tag, "zyme-os-20261125-zyme-lite-fetch");
+        assert_eq!(RELEASE.tag, "zyme-os-20261217");
         let (models, onnx) = (Path::new("/m"), Path::new("/m/onnx"));
         let files = ort_files(models, onnx);
         assert_eq!(files.len(), 7);
