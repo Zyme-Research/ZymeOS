@@ -345,7 +345,8 @@ fn prompt_words(on_disk: &OnDisk, models: &str) -> String {
         "To blend pictures on this machine, Zyme Lite downloads its models: {what}. That is {size}, into {models}.{mismatched} \
          It needs the network this once: every file is checked against its pinned SHA-256, and a download stopped is \
          taken up where it stopped. The models come under their own licences, which you can read here: SD 1.5's \
-         CreativeML Open RAIL-M, the LCM LoRA's CreativeML Open RAIL++-M and TAESD's MIT."
+         CreativeML Open RAIL-M, the LCM LoRA's CreativeML Open RAIL++-M and TAESD's MIT. The first two restrict what the \
+         models may be used for (paragraph 5 and Attachment A of each); using the models means agreeing to that."
     )
 }
 
@@ -525,7 +526,16 @@ mod tests {
         assert!(matches!(lite.phase, Phase::Prompt(_)));
         let (heading, words) = lite.words("~/.local/share/zyme/lite/models");
         assert!(heading.contains("NEEDS"), "{heading}");
-        for said in ["4.1 GB", "~/.local/share/zyme/lite/models", "network", "Open RAIL-M", "MIT", "SHA-256"] {
+        for said in [
+            "4.1 GB",
+            "~/.local/share/zyme/lite/models",
+            "network",
+            "Open RAIL-M",
+            "MIT",
+            "SHA-256",
+            "restrict",
+            "agreeing",
+        ] {
             assert!(words.contains(said), "{said} in {words}");
         }
         assert_eq!(lite.download(), Some(Job::Fetch));

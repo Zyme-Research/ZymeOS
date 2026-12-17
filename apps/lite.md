@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [io, file-format, matte, blendbench]
-updated: 2026-11-30
+updated: 2026-12-16
 ---
 
 # Lite
@@ -76,12 +76,13 @@ updated: 2026-11-30
     - **Tested without the network**, on servers bound to 127.0.0.1 inside the tests: the pins, the joining, the resume inside a part and at a part's boundary, a corrupted part, asset or part-file refused, the plain refusal without a login, a refused token, the token kept off the redirect's host. *Not checked against the real release, which isn't published yet.*
   - **ONNX Runtime's CPU memory arena is off** (memory pattern on): on the full-size UNet with random weights it held 4.9 GB at peak instead of 6.5 GB, with no slower step after the first. The suite's setup since [459] (`zyme_onnx::session`).
   - **Checked with random weights and with the real ones:** each graph, exported from SD 1.5's configs with random weights (`--self-test`), matches PyTorch through the Rust engine's own code path (an ignored test, `ZYME_LITE_ONNX_REFERENCE`; it passes on the desktop too). On the real export, whole blends on ONNX Runtime give stack B's picture closer than candle did: 0.00 of 255 mean difference, 76–80 dB PSNR (§6). Nothing in the engine or the scripts needed changing for the real weights. **Since [459]** (candle gone, the prompt encoded by `clip.rs`): the same blend and seed (two of Deck's faces, `coda.png` and `ghost.png`, seed 790363358, 6 threads, ONNX Runtime 1.31.1 through `ORT_DYLIB_PATH`) against the binary before it differs by 0.0001 of 255 on average (89.8 dB PSNR): the same picture, a few values rounded the other way. Peak memory 5.23 GB against 5.27 GB (`VmHWM`, one run each, a busy desktop).
+- **[leaning] The licence as read** ([561], 16 December 2026; a reading, not legal advice): SD 1.5's CreativeML Open RAIL-M lets the weights be copied, modified and passed on, free or paid, on its paragraph 4's four conditions. Each is met: the person is told the models are subject to paragraph 5's use restrictions (the window's download prompt, `zyme-lite`'s line on stderr before a fetch, and `NOTES.md`, which repeats paragraph 5 and Attachment A); a copy of the licence goes with them (built into the window, and an asset of the release); the changed files are said to be changed (`NOTES.md`); the copyright line stays in the text. `THIRD-PARTY.md` lists the three sources. The models stay under their own licences, not the GPL.
 - **[leaning] The tokenizer is CLIP's BPE written out** (`tokenizer.rs`) over SD 1.5's own `vocab.json` and `merges.txt`: the `tokenizers` crate reads a `tokenizer.json` that SD 1.5's repository doesn't have. Checked against transformers' ids (an ignored test, needing the weights).
 
 ## 4. Open questions
 
 - **[open] The speed verdict:** the desktop reading of B, K and L (§6) put ONNX Runtime at stack B's speed; the author's quiet bare-metal run should still confirm it against the gate. The engine itself is settled: ONNX Runtime alone ([459]).
-- [open] Licence: SD 1.5 is CreativeML OpenRAIL-M, with use-based terms, to be read before Zyme ships or serves it (blendbench's open question, still open), and before the repo, and with it the release holding the ONNX files, goes public. The texts are in `blendbench/tools/onnx_release/`; [410]'s report (#718) names the terms that read as unclear for a redistributor.
+- [open] Licence, three terms that stay unclear after the reading of 16 December 2026 (§3, "The licence as read"): whether "modified files carry prominent notices" is met by `NOTES.md` beside the files, since writing a notice into the `.onnx` files would change their pins; paragraph 7's "reasonable efforts to use the latest version of the Model", which nothing here can act on; and the LCM LoRA's text, taken from SDXL's repository because its own card names `openrail++` without one.
 - [open] The minimum machine for Hello: `X-Zyme-Wants-RAM=8` and `X-Zyme-Needs-RAM=6` are set from the desktop's ONNX Runtime peak ([404], §3), not from a run on a 6 or 8 GB machine; the author's bare-metal runs should confirm or move them.
 - [open] Whether the firehose wants more than a count and a Stop (§3, "The firehose caution"): a cap per Start, or a pause between pictures, once it has been used.
 

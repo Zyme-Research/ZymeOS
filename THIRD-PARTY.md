@@ -52,6 +52,21 @@ The Deck package installs the Deck fonts' licence texts under
 |---|---|---|---|
 | `realesr-general-x4v3.onnx`, `realesr-general-wdn-x4v3.onnx` (Real-ESRGAN weights converted from `.pth` to ONNX) | `crates/zyme-upscaler/models/` | xinntao/Real-ESRGAN v0.2.5.0, Xintao Wang et al.; exact files, hashes and conversion in `manifest.json` | BSD-3-Clause, `LICENSE-Real-ESRGAN` beside them |
 
+Zyme Lite's models are not in the repository or in any package. The app
+fetches them at first use from a release of this repository, where they stay
+under their sources' licences, not the GPL:
+
+| Asset | Source | Licence |
+|---|---|---|
+| The UNet, the VAE encoder (both converted to ONNX), the text encoder and the tokenizer's two files | Stable Diffusion 1.5, Robin Rombach, Patrick Esser and contributors; Hugging Face `stable-diffusion-v1-5/stable-diffusion-v1-5` | CreativeML Open RAIL-M, with use restrictions (its paragraph 5 and Attachment A) |
+| The LCM LoRA, fused into the UNet | Hugging Face `latent-consistency/lcm-lora-sdv1-5` | CreativeML Open RAIL++-M, with the same use restrictions; the model card names the licence without its text, so the text carried is the one published with SDXL |
+| The decoder (converted to ONNX) | TAESD, `madebyollin/taesd` | MIT |
+
+The three texts are in `blendbench/tools/onnx_release/`, in the app's window
+before a download, and among the release's assets beside `NOTES.md`, which
+gives the pinned revisions, says what was changed and repeats the use
+restrictions.
+
 ONNX Runtime (`zyme-onnxruntime`, fetched at build time from the PyPI wheel)
 is Microsoft's, under the MIT licence; the package installs its `LICENSE` as
 `/usr/share/doc/zyme-onnxruntime/copyright` and its `ThirdPartyNotices.txt`

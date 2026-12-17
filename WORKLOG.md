@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [561] #991 — Zyme Lite: say the models' use restrictions before a download, and list the models in THIRD-PARTY.md (2026-12-16)
+What: SD 1.5's licence is read against Zyme Lite's release: it allows it. The window's download prompt and `zyme-lite`'s fetch now say that SD 1.5's and the LCM LoRA's licences restrict what the models may be used for, and `THIRD-PARTY.md` lists the three sources.
+Where: fix/561-lite-licence-notice
+Choices:
+- One sentence in each place, naming paragraph 5 and Attachment A; the full texts were already a press away in the window.
+- The command line says it only when something is about to come down, beside the size.
+- No version bump: the words changed, not the behaviour.
+- The three terms that read as unclear stay [open] in `apps/lite.md` §4; nothing is written into the `.onnx` files, whose pins would change.
+- `core/going-public.md` rides along: the issue list of 15 December and the second rewrite run, with gitleaks clean. [560] is kept for the flaky-test issue when it is filed publicly.
+Files: crates/zyme-lite/src/app.rs, crates/zyme-lite/src/main.rs, THIRD-PARTY.md, apps/lite.md, core/going-public.md
+
 ## [559] #988 — THIRD-PARTY.md: the author's word on every asset marked Source unknown (2026-12-15)
 What: `THIRD-PARTY.md` has no "Source unknown" left: Deck's sound, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's; the isolinux entries are symbolic links. Records only.
 Where: fix/559-third-party-sources

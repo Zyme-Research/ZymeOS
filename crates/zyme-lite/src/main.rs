@@ -231,6 +231,13 @@ fn finish(done: Result<(), Error>) -> ExitCode {
     }
 }
 
+/// Said before any download, as SD 1.5's licence asks of whoever passes the
+/// model on (its paragraph 4: notice that the model is subject to paragraph 5).
+const LICENCE_NOTICE: &str = "the models come under their own licences: SD 1.5's CreativeML Open RAIL-M, the LCM \
+    LoRA's CreativeML Open RAIL++-M and TAESD's MIT. The first two restrict what the models may be used for \
+    (paragraph 5 and Attachment A of each); using the models means agreeing to that. The texts are in the Zyme Lite \
+    window and beside the files in the release.";
+
 /// Fetches whatever the engine lacks, saying how much first and how far on
 /// stderr every 256 MB; with nothing missing, only checks what's there.
 /// Its seven files come from Zyme's GitHub release, three into `dir` and the
@@ -245,6 +252,7 @@ fn fetch(dir: &Path, onnx: Option<&Path>) -> Result<(), Error> {
             dir.display(),
             onnx.display()
         );
+        eprintln!("zyme-lite: {LICENCE_NOTICE}");
     }
     models::fetch_ort(dir, &onnx, report(missing))
 }

@@ -24,7 +24,7 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 
 - **[decided]** **The whole of `master` goes over, rewritten:** same commits, same trees, the author's address replaced by the GitHub `noreply` one. *The history is the record of building it, and the tree at the tip can be proved identical to the archive's.* Not one squashed first commit.
 - **[decided]** **`#NN` in commit messages becomes `ZymeOS-archive#NN`.** *A subject ending `(#946)` would otherwise link, on the public repository, to whatever becomes its own #946.* Files are left alone: GitHub doesn't link numbers in a rendered file.
-- **[decided]** **No issue is transferred.** The ones worth carrying are re-filed fresh, written for a public reader, keeping their `[NN]` prefix. *A transfer takes every comment with it.*
+- **[decided]** **No issue is transferred; the open ones are filed again**, as they read, cleaned of anything sensitive and of what is stale or redundant, keeping their `[NN]` prefix. *The author doesn't mind the work being read (15 December 2026); filing afresh is what lets each be checked and the dead ones dropped, where a transfer takes everything as it is.*
 - **[decided]** **The first public release is a dated pre-release, not 1.0.** 1.0 is its own milestone, gated by what the records already tie to it: arm64 (`CLAUDE.md`), app names settled (`decisions-log.md` 2026-11-16) and the signed apt repository, whose key is still a placeholder.
 - **[decided]** **PR #951 merges in the archive first**, so the fresh repository starts from one branch. `burn/zyme-lite` goes over as a branch, rewritten the same way. The other branches (25 on GitHub) stay in the archive.
 - **[decided]** **Author names stay as they are**, `stewratt` and `Stewart Bird`; only the address changes.
@@ -44,7 +44,7 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 - [x] PR #951 is merged (15 December 2026).
 - [ ] The README's two screenshots are in.
 - [x] Asset sources, on the author's word of 15 December 2026: Deck's `cardflip.mp3`, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's (CC0), the download unrecorded; the isolinux entries are symbolic links, so the repository holds no bootloader binary. `THIRD-PARTY.md` says so.
-- [ ] `apps/lite.md` §4: the licence of SD 1.5's weights is read before any release carries them publicly (`decisions-log.md` 2026-11-26).
+- [x] The licence of SD 1.5's weights is read (16 December 2026, [561]): it allows the release as built, and the app now says the use restrictions before a download. `apps/lite.md` §3 has the reading, §4 the three terms that stay unclear.
 - [ ] The author's GitHub account: "Keep my email addresses private" and "Block command line pushes that expose my email" are on.
 - [ ] This machine's `git config user.email` for the repository is `74335366+stewratt@users.noreply.github.com`. Same on the Mac and on an installed Zyme OS that commits.
 
@@ -60,6 +60,8 @@ Done in a fresh clone, never in the working checkout.
 
 **Dry run, 15 December 2026** (`git filter-branch` with an env, tree and message filter; `master` and `burn/zyme-lite`, 376 commits, 32 seconds). Two refs, no tags, no unreachable objects. No commit carries the personal address; neither it, the tailnet host nor the old §4.10 text is in any object in the store; no bare `#NN` is left in a commit message; `master`'s tip differs from the archive's by the one worklog line, which the archive's working tree now matches. gitleaks was not installed for the run.
 
+**Second run, 16 December 2026**, on `master` after #951, #987 and #989 (379 commits, 33 seconds). The same results, and now all four proofs: `master`'s tree equals the archive's, hash for hash, and gitleaks over every ref finds no leaks. `burn/zyme-lite` branched before the tailnet host and §4.10 left `master`, so its rewritten tip differs from the archive's in four files, by those replacements alone. The run is repeated on the day, on whatever `master` is then.
+
 ## 6. The switch
 
 - [ ] Rename `stewratt/ZymeOS` to `stewratt/ZymeOS-archive`. It stays private. Turn its Actions off.
@@ -69,7 +71,7 @@ Done in a fresh clone, never in the working checkout.
 - [ ] Settings: secret scanning and push protection on; Dependabot alerts on; private vulnerability reporting on (`SECURITY.md` sends people there); Actions token read-only by default; fork PR workflows need approval for all outside contributors; the wiki and Projects off unless used; branch protection applies to admins too, if wanted.
 - [ ] Topics and the social preview image.
 - [ ] CI passes on `master` in the new repository.
-- [ ] Re-file the issues that come along (section 3).
+- [ ] File the 43 issues that come along, the author's list of 15 December 2026: every open issue but six (#64 parked; #684 and #685 `wontfix`; #314, moot since the core/extras split was retired; #399, overtaken by #979 and #980; #802, done). Each keeps its text, labels and `[NN]`, with its comments folded in as notes, home paths shortened and every `#NN` written `ZymeOS-archive#NN`. #552 takes `[560]`, since it shared `[312]` with #549. The drafts are kept untracked in `public-issues/`; an issue opened or closed in the archive after that day is added or dropped by hand.
 - [ ] Point the working checkouts at it: `origin` is the new repository, `archive` the old one.
 - [ ] One release: the newest ISO rebuilt from the new `master`, with its `SHA256SUMS`, as a pre-release. The 24 old releases stay in the archive.
 - [ ] Read the new repository through once on GitHub while it is still private: the README as rendered, the commit list, the release. Then make it public.
