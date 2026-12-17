@@ -12,6 +12,15 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [564] #45 — Zyme Lite: fetch the models from this repository's first release (2026-12-16)
+What: `models::RELEASE` names `zyme-os-20261217`, the first release here, in place of a tag that exists only in the private archive.
+Where: fix/564-lite-release-tag
+Choices:
+- The tag is the release's date, 17 December, when the ISO is built from the merged `master`; it holds the ISO and the model files together, as the ruling of 25 November has them.
+- No version bump: one pinned word changed.
+- The files and their SHA-256 pins are unchanged, so the bundle made on 25 November is uploaded as it is.
+Files: crates/zyme-lite/src/models.rs, apps/lite.md
+
 ## [563] #43 — Records: the switch to this repository, and where the archive's numbers end (2026-12-16)
 What: The history is rewritten and pushed to a new private `stewratt/ZymeOS`; the old repository is `stewratt/ZymeOS-archive`. `core/going-public.md` is ticked for what is done and this file says where the numbers change.
 Where: fix/563-switch-records
