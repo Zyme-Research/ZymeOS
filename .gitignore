@@ -27,3 +27,6 @@ Thumbs.db
 
 # Private journal (/journal), kept out of the repo.
 /swb_journal.md
+
+# The start-up animation's rendered frames, the source build/gen-splash reads (core/distro.md).
+/zyme_logo_anim_for_startup/

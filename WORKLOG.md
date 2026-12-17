@@ -10,6 +10,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [562] #993 — README screenshots, and the logo's source picture tracked (2026-12-16)
+What: The README shows the desktop under Tight bevel and Brushes open on it; `zymeOS_logo_only.png` is tracked, and the start-up animation's rendered frames are ignored. The checklist's items before the rewrite are ticked, but for the `noreply` address on the author's other machines.
+Where: fix/562-readme-screenshots-logo
+Choices:
+- The pictures are from `zyme-os-20261212-amd64-folders.iso`, the newest built, run headless with GL and captured in the guest with `grim` at 1600 × 900; `screendump` gives nothing while virgl draws. They live in `screenshots/` at the root.
+- Brushes is the app shown: it opens with something to look at and needs no files.
+- The animation's 201 frames stay out of git, as `core/distro.md` already said (the author, 16 December 2026): the build reads only the splash pictures made from them.
+- The look was set by writing `theme.look` to `settings.json`, and Hello's welcome closed, not clicked through.
+- Blender had written its source file's path, a home path, into the logo pictures' text chunks. Those chunks are dropped from the new file and from Deck's `faces/zymeOS_logo_only.png`, pixels unchanged; the rewrite does the same through history.
+Files: README.md, screenshots/, zymeOS_logo_only.png, .gitignore, crates/zyme-deck/faces/zymeOS_logo_only.png, THIRD-PARTY.md, core/going-public.md
+
 ## [561] #991 — Zyme Lite: say the models' use restrictions before a download, and list the models in THIRD-PARTY.md (2026-12-16)
 What: SD 1.5's licence is read against Zyme Lite's release: it allows it. The window's download prompt and `zyme-lite`'s fetch now say that SD 1.5's and the LCM LoRA's licences restrict what the models may be used for, and `THIRD-PARTY.md` lists the three sources.
 Where: fix/561-lite-licence-notice

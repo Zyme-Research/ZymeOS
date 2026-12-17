@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, macos, windows
 connects: [distro]
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Going public
@@ -40,12 +40,12 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 - [x] [530] (#926), [531] (#927): the audit's two findings, Impress and Pull. PR #946.
 - [x] [526] (#922): which working records ship publicly. PR #946.
 - [x] [528] (#924): merged branches pruned, "delete branch on merge" on. PR #946.
-- [ ] The working tree is clean: the README's Install section and `core/distro.md`'s fourth loop are committed, and the logo files are either tracked or ignored.
+- [x] The working tree is clean: the README's Install section and `core/distro.md`'s fourth loop are committed, `zymeOS_logo_only.png` is tracked, and the start-up animation's rendered frames are ignored, as `core/distro.md` has them ([562], the author's word of 16 December 2026).
 - [x] PR #951 is merged (15 December 2026).
-- [ ] The README's two screenshots are in.
+- [x] The README's two screenshots are in ([562]): the desktop under Tight bevel and Brushes open on it, from the 12 December ISO in the VM.
 - [x] Asset sources, on the author's word of 15 December 2026: Deck's `cardflip.mp3`, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's (CC0), the download unrecorded; the isolinux entries are symbolic links, so the repository holds no bootloader binary. `THIRD-PARTY.md` says so.
 - [x] The licence of SD 1.5's weights is read (16 December 2026, [561]): it allows the release as built, and the app now says the use restrictions before a download. `apps/lite.md` §3 has the reading, §4 the three terms that stay unclear.
-- [ ] The author's GitHub account: "Keep my email addresses private" and "Block command line pushes that expose my email" are on.
+- [x] The author's GitHub account: "Keep my email addresses private" and "Block command line pushes that expose my email" are on (the author, 16 December 2026).
 - [ ] This machine's `git config user.email` for the repository is `74335366+stewratt@users.noreply.github.com`. Same on the Mac and on an installed Zyme OS that commits.
 
 ## 5. The rewrite
@@ -56,6 +56,7 @@ Done in a fresh clone, never in the working checkout.
 - [ ] `git filter-repo` with a mailmap from the personal address to the `noreply` one, and the commit-message rule of section 3. (`git filter-branch` with an env filter and a message filter does the same where `filter-repo` isn't installed; the 15 December dry run used it.)
 - [ ] Proof, all four: no commit on any ref carries the personal address as author or committer; the address is in no blob and no message; the tree of the new `master` equals the archive's `master` tree, hash for hash; gitleaks over the new history is clean.
 - [ ] The same pass takes out two things accepted on 10 December (**[decided]** 15 December 2026): the old tailnet host, replaced by `tailnet-host.example` in the six files that ever held it, and the text of `CONTEXT.md` §4.10 from before it went private, replaced in every commit by the line the tip carries. *The history was being rewritten anyway.* So older commits' trees no longer equal the archive's; the tips still do, once the archive's `WORKLOG-2026-10.md` carries the same replacement. The network fixture's old addresses are ordinary private ranges and stay.
+- [ ] The same pass drops the text chunks from two pictures Blender had stamped with the path of its source file, a home path: `crates/zyme-deck/faces/zymeOS_logo_only.png` and an early `crates/zyme-shell/ui/assets/wallpaper.png`. Pixels unchanged. The tip's copy is stripped the same way ([562]), so the tips stay equal.
 - [ ] Verify in the output as it is, and push from it untouched. *Fetching the archive into it to compare brings the old tags, and the old history with them; compare through `GIT_ALTERNATE_OBJECT_DIRECTORIES` instead.*
 
 **Dry run, 15 December 2026** (`git filter-branch` with an env, tree and message filter; `master` and `burn/zyme-lite`, 376 commits, 32 seconds). Two refs, no tags, no unreachable objects. No commit carries the personal address; neither it, the tailnet host nor the old §4.10 text is in any object in the store; no bare `#NN` is left in a commit message; `master`'s tip differs from the archive's by the one worklog line, which the archive's working tree now matches. gitleaks was not installed for the run.
