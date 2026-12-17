@@ -12,6 +12,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [565] #47 — Records: the first pre-release is published (2026-12-17)
+What: The pre-release `zyme-os-20261217` is on this repository, still private: the ISO built from `master`, its `SHA256SUMS` and Zyme Lite's 13 model files. `core/going-public.md` section 6 is ticked for it. Closes #47.
+Where: fix/565-release-records
+Choices:
+- One release holds the ISO and the models, as [564] set up; the notes say which files are which and that the models are not GPL, with their use restrictions.
+- The ISO was checked by booting it in the VM (desktop up, no failed service, Brushes open); the installer was not run.
+- The upload was checked by comparing GitHub's SHA-256 digest of each of the 15 files with the local copy, and by `zyme-lite --fetch` with a token, which downloaded the models from the release and passed them against their pins.
+- Section 7's Zyme Lite item is narrowed to the `apps/lite.md` rewrite, which waits for the repository to be public.
+Files: core/going-public.md, WORKLOG.md
+
 ## [564] #45 — Zyme Lite: fetch the models from this repository's first release (2026-12-16)
 What: `models::RELEASE` names `zyme-os-20261217`, the first release here, in place of a tag that exists only in the private archive.
 Where: fix/564-lite-release-tag

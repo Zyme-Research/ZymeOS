@@ -4,7 +4,7 @@ status: building
 priority: unranked
 platforms: linux, macos, windows
 connects: [distro]
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Going public
@@ -78,13 +78,13 @@ Done in a fresh clone, never in the working checkout.
 - [x] CI passes in the new repository: [563]'s pull request, the first here, ran the required checks.
 - [x] The open issues are filed again, 42 of them, as #1 to #42 in the archive's order (the author's list of 15 December 2026): every open issue but six (#64 parked; #684 and #685 `wontfix`; #314, moot since the core/extras split was retired; #399, overtaken by #979 and #980; #802, done), and #985, closed by PR #990 before the switch. Each keeps its text, labels and `[NN]`, with its comments folded in as notes, home paths shortened and every `#NN` written `ZymeOS-archive#NN`. The archive's #552 is `[560]` here, since it shared `[312]` with #549.
 - [x] Point the working checkouts at it: `origin` is the new repository, `archive` the old one. Done on the build desktop; a fresh clone is the safer way on any other machine, since an old checkout still holds the old history.
-- [ ] One release: the newest ISO rebuilt from the new `master`, with its `SHA256SUMS`, as a pre-release. The 24 old releases stay in the archive.
+- [x] One release: `zyme-os-20261217`, a pre-release (17 December 2026, [565]). It holds the ISO built from the new `master`, its `SHA256SUMS`, and Zyme Lite's 13 model files with their licence texts, which [564] pointed the app at. The ISO was booted in the VM first: the live desktop came up with no failed service and Brushes opened; the installer was not run. Each of the 15 files on the release has the SHA-256 of the local copy, by GitHub's own digests. `zyme-lite --fetch`, built from `master` and given a token, then downloaded the seven model files from it and passed them against their pins. The 24 old releases stay in the archive.
 - [ ] Read the new repository through once on GitHub while it is still private: the README as rendered, the commit list, the release. Then make it public.
 
 ## 7. After
 
 - [ ] The records say so: `CONTEXT.md` §4.11 and §10 ("Working in public"), `CLAUDE.md` and `CONTRIBUTING.md` carry the public rules; `WORKLOG.md` says where the archive's numbers end.
 - [ ] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"): the real signing key in `zyme-archive-keyring` replaces the placeholder.
-- [ ] Zyme Lite's model release is published on the new repository, and `apps/lite.md` §"While the repo is private" is rewritten.
+- [ ] `apps/lite.md` §"While the repo is private" is rewritten. Zyme Lite's model files are already on the release (section 6).
 - [ ] The contributor CI issue (#145, [95], in the archive) is re-filed and picked up.
 - [ ] 1.0, its own milestone (section 3).
