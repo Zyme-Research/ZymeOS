@@ -71,6 +71,20 @@ fn cells_size_the_window() {
     app.hide().expect("hide");
 }
 
+/// The cell is the text's own spacing: JetBrains Mono's advance is 0.6 em,
+/// so at column 150 the cursor (`column × cell-width`) sits where the
+/// 150th character ends, within a fraction of a pixel, at every size
+/// Ctrl+= and Ctrl+- reach ([557]).
+#[test]
+fn the_cell_is_the_texts_spacing() {
+    let app = window();
+    for size in [8.0, 11.0, FONT_SIZE, 17.0, 23.0, 40.0] {
+        app.set_font_size(size);
+        let drift = 150.0 * (app.get_cell_width() - 0.6 * size);
+        assert!(drift.abs() < 0.25, "at {size}px, {drift}px off by column 150");
+    }
+}
+
 /// The runs land as text in the window, each at its cell.
 #[test]
 fn the_screen_is_drawn_as_runs() {

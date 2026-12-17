@@ -10,6 +10,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [557] #985 — Terminal: the cursor drifts right of the text as a line gets longer (2026-12-15)
+What: The cell width is measured as 1010 digits' width less 10 digits', over 1000, so it is the text's own spacing and the cursor, selection and clicks line up with the text at any length and size. Closes #985.
+Where: fix/557-terminal-cursor-drift
+Choices:
+- Measured a longer sample rather than placing each glyph at its own column: one more hidden `Text`, laid out once per font size, against up to ten times the elements per frame (`apps/terminal.md` §6). The difference cancels the about-a-pixel extra a `Text`'s preferred width carries; the thousand digits make what's left (a whole-pixel round-up at some sizes, 0.01 px a cell) under 0.001.
+- The long sample wraps (`char-wrap`), so its minimum width is a digit's: unwrapped, its 8,500 px became the window's minimum.
+- The window's preferred width rounds up to a whole pixel, so it opens with the hundredth column now the cell isn't a round number.
+- The test checks the cell against JetBrains Mono's 0.6 em at six sizes, at most a quarter pixel off by column 150; it failed by 15 px before the fix.
+Files: crates/zyme-terminal/ui/app.slint, crates/zyme-terminal/src/tests.rs, apps/terminal.md
+
 ## [562] #993 — README screenshots, and the logo's source picture tracked (2026-12-16)
 What: The README shows the desktop under Tight bevel and Brushes open on it; `zymeOS_logo_only.png` is tracked, and the start-up animation's rendered frames are ignored. The checklist's items before the rewrite are ticked, but for the `noreply` address on the author's other machines.
 Where: fix/562-readme-screenshots-logo
@@ -31,7 +41,6 @@ Choices:
 - The three terms that read as unclear stay [open] in `apps/lite.md` §4; nothing is written into the `.onnx` files, whose pins would change.
 - `core/going-public.md` rides along: the issue list of 15 December and the second rewrite run, with gitleaks clean. [560] is kept for the flaky-test issue when it is filed publicly.
 Files: crates/zyme-lite/src/app.rs, crates/zyme-lite/src/main.rs, THIRD-PARTY.md, apps/lite.md, core/going-public.md
-
 ## [559] #988 — THIRD-PARTY.md: the author's word on every asset marked Source unknown (2026-12-15)
 What: `THIRD-PARTY.md` has no "Source unknown" left: Deck's sound, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's; the isolinux entries are symbolic links. Records only.
 Where: fix/559-third-party-sources

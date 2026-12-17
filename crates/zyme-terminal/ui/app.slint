@@ -61,7 +61,13 @@ export component App inherits AppWindow {
     // Ctrl+- change it.
     in-out property <length> font-size: 14px;
     // A cell: a digit's advance (the face is monospaced) and a line's height.
-    out property <length> cell-width: measure.preferred-width / 10;
+    // The advance is the difference between 1010 digits and 10, over 1000:
+    // a Text's preferred width carries up to a pixel or so on top of its
+    // glyphs' advances, most of which the difference cancels and the rest
+    // a thousand digits make negligible. Divided out of ten digits alone,
+    // it put the cell a tenth of a pixel wider than the text drawn in it,
+    // and the cursor drifted right along a line ([557]).
+    out property <length> cell-width: (measure-long.preferred-width - measure.preferred-width) / 1000;
     out property <length> cell-height: measure.preferred-height;
     // The room the grid has, for the emulator's size.
     out property <length> grid-width: grid.width;
@@ -104,8 +110,9 @@ export component App inherits AppWindow {
     }
 
     title: root.heading;
-    // 100 × 30 cells, as foot opened.
-    preferred-width: 100 * root.cell-width + 24px;
+    // 100 × 30 cells, as foot opened. Rounded up to a whole pixel, which
+    // a window's size is, so the hundredth column isn't lost to it.
+    preferred-width: ceil(100 * root.cell-width / 1px) * 1px + 24px;
     preferred-height: 30 * root.cell-height + 24px;
     // The custom theme's app ground round the text, which keeps the
     // window's own solid ground ([486]).
@@ -114,6 +121,20 @@ export component App inherits AppWindow {
     measure := Text {
         visible: false;
         text: "0000000000";
+        font-family: Theme.mono;
+        font-size: root.font-size;
+    }
+    // 1010 digits: ten, then ten hundreds. Wrapping, so its minimum width
+    // is a digit's and not the window's ([557]); its preferred width is
+    // still the one long line.
+    property <string> digits-100: measure.text + measure.text + measure.text + measure.text + measure.text
+        + measure.text + measure.text + measure.text + measure.text + measure.text;
+    measure-long := Text {
+        visible: false;
+        text: measure.text + root.digits-100 + root.digits-100 + root.digits-100 + root.digits-100
+            + root.digits-100 + root.digits-100 + root.digits-100 + root.digits-100 + root.digits-100
+            + root.digits-100;
+        wrap: char-wrap;
         font-family: Theme.mono;
         font-size: root.font-size;
     }
