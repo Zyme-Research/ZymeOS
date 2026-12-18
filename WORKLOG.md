@@ -18,8 +18,8 @@ Where: fix/567-contained-world-not-yet
 Choices:
 - The README drops the sentence outright, on the author's word; the two working records keep the plan and say it isn't built, since `CONTEXT.md` §4.6 still has it as [decided].
 - §4.6, the piece files' `platforms:` lines and the code's portability comments are left: they describe the design, not what ships.
-- The new picture replaces `screenshots/desktop.png` under the same name, its text chunks dropped as [562] did; Brushes stays as the second picture.
-Files: README.md, CLAUDE.md, CONTEXT.md, screenshots/desktop.png
+- The new picture replaces `screenshots/desktop.png` under the same name, its text chunks dropped as [562] did; the Brushes picture is dropped, on the author's word.
+Files: README.md, CLAUDE.md, CONTEXT.md, screenshots/
 
 ## [566] #49 — Archive keyring: the release signing key replaces the placeholder (2026-12-17)
 What: `zyme-archive-keyring` 0.2.0 holds the public half of the author's release signing key, so an ISO built from now on has Zyme's apt source enabled and an install from it can take Zyme's packages through `zyme-update`. Closes #49.

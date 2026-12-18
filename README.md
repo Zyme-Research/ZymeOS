@@ -4,8 +4,6 @@ Zyme OS is an opinionated Linux distribution, derived from Debian, whose whole p
 
 ![The Zyme OS desktop with four apps open: Orb showing a wall of pictures, Files listing a folder of them, Z with a layered picture, and Terminal](screenshots/desktop.png)
 
-![Brushes open on the desktop, with a soft round brush in its preview](screenshots/brushes.png)
-
 The apps are Rust and Slint, one crate per app under `crates/`, all sharing the `zyme-app` runtime. The project is built by one author with agents, and it is early: expect rough edges and a lot of change before 1.0.
 
 ## Install
