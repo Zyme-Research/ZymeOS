@@ -1,5 +1,5 @@
 Package: zyme-archive-keyring
-Version: 0.1.0
+Version: 0.2.0
 Architecture: all
 Section: misc
 Priority: optional
