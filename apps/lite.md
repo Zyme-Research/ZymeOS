@@ -5,7 +5,7 @@ priority: unranked
 constraint: other
 platforms: linux, mac, windows
 connects: [io, file-format, matte, blendbench]
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Lite
@@ -172,13 +172,7 @@ zyme-lite --fetch                    # 4.1 GB from the GitHub release
 zyme-lite --run a.png b.png
 ```
 
-**While the repo is private,** the release answers only a login: give the fetch a GitHub token that can read `stewratt/ZymeOS` (a fine-grained token with read access to the repository's contents, or a classic one with `repo`), in the environment only, for the one command:
-
-```text
-ZYME_LITE_GITHUB_TOKEN=<token> zyme-lite --fetch
-```
-
-Without it the fetch stops at the first file with a refusal that names the variable. The token isn't kept anywhere; the files, once there, need none (`--run` only checks them).
+**The release is public** (since 17 December 2026), so the fetch needs no login. `ZYME_LITE_GITHUB_TOKEN` in the environment is still read, for a fork whose release is private: a token that can read that repository's contents, for the one command, never kept.
 
 **Carrying the files by hand is the fallback** (no network in the machine, or the release not published yet): `--onnx <folder>` names wherever the four ONNX files are, and they are checked against the same pins (a folder that doesn't match is refused, not used); the three other files come by `--fetch --onnx <folder>` (which then downloads only what's missing, in either folder), or by hand into the models folder (they are SD 1.5's own text encoder and tokenizer, at the pins in `models::FILES`). In the VM (`vm/README.md`) the repo is shared as the 9p tag `zyme`, so the export can be copied into the repo's gitignored `target/` on the host and read from there:
 

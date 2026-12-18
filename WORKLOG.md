@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [569] #55 — Records: the repository is public, with a signed apt repository and the release's ISO (2026-12-17)
+What: The repository went public on 17 December 2026. Its security settings are on, the first signed set of packages is served from Pages, and the release holds an ISO that takes Zyme's updates. The records say so. Closes #55.
+Where: fix/569-public-records
+Choices:
+- The first ISO was taken off the release before going public: it had the placeholder key, so an install from it could never take Zyme's updates without a step by hand.
+- The apt repository is published before the ISO is built, since the ISO build fails while the source answers 404; `core/distro.md`'s release steps now say so.
+- The release's ISO is built from release-versioned packages, not dev-stamped ones, so a fresh install has nothing to update.
+- `stewratt.github.io` redirects to the author's own domain; left as it is, on the author's word, since apt follows it over HTTPS.
+- Open on the checklist: the noreply address on the author's other machines, the social preview image, the contributor CI issue and 1.0.
+Files: core/going-public.md, core/distro.md, components.md, apps/lite.md
+
 ## [568] #53 — CI: a pull request that changes only text and pictures skips the Rust jobs (2026-12-17)
 What: `check.yml` gains a first job that lists the PR's changed files; when all are records or pictures, `fmt, clippy, test` and `cargo deny` are skipped and report as passed. Closes #53.
 Where: fix/568-ci-text-only
