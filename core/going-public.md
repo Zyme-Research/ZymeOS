@@ -25,7 +25,7 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 - **[decided]** **The whole of `master` goes over, rewritten:** same commits, same trees, the author's address replaced by the GitHub `noreply` one. *The history is the record of building it, and the tree at the tip can be proved identical to the archive's.* Not one squashed first commit.
 - **[decided]** **`#NN` in commit messages becomes `ZymeOS-archive#NN`.** *A subject ending `(#946)` would otherwise link, on the public repository, to whatever becomes its own #946.* Files are left alone: GitHub doesn't link numbers in a rendered file.
 - **[decided]** **No issue is transferred; the open ones are filed again**, as they read, cleaned of anything sensitive and of what is stale or redundant, keeping their `[NN]` prefix. *The author doesn't mind the work being read (15 December 2026); filing afresh is what lets each be checked and the dead ones dropped, where a transfer takes everything as it is.*
-- **[decided]** **The first public release is a dated pre-release, not 1.0.** 1.0 is its own milestone, gated by what the records already tie to it: arm64 (`CLAUDE.md`), app names settled (`decisions-log.md` 2026-11-16) and the signed apt repository, whose key is still a placeholder.
+- **[decided]** **The first public release is a dated pre-release, not 1.0.** 1.0 is its own milestone, gated by what the records already tie to it: arm64 (`CLAUDE.md`), app names settled (`decisions-log.md` 2026-11-16) and the signed apt repository, whose key exists since [566] but which has published nothing yet.
 - **[decided]** **PR #951 merges in the archive first**, so the fresh repository starts from one branch. `burn/zyme-lite` goes over as a branch, rewritten the same way. The other branches (25 on GitHub) stay in the archive.
 - **[decided]** **Author names stay as they are**, `stewratt` and `Stewart Bird`; only the address changes.
 
@@ -84,7 +84,8 @@ Done in a fresh clone, never in the working checkout.
 ## 7. After
 
 - [ ] The records say so: `CONTEXT.md` §4.11 and §10 ("Working in public"), `CLAUDE.md` and `CONTRIBUTING.md` carry the public rules; `WORKLOG.md` says where the archive's numbers end.
-- [ ] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"): the real signing key in `zyme-archive-keyring` replaces the placeholder.
+- [x] The real signing key in `zyme-archive-keyring` replaces the placeholder ([566], 17 December 2026), before the repository is public, so the first public ISO can take Zyme's updates.
+- [ ] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"), turned on and published to as soon as the repository is public: until then an ISO with the key reports its Zyme source as unreachable.
 - [ ] `apps/lite.md` §"While the repo is private" is rewritten. Zyme Lite's model files are already on the release (section 6).
 - [ ] The contributor CI issue (#145, [95], in the archive) is re-filed and picked up.
 - [ ] 1.0, its own milestone (section 3).

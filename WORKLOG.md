@@ -12,6 +12,16 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [566] #49 — Archive keyring: the release signing key replaces the placeholder (2026-12-17)
+What: `zyme-archive-keyring` 0.2.0 holds the public half of the author's release signing key, so an ISO built from now on has Zyme's apt source enabled and an install from it can take Zyme's packages through `zyme-update`. Closes #49.
+Where: fix/566-archive-key
+Choices:
+- The key's name is the project's alone, "Zyme OS archive signing key", with no address: a key's name ships in every ISO.
+- No expiry: apt refuses an expired key, and `core/distro.md` already has the rotation for replacing one on purpose.
+- The placeholder path stays in `zbuild`; it costs nothing and covers a tree whose key is taken out.
+- Until Pages serves the first release, the enabled source answers 404 and `zyme-update check` fails on it; the checklist now says to publish as soon as the repository is public.
+Files: build/meta/zyme-archive-keyring/, core/distro.md, components.md, core/going-public.md
+
 ## [565] #47 — Records: the first pre-release is published (2026-12-17)
 What: The pre-release `zyme-os-20261217` is on this repository, still private: the ISO built from `master`, its `SHA256SUMS` and Zyme Lite's 13 model files. `core/going-public.md` section 6 is ticked for it. Closes #47.
 Where: fix/565-release-records
