@@ -6,7 +6,7 @@ Please report it privately through GitHub: the **Security** tab of this reposito
 
 ## The deliberate posture
 
-Zyme OS is a dedicated single-user studio machine, not a hardened multi-user server. These are choices, not bugs, so please don't report them:
+ZymeOS is a dedicated single-user studio machine, not a hardened multi-user server. These are choices, not bugs, so please don't report them:
 
 - **One person per machine.** There is no log-out, user switching or Users settings. The only account is `user`.
 - **Autologin on tty1.** The machine boots straight to the desktop.

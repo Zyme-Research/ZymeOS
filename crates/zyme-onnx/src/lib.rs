@@ -1,4 +1,4 @@
-//! Zyme OS's one way onto ONNX Runtime ([459]): every AI tool in the suite
+//! ZymeOS's one way onto ONNX Runtime ([459]): every AI tool in the suite
 //! (Zyme Lite, the Upscaler, Matte's cutout in Matte, Z, Promise and Deck)
 //! runs its models on it alone, through this crate.
 //!
@@ -73,7 +73,7 @@ impl fmt::Display for Unavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "ONNX Runtime can't be loaded ({}). On Zyme OS it comes with the zyme-onnxruntime package \
+            "ONNX Runtime can't be loaded ({}). On ZymeOS it comes with the zyme-onnxruntime package \
              (`sudo apt install zyme-onnxruntime`); elsewhere set ORT_DYLIB_PATH to its library, version {MINIMUM} \
              or later",
             self.failures

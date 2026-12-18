@@ -9,7 +9,7 @@
 //! every AI tool in the suite runs on the one runtime (the author's ruling,
 //! 30 November 2026). The library is found and each session set up by
 //! `zyme-onnx`, as the Upscaler's and Matte's are: from `ORT_DYLIB_PATH`,
-//! else `libonnxruntime.so.1`, which Zyme OS's `zyme-onnxruntime` package
+//! else `libonnxruntime.so.1`, which ZymeOS's `zyme-onnxruntime` package
 //! installs; nothing is downloaded at build time.
 //!
 //! Tensors go in and come out as plain `Vec<f32>`s ([`Planes`]): a copy of

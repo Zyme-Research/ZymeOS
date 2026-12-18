@@ -1,14 +1,14 @@
-# Zyme OS
+# ZymeOS
 
-Zyme OS is an opinionated Linux distribution, derived from Debian, whose whole purpose is making images. It is a dedicated machine, the kind you cobble together from old hardware and keep in the studio next to the scanner, not a general-purpose computer with art software installed. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine it.
+ZymeOS is an opinionated Linux distribution, derived from Debian, whose whole purpose is reconfiguring images. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine.
 
-![The Zyme OS desktop with four apps open: Orb showing a wall of pictures, Files listing a folder of them, Z with a layered picture, and Terminal](screenshots/desktop.png)
+![The ZymeOS desktop with four apps open: Orb showing a wall of pictures, Files listing a folder of them, Z with a layered picture, and Terminal](screenshots/desktop.png)
 
 The apps are Rust and Slint, one crate per app under `crates/`, all sharing the `zyme-app` runtime. The project is built by one author with agents, and it is early: expect rough edges and a lot of change before 1.0.
 
 ## Install
 
-Zyme OS comes as a live ISO (amd64 only for now) that can install itself to a disk.
+ZymeOS comes as a live ISO (amd64 only for now) that can install itself to a disk.
 
 1. Download the newest `.iso` and its `SHA256SUMS` from this repository's [Releases](../../releases), and check the download:
 
@@ -23,7 +23,7 @@ Zyme OS comes as a live ISO (amd64 only for now) that can install itself to a di
    ```
 
 3. Boot the machine from the stick. It starts the live desktop with no login.
-4. To keep it, press Super+Space, choose **Install Zyme OS** and follow the pages. **Erase disk** is the default and wipes the whole disk you pick.
+4. To keep it, press Super+Space, choose **Install ZymeOS** and follow the pages. **Erase disk** is the default and wipes the whole disk you pick.
 
 The live desktop works without installing, but nothing you make survives a restart.
 
@@ -58,7 +58,7 @@ Day to day, apps are developed natively with `cargo` on the host; the toolchain 
 
 ## Where the design lives
 
-- `CONTEXT.md`: what Zyme OS is, the principles, and the decisions register.
+- `CONTEXT.md`: what ZymeOS is, the principles, and the decisions register.
 - `components.md`: every component, its status and version.
 - `apps/` and `core/`: one piece file per app and per cross-cutting topic.
 - `WORKLOG.md`: a compact history, newest first.
@@ -66,4 +66,4 @@ Day to day, apps are developed natively with `cargo` on the host; the toolchain 
 
 ## Licence
 
-Zyme OS is free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later). The full text is in `LICENSE`. Bundled fonts, models and other assets that are not the project's own are listed with their licences in `THIRD-PARTY.md`.
+ZymeOS is free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later). The full text is in `LICENSE`. Bundled fonts, models and other assets that are not the project's own are listed with their licences in `THIRD-PARTY.md`.

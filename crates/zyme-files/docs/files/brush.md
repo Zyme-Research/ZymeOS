@@ -9,4 +9,4 @@ A brush is a brush tip: a greyscale mask saying where, and how strongly, a strok
 
 ## Where it comes from
 
-Brushes makes it, from noise, a shape or a picture run through a stack of steps, and saves it into your own brushes (`~/.local/share/zyme/brushes`); the brushes that come with Zyme OS sit beside them. On disk a brush is a folder ending in `.zb`, holding the mask as a 16-bit PNG and the steps that made it, so it can be opened again and changed. Files and the desktop list it as one file.
+Brushes makes it, from noise, a shape or a picture run through a stack of steps, and saves it into your own brushes (`~/.local/share/zyme/brushes`); the brushes that come with ZymeOS sit beside them. On disk a brush is a folder ending in `.zb`, holding the mask as a 16-bit PNG and the steps that made it, so it can be opened again and changed. Files and the desktop list it as one file.

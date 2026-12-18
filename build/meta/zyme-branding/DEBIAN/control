@@ -4,9 +4,9 @@ Architecture: all
 Section: misc
 Priority: optional
 Maintainer: stewrat
-Description: Zyme OS's name for the system
- os-release, /etc/issue and /etc/issue.net say Zyme OS, not Debian, so
- fastfetch, hostnamectl and the consoles name the system Zyme OS. Debian's
+Description: ZymeOS's name for the system
+ os-release, /etc/issue and /etc/issue.net say ZymeOS, not Debian, so
+ fastfetch, hostnamectl and the consoles name the system ZymeOS. Debian's
  files are diverted, not overwritten, and come back when this is removed.
  os-release keeps ID_LIKE=debian and the trixie codename, and GRUB keeps
  Debian's name, so the EFI folder Secure Boot and the GRUB packages expect

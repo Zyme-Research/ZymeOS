@@ -1,6 +1,6 @@
 # vm/ — the preview loop
 
-A QEMU/KVM virtual machine running the Debian stable baseline that Zyme OS derives from. This is where we check that things work *as Zyme OS*. Apps are still developed natively on the host (see the portability rule in `CONTEXT.md` §2).
+A QEMU/KVM virtual machine running the Debian stable baseline that ZymeOS derives from. This is where we check that things work *as ZymeOS*. Apps are still developed natively on the host (see the portability rule in `CONTEXT.md` §2).
 
 ## Host setup (Arch, once)
 
@@ -30,7 +30,7 @@ In the installer:
 3. Partitioning: guided, entire disk, all files in one partition.
 4. At **Software selection**, *untick* "Debian desktop environment" and GNOME, and tick only **SSH server** and **standard system utilities**.
 
-   *This is the baseline: bare Debian, no desktop. Zyme OS adds its own session on top, so we never inherit a desktop environment we'd have to strip back out.*
+   *This is the baseline: bare Debian, no desktop. ZymeOS adds its own session on top, so we never inherit a desktop environment we'd have to strip back out.*
 5. When it finishes, close the window, then:
 
 ```sh
@@ -95,7 +95,7 @@ ZVM_GL=0 ./zvm bare       # the amd64 ISO built last beside a blank 32G disk (im
 ZVM_GL=0 ./zvm bare-run   # afterwards: that disk alone, with the UEFI vars the install wrote; ssh on 2224
 ```
 
-In the live session, Super+Space, "Install Zyme OS", and go through Calamares (`core/distro.md`, "Installing to disk"). `zvm screenshot bare` sees the install, `zvm screenshot bare-run` the installed machine; `ZVM_HEADLESS=1` keeps the window off the host's screen. The installed `user` has no password, so there's no SSH or tty2 login until `sudo passwd user` in its terminal (Super+T).
+In the live session, Super+Space, "Install ZymeOS", and go through Calamares (`core/distro.md`, "Installing to disk"). `zvm screenshot bare` sees the install, `zvm screenshot bare-run` the installed machine; `ZVM_HEADLESS=1` keeps the window off the host's screen. The installed `user` has no password, so there's no SSH or tty2 login until `sudo passwd user` in its terminal (Super+T).
 
 ## Everyday use
 

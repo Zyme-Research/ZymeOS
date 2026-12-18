@@ -1,6 +1,6 @@
 # Settings
 
-Settings is the one place for what belongs to the whole desktop rather than to one app: displays, network, Bluetooth, the date and time, the background and theme, sound, the keyboard and pointer, the desktop's keys, and updating Zyme OS. An app's own options stay in that app: Gallery's quality is in Gallery's own menu, and which folder an app reads from is set in Files.
+Settings is the one place for what belongs to the whole desktop rather than to one app: displays, network, Bluetooth, the date and time, the background and theme, sound, the keyboard and pointer, the desktop's keys, and updating ZymeOS. An app's own options stay in that app: Gallery's quality is in Gallery's own menu, and which folder an app reads from is set in Files.
 
 Every change applies at once; there is no OK or Apply.
 
@@ -18,8 +18,8 @@ Open **Settings** from the start menu, or run `zyme-settings`. You see the areas
 - **Sound:** the output and input devices, volume and mute.
 - **Input:** keyboard layout and repeat; pointer speed and natural scrolling; touchpad tap-to-click.
 - **Windows & keys:** the desktop's key binds, each changed by clicking it and pressing the new keys, with **Restore defaults**; and where new windows open (Centre or Cascade). Windows float where you put them.
-- **Updates:** the Zyme OS version you have, and **Check for updates**. Nothing is checked until you press it. A check lists what would change (each package, the version you have and the new one, and the download), then **Update now** installs it all, showing each step as it goes; the page ends on "Zyme OS is up to date". If something stops it (no network, the update server down or not trusted, another program installing, a full disk), the page says so in plain words, with apt's own lines under them. Closing Settings mid-update asks first: it can close by itself once the update is over. After an update to the kernel, the session or the shell, the page offers a restart; it never restarts by itself. See [Updating Zyme OS](update).
-- **About:** the Zyme OS version, the computer's name, processor, memory and graphics.
+- **Updates:** the ZymeOS version you have, and **Check for updates**. Nothing is checked until you press it. A check lists what would change (each package, the version you have and the new one, and the download), then **Update now** installs it all, showing each step as it goes; the page ends on "ZymeOS is up to date". If something stops it (no network, the update server down or not trusted, another program installing, a full disk), the page says so in plain words, with apt's own lines under them. Closing Settings mid-update asks first: it can close by itself once the update is over. After an update to the kernel, the session or the shell, the page offers a restart; it never restarts by itself. See [Updating ZymeOS](update).
+- **About:** the ZymeOS version, the computer's name, processor, memory and graphics.
 
 ## Keys
 

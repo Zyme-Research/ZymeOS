@@ -4,8 +4,8 @@ Architecture: all
 Section: misc
 Priority: optional
 Maintainer: stewrat
-Description: Zyme OS archive key and apt source
- The public key Zyme OS's release repository is signed with, in
+Description: ZymeOS archive key and apt source
+ The public key ZymeOS's release repository is signed with, in
  /usr/share/keyrings/zyme-archive-keyring.gpg, and the apt source that
  trusts it alone (/etc/apt/sources.list.d/zyme.sources). A package of its
  own, so the key can be rotated by an upgrade.

@@ -1,6 +1,6 @@
-# Updating Zyme OS
+# Updating ZymeOS
 
-Zyme OS updates when you ask it to, and never by itself: nothing checks in the background, nothing downloads at login, and a machine that stays offline stays as it is. One update brings everything up to date together: Zyme's apps and the Debian system beneath them.
+ZymeOS updates when you ask it to, and never by itself: nothing checks in the background, nothing downloads at login, and a machine that stays offline stays as it is. One update brings everything up to date together: Zyme's apps and the Debian system beneath them.
 
 ## Checking
 
@@ -25,9 +25,9 @@ Run `check` first: `apply` installs what the last check found, without looking a
 ## What it changes
 
 - **Zyme's apps, the session and the shell**, from Zyme's release repository. Releases only: you get a new version when one is published, never every change on the way to it.
-- **Debian's packages**: security fixes and Debian's point releases for trixie, the Debian release Zyme OS is built on.
+- **Debian's packages**: security fixes and Debian's point releases for trixie, the Debian release ZymeOS is built on.
 
-What it doesn't change: the Debian release itself. **A new Debian release comes as a new Zyme OS ISO**, installed fresh; `zyme-update` never moves a machine from one Debian release to the next.
+What it doesn't change: the Debian release itself. **A new Debian release comes as a new ZymeOS ISO**, installed fresh; `zyme-update` never moves a machine from one Debian release to the next.
 
 ## For scripts and windows
 

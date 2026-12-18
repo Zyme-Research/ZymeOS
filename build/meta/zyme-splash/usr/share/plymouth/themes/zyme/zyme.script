@@ -1,4 +1,4 @@
-# Zyme OS's boot splash ([492], core/distro.md "The boot splash"): the
+# ZymeOS's boot splash ([492], core/distro.md "The boot splash"): the
 # author's start-up animation, played once and held until the boot is done.
 # The mark wobbles in, "ZymeOS" fades in beside it, and the finished logo
 # stays, centred, light grey on the desktop's ground (#1a1a1a).

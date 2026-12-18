@@ -4,7 +4,7 @@
 //!
 //! Plain `zyme-hello` prints the GPUs wgpu can see and exits, so it works on
 //! a bare console: the smoke test of the packaging loop (the ISO's boot
-//! test). If it runs inside Zyme OS and names a GPU, the path from source to
+//! test). If it runs inside ZymeOS and names a GPU, the path from source to
 //! .deb to installed binary to graphics stack works. `zyme-hello --window`
 //! opens the window too, which is how the shell's start menu launches it.
 //!

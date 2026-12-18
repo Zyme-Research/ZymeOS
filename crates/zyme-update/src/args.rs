@@ -9,7 +9,7 @@ pub const USAGE: &str = "\
 Usage: zyme-update check [--json]
        zyme-update apply [--json]
 
-Updates Zyme OS: Zyme's packages and Debian's together.
+Updates ZymeOS: Zyme's packages and Debian's together.
 
   check    refreshes the package lists and says what would change
            (exit 0: nothing to update, 10: updates waiting)

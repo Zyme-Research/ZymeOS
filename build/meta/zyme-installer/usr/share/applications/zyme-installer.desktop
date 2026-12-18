@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Install Zyme OS
+Name=Install ZymeOS
 Comment=Copy this live system to a disk
 Exec=zyme-installer
 Terminal=false

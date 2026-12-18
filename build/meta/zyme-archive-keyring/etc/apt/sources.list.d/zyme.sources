@@ -1,4 +1,4 @@
-# Zyme OS's release repository: signed by hand at each release, served by
+# ZymeOS's release repository: signed by hand at each release, served by
 # GitHub Pages, and trusted through this package's key alone
 # (core/distro.md, "The release repository"). The URI is the one constant
 # naming where it lives.

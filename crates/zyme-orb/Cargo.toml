@@ -1,7 +1,7 @@
 [package]
 name = "zyme-orb"
 version = "0.9.0"
-description = "Zyme OS Orb: a folder's pictures as embossed voronoi cells under a lens, panned without end (an experiment)"
+description = "ZymeOS Orb: a folder's pictures as embossed voronoi cells under a lens, panned without end (an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

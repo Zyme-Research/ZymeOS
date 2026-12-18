@@ -5,8 +5,8 @@ Section: admin
 Priority: optional
 Maintainer: stewrat
 Depends: calamares, calamares-settings-debian, sudo, qt6-wayland
-Description: Zyme OS installer (Calamares, for the live ISO only)
- Installs the live system to a disk with Calamares: an "Install Zyme OS"
+Description: ZymeOS installer (Calamares, for the live ISO only)
+ Installs the live system to a disk with Calamares: an "Install ZymeOS"
  start-menu entry, Zyme's Calamares settings (welcome, location, keyboard,
  partitions with an optional encrypted root, summary, install, finish; no
  users page) and branding. The installed system gets the fixed user `user`,

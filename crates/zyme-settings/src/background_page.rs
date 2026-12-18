@@ -24,7 +24,7 @@
 //! **BACKGROUND**: a plain colour from a swatch or the picker (the theme's
 //! ground until one is chosen), or a picture chosen through Zyme's file
 //! browser (`zyme_app::pick_file`, which starts in `~/Zyme`) and fitted as
-//! Fill, Fit, Centre or Tile; the Logo switch, Zyme OS's logo centred over
+//! Fill, Fit, Centre or Tile; the Logo switch, ZymeOS's logo centred over
 //! either ([217]), Small, Medium or Large ([221]), Light, Dark or Glass
 //! ([238]). The recent pictures show as thumbnails to pick again.
 //!

@@ -1,6 +1,6 @@
 # Upscaler
 
-Upscaler makes pictures two or four times bigger, on your machine, with a small neural network (Real-ESRGAN's compact model) that draws in the detail a plain enlargement can't. It runs on the processor, needs no graphics card and no network, and its model comes with Zyme OS.
+Upscaler makes pictures two or four times bigger, on your machine, with a small neural network (Real-ESRGAN's compact model) that draws in the detail a plain enlargement can't. It runs on the processor, needs no graphics card and no network, and its model comes with ZymeOS.
 
 A picture of about a megapixel takes some twenty seconds on a recent desktop, longer on a laptop. Memory stays low whatever the size, because a picture is worked a tile at a time.
 
@@ -25,7 +25,7 @@ Each Upscale runs at the settings as they are when it's clicked.
 
 A result over 8192 pixels on a side is very large. Before such a run, Upscaler says which pictures, how big they will be and roughly how long they will take, and asks before it goes on.
 
-The status line names the engine. Upscaler runs on ONNX Runtime, which Zyme OS ships as the `zyme-onnxruntime` package. If that is missing, the status line says Upscaler can't run here, and the panel on the right says why.
+The status line names the engine. Upscaler runs on ONNX Runtime, which ZymeOS ships as the `zyme-onnxruntime` package. If that is missing, the status line says Upscaler can't run here, and the panel on the right says why.
 
 The input and output folders are set the way every app's are, in Nodes or from Files.
 

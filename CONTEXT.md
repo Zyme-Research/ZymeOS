@@ -1,13 +1,13 @@
-# Zyme OS — Project Context
+# ZymeOS — Project Context
 
-*The master map of the repository: what Zyme OS is, every decision with its status, and the decisions still open. Seeded 13 October 2026 from the pre-build thinking space; re-cut for the build phase on 4 November 2026 ([135]).*
+*The master map of the repository: what ZymeOS is, every decision with its status, and the decisions still open. Seeded 13 October 2026 from the pre-build thinking space; re-cut for the build phase on 4 November 2026 ([135]).*
 
 ## Index
 
 *Read the sections a task needs, not the whole file (`CLAUDE.md` names the targeted read). §3, §6 and §9 were removed on 4 November 2026; the numbers are kept so references hold.*
 
 - **§0 How to read this:** the status tags. Read once.
-- **§1 What Zyme OS is:** the premise and its two governing rules. Read when an idea's fit is in doubt.
+- **§1 What ZymeOS is:** the premise and its two governing rules. Read when an idea's fit is in doubt.
 - **§2 Principles:** the pushback list every idea is measured against. Read before any design call.
 - **§4 Decisions register:** every decision by area, tagged. §4.5 (implementation, the portability rule) is read for every code issue; the rest when a task touches that area.
 - **§5 App notes:** apps with no piece file of their own (the texture engine). Read when one is being started.
@@ -37,9 +37,9 @@ A decision that changed carries one short *revised <date>* note, in place; the d
 
 ---
 
-## 1. What Zyme OS is
+## 1. What ZymeOS is
 
-Zyme OS is an opinionated Linux distribution whose entire purpose is making images. It is not a general-purpose computer with art software installed. It is a dedicated machine, the kind you cobble together from old hardware and keep in the studio next to the scanner. Turning it on means making something.
+ZymeOS is an opinionated Linux distribution whose entire purpose is making images. It is not a general-purpose computer with art software installed. It is a dedicated machine, the kind you cobble together from old hardware and keep in the studio next to the scanner. Turning it on means making something.
 
 The working method is **reductive collage**, not drawing. You begin with source material and then erase, blur, smudge, cut, blend, threshold, recolour and recombine it. Almost nothing originates from a blank canvas. Everything is a resampling of something that already exists.
 
@@ -96,7 +96,7 @@ These are the tests every new idea is measured against. If an idea conflicts wit
 - **[decided]** **Zyme builds its own desktop shell** (start menu, top bar, taskbar, desktop, shutdown ritual) rather than restyling GNOME or KDE (13 October 2026). The compositor manages the windows and the shell draws everything on top, in **Slint** through its wgpu renderer. *Restyling a big desktop environment is a constant fight with its defaults and still looks like that desktop in disguise. The contained world (§4.6) needs a shell anyway, so one shell serves both.* The Linux-specific part (layer-shell surfaces, the compositor's window list) stays in a thin platform layer, so the rest obeys the portability rule. → `core/shell.md`
 - **[decided]** *23 November 2026 (the author's ruling, [402]):* **One suite of tools, built to suit most machines.** `zyme-desktop` is the suite: the session, the shell and every Zyme app. Hello's compatibility check at first boot ([308], `apps/hello.md`) tells each person what will and won't run on their machine; an app the machine can't run stays in the suite and says so, and an app that finds the hardware lacking turns the feature off rather than failing (as Zyme Draw already does). No third-party apps (Blender) ship in it. *The apps once thought heavy turned out not to be, especially once optimised: Matte cuts out on the device, and an image-to-image blend runs on a laptop's CPU in about 10 s a picture (#696). Two tiers would have split the tools on a fear the measurements don't bear out, and one suite with an honest check serves every machine.* *Revised 23 November 2026 from "Two tiers: a lightweight core and optional extras" (13 October 2026).*
   - Nothing in the suite *requires* CUDA (§4.7's "the OS stays CUDA-free"); an app may use a GPU where one exists.
-- **[idea]** Hardware targets: a **Raspberry Pi 5** or a small affordable desktop, sold with Zyme OS pre-installed. The author's **Raspberry Pi 4B**s are the stress test. *That's ARM (arm64). Packages and a live ISO are built for arm64 (#90); the Pi's SD-card image is still open (§8).*
+- **[idea]** Hardware targets: a **Raspberry Pi 5** or a small affordable desktop, sold with ZymeOS pre-installed. The author's **Raspberry Pi 4B**s are the stress test. *That's ARM (arm64). Packages and a live ISO are built for arm64 (#90); the Pi's SD-card image is still open (§8).*
 - **[decided]** Development can happen on any host (Arch, Mac). Only packaging needs Debian, in a container. The preview loop is: write the recipe → build the ISO → boot it in QEMU → see what broke → repeat. *Made concrete in `core/distro.md` (13 October 2026): Debian 13.7 trixie as the baseline, shipped code built in a trixie container with `cargo-deb` (rootless Podman, **[leaning]** over `sbuild`), QEMU/KVM, repository-first; GPU passthrough needs a second GPU.*
 
 ### 4.3 Architecture

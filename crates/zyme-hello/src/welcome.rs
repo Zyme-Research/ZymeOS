@@ -38,7 +38,7 @@
 //! The last step also points to Docs ([`DOCS`]): one line and a button.
 //! There is no guided tour in 1.0 (the author's ruling of 30 November
 //! 2026, [465]); Docs is where a new person reads on. On Linux it has one
-//! more line, pointing to Settings ▸ Updates ([464]), since Zyme OS
+//! more line, pointing to Settings ▸ Updates ([464]), since ZymeOS
 //! updates only when asked.
 //!
 //! The state is here, in [`Welcome`], with no Slint in it; `main` only
@@ -104,7 +104,7 @@ const DOCS_LINE: &str = "Every app in Zyme has a page in Docs. Start there whene
 /// The last step's line pointing to Settings ▸ Updates ([464]), on Linux,
 /// where the page is.
 const UPDATES_LINE: &str =
-    "Zyme OS updates only when you ask: Settings ▸ Updates checks for new versions and installs them.";
+    "ZymeOS updates only when you ask: Settings ▸ Updates checks for new versions and installs them.";
 
 /// A program a step's button starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

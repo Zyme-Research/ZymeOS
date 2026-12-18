@@ -21,7 +21,7 @@
 //! says how far apart two pictures are, as blendbench's `compare.py`.
 //!
 //! The models run on ONNX Runtime alone ([459]), its library from
-//! `ORT_DYLIB_PATH` or the system's (`zyme-onnxruntime` on Zyme OS); where
+//! `ORT_DYLIB_PATH` or the system's (`zyme-onnxruntime` on ZymeOS); where
 //! it can't be loaded a command says so and exits 1. `--onnx` is where the
 //! ONNX files are. `--threads <n>` is how many threads it runs on, before
 //! `RAYON_NUM_THREADS`; with neither, half the physical cores, 1 to 8
@@ -56,7 +56,7 @@ usage: zyme-lite                     open the window
 
 Blends two pictures (PNG, JPEG, WebP, .zyme) into one with Stable Diffusion
 1.5 and the LCM LoRA, on the CPU on ONNX Runtime (its library from
-ORT_DYLIB_PATH, or the system's: zyme-onnxruntime on Zyme OS), and writes it
+ORT_DYLIB_PATH, or the system's: zyme-onnxruntime on ZymeOS), and writes it
 as a PNG into --out or Lite's output folder (io.json, \"lite\"; ~/Lite),
 printing its path.
 

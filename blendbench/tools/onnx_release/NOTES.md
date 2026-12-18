@@ -26,11 +26,11 @@ All the graphs are fp32. The UNet's height and width must be multiples of 8 late
 | --- | --- | --- | --- |
 $sources_rows
 
-The source files' SHA-256s are in `manifest.json` (`sources`), as pinned in `crates/zyme-lite/src/models.rs` of the Zyme OS repository.
+The source files' SHA-256s are in `manifest.json` (`sources`), as pinned in `crates/zyme-lite/src/models.rs` of the ZymeOS repository.
 
 ## The recipe
 
-Made by `blendbench/tools/export_onnx.py` in the Zyme OS repository (stewratt/ZymeOS), from blendbench's chain B pipeline (diffusers' `fuse_lora`), with `torch.onnx.export(dynamo=True)` at **opset $opset**, fp32, the exporter's stack traces stripped so that a re-export gives the same bytes. Package versions (pinned in `blendbench/requirements-export-onnx.txt`):
+Made by `blendbench/tools/export_onnx.py` in the ZymeOS repository (stewratt/ZymeOS), from blendbench's chain B pipeline (diffusers' `fuse_lora`), with `torch.onnx.export(dynamo=True)` at **opset $opset**, fp32, the exporter's stack traces stripped so that a re-export gives the same bytes. Package versions (pinned in `blendbench/requirements-export-onnx.txt`):
 
 $versions
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Zyme OS live ISO recipe. live-build runs this via `lb config`.
+# The ZymeOS live ISO recipe. live-build runs this via `lb config`.
 # Everything else in config/ is plain files that live-build layers on top.
 set -e
 
@@ -24,8 +24,8 @@ lb config noauto \
   --apt-recommends true \
   --debian-installer none \
   --binary-images iso-hybrid \
-  --iso-volume "ZYME OS" \
-  --iso-application "Zyme OS" \
+  --iso-volume "ZYMEOS" \
+  --iso-application "ZymeOS" \
   --iso-publisher "Zyme" \
   --bootappend-live "boot=live components username=user hostname=zyme quiet splash" \
   "${@}"

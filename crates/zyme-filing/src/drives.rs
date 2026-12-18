@@ -324,7 +324,7 @@ trait Host {
     fn list(&self) -> Vec<Drive>;
     /// The person's uid and gid.
     fn person(&self) -> Option<(u32, u32)>;
-    /// `sudo -n chown <owner> -- <path>`, which the one user of Zyme OS
+    /// `sudo -n chown <owner> -- <path>`, which the one user of ZymeOS
     /// has without a password.
     fn chown(&self, owner: &str, path: &Path) -> Result<(), String>;
 }
@@ -611,7 +611,7 @@ mod tests {
       {"kname": "sdc", "pkname": null, "path": "/dev/sdc", "type": "disk", "fstype": "exfat", "label": null,
        "size": 64000000000, "rm": false, "hotplug": true, "mountpoints": [], "parttype": null},
       {"kname": "sr0", "pkname": null, "path": "/dev/sr0", "type": "rom", "fstype": "iso9660",
-       "label": "Zyme OS", "size": 1479540736, "rm": true, "hotplug": false,
+       "label": "ZymeOS", "size": 1479540736, "rm": true, "hotplug": false,
        "mountpoints": ["/run/live/medium"], "parttype": null}
    ]
 }"#;
@@ -671,7 +671,7 @@ mod tests {
         // filesystems are the system's, not drives.
         let json = r#"{"blockdevices": [
             {"kname": "sdb", "pkname": null, "path": "/dev/sdb", "type": "disk", "fstype": "iso9660",
-             "label": "Zyme OS", "size": 1479540736, "rm": true, "hotplug": true,
+             "label": "ZymeOS", "size": 1479540736, "rm": true, "hotplug": true,
              "mountpoints": ["/run/live/medium"], "parttype": null},
             {"kname": "sdb2", "pkname": "sdb", "path": "/dev/sdb2", "type": "part", "fstype": "vfat",
              "label": "DATA", "size": 5000000, "rm": true, "hotplug": true, "mountpoints": [],

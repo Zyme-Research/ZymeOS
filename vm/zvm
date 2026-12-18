@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# zvm — the Zyme OS preview VM.
+# zvm — the ZymeOS preview VM.
 #
 #   zvm install     boot the Debian netinst ISO to install the baseline onto the disk
 #   zvm run         boot the installed disk
@@ -14,7 +14,7 @@
 #   zvm live [ISO]  boot a Zyme live ISO with no disk, like a USB stick in a bare
 #                   machine (default: the amd64 dist/zyme-os-*.iso built last; ssh on port 2223)
 #   zvm bare [ISO]  the same, beside a blank disk (images/bare.qcow2, made anew each time)
-#                   to install Zyme OS onto; ssh on port 2225
+#                   to install ZymeOS onto; ssh on port 2225
 #   zvm bare-run    boot that disk alone, as the installed machine; ssh on port 2224
 #
 # Env: ZVM_MEM (default 8G), ZVM_CPUS (default 4), ZVM_DISK_SIZE (default 32G),
@@ -152,7 +152,7 @@ case "${1:-}" in
     boot -cdrom "$LIVE_ISO"
     ;;
   bare)
-    # A bare machine with a blank disk and the ISO on a stick: run "Install Zyme OS".
+    # A bare machine with a blank disk and the ISO on a stick: run "Install ZymeOS".
     # The UEFI vars are kept for bare-run, so the boot entry the install writes is used.
     live_iso "${2:-}"
     rm -f "$BARE_DISK"

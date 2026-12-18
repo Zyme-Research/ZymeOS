@@ -233,7 +233,7 @@ fn is_yours(bundle: &Path, yours: Option<&Path>) -> bool {
 fn trash_brush(bundle: &Path, yours: Option<&Path>) -> Result<String, String> {
     let name = zyme_brush::load(bundle).map_or_else(|_| display_name(bundle), |brush| brush.manifest.name);
     if !is_yours(bundle, yours) {
-        return Err(format!("{name} came with Zyme OS, so it can't be deleted"));
+        return Err(format!("{name} came with ZymeOS, so it can't be deleted"));
     }
     zyme_filing::ops::trash(&[bundle.to_owned()])?;
     Ok(name)
@@ -1094,7 +1094,7 @@ mod tests {
         assert_eq!(zyme_brush::list(), std::slice::from_ref(&shipped), "the shipped one shows again");
 
         let refused = trash_brush(&shipped, Some(&yours)).expect_err("a shipped brush");
-        assert_eq!(refused, "Soft round came with Zyme OS, so it can't be deleted");
+        assert_eq!(refused, "Soft round came with ZymeOS, so it can't be deleted");
         assert!(shipped.join("mask.png").is_file(), "the shipped one stays");
         assert_eq!(zyme_brush::list(), [shipped]);
     }

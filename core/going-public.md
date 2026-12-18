@@ -11,7 +11,7 @@ updated: 2026-12-17
 
 ## 1. Purpose
 
-The checklist for making Zyme OS public as a **fresh repository**. The private repository is renamed `stewratt/ZymeOS-archive` and stays private; a new public `stewratt/ZymeOS` takes its name and receives the code with the author's personal email rewritten out of the commit metadata. Ticked off in place. It began as #879 ([500]) and became this file on 9 December 2026 (#923, [527]); the fresh-repository route is the author's ruling of 15 December 2026. Every issue and PR number here is the archive's, but for the new repository's #1 to #42 in section 6.
+The checklist for making ZymeOS public as a **fresh repository**. The private repository is renamed `stewratt/ZymeOS-archive` and stays private; a new public `stewratt/ZymeOS` takes its name and receives the code with the author's personal email rewritten out of the commit metadata. Ticked off in place. It began as #879 ([500]) and became this file on 9 December 2026 (#923, [527]); the fresh-repository route is the author's ruling of 15 December 2026. Every issue and PR number here is the archive's, but for the new repository's #1 to #42 in section 6.
 
 ## 2. Decided
 
@@ -46,7 +46,7 @@ The checklist for making Zyme OS public as a **fresh repository**. The private r
 - [x] Asset sources, on the author's word of 15 December 2026: Deck's `cardflip.mp3`, plates and faces, the brush stamps and the test sheets are the author's own; Gallery's two textures are ambientCG's (CC0), the download unrecorded; the isolinux entries are symbolic links, so the repository holds no bootloader binary. `THIRD-PARTY.md` says so.
 - [x] The licence of SD 1.5's weights is read (16 December 2026, [561]): it allows the release as built, and the app now says the use restrictions before a download. `apps/lite.md` §3 has the reading, §4 the three terms that stay unclear.
 - [x] The author's GitHub account: "Keep my email addresses private" and "Block command line pushes that expose my email" are on (the author, 16 December 2026).
-- [ ] This machine's `git config user.email` for the repository is `74335366+stewratt@users.noreply.github.com`. Same on the Mac and on an installed Zyme OS that commits.
+- [ ] This machine's `git config user.email` for the repository is `74335366+stewratt@users.noreply.github.com`. Same on the Mac and on an installed ZymeOS that commits.
 
 ## 5. The rewrite
 

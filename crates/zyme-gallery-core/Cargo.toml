@@ -1,7 +1,7 @@
 [package]
 name = "zyme-gallery-core"
 version = "0.3.0"
-description = "Zyme OS Gallery's room: the level, the player, physics, canvases and saved state, with no window, GPU or disk (stewratt/zymeGallery's gallery-core, an experiment)"
+description = "ZymeOS Gallery's room: the level, the player, physics, canvases and saved state, with no window, GPU or disk (stewratt/zymeGallery's gallery-core, an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

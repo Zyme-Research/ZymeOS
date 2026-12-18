@@ -1,5 +1,5 @@
 //! Updates through `zyme-update` ([464], Linux only): the one command that
-//! updates Zyme OS (`core/distro.md`, "Updates"), run as root through its
+//! updates ZymeOS (`core/distro.md`, "Updates"), run as root through its
 //! sudoers rule, which lets the person run exactly `zyme-update check
 //! --json` and `apply --json` (and their plain forms) without a password.
 //!
@@ -23,7 +23,7 @@ use serde_json::Value;
 /// Where the package installs it: the sudoers rule names this path.
 pub const ZYME_UPDATE: &str = "/usr/sbin/zyme-update";
 
-/// The package whose version is Zyme OS's, as About reads it.
+/// The package whose version is ZymeOS's, as About reads it.
 pub const DESKTOP: &str = "zyme-desktop";
 
 /// One package an update changes.
@@ -189,11 +189,11 @@ pub fn plain(said: &str) -> String {
                 "may not run sudo",
                 "zyme-update needs root",
             ],
-            "This account isn't allowed to update Zyme OS: sudo refused.",
+            "This account isn't allowed to update ZymeOS: sudo refused.",
         ),
         (
             &["command not found", "zyme-update isn't installed"],
-            "zyme-update isn't installed, so Settings can't update Zyme OS.",
+            "zyme-update isn't installed, so Settings can't update ZymeOS.",
         ),
         (
             &["dpkg was interrupted"],
@@ -311,7 +311,7 @@ impl Updater {
         }
     }
 
-    /// The installed Zyme OS: `zyme-desktop`'s version, else "not installed".
+    /// The installed ZymeOS: `zyme-desktop`'s version, else "not installed".
     pub fn version(&self) -> String {
         let output = self.query.command(&["-W", "-f", "${Version}", DESKTOP]).output();
         let version = output
@@ -387,7 +387,7 @@ impl Updater {
 fn not_run(err: io::Error) -> Failure {
     match err.kind() {
         io::ErrorKind::NotFound => Failure {
-            words: "sudo isn't installed, so Settings can't update Zyme OS.".to_owned(),
+            words: "sudo isn't installed, so Settings can't update ZymeOS.".to_owned(),
             detail: String::new(),
         },
         _ => Failure { words: "Settings couldn't start zyme-update.".to_owned(), detail: err.to_string() },

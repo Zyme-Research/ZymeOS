@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Zyme OS: Calamares, as root, on the Zyme session's Wayland display.
+# Install ZymeOS: Calamares, as root, on the Zyme session's Wayland display.
 # The live user has passwordless sudo (live-config), and there's no polkit
 # agent in the session to answer pkexec, so sudo it is. Root talks to the
 # user's compositor through the socket's full path; Qt makes itself a

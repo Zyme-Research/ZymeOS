@@ -1,7 +1,7 @@
 [package]
 name = "zyme-shell"
 version = "0.39.0"
-description = "Zyme OS desktop shell: desktop, top bar, taskbar and start menu"
+description = "ZymeOS desktop shell: desktop, top bar, taskbar and start menu"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

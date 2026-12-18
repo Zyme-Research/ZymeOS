@@ -1,6 +1,6 @@
 [Plymouth Theme]
-Name=Zyme OS
-Description=The Zyme OS start-up animation, held until the session draws.
+Name=ZymeOS
+Description=The ZymeOS start-up animation, held until the session draws.
 ModuleName=script
 
 [script]

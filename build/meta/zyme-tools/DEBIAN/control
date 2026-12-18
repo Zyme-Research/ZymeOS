@@ -5,11 +5,11 @@ Section: metapackages
 Priority: optional
 Maintainer: stewrat
 Depends: ffmpeg, imagemagick, libimage-exiftool-perl, pngquant, libvips-tools, zoxide, btop, fzf, ripgrep, fd-find, bat, jq, yt-dlp, gallery-dl, rsync, git, curl, bash-completion, fastfetch
-Description: Zyme OS command-line tools (metapackage)
+Description: ZymeOS command-line tools (metapackage)
  The command line the image ships with, in three groups. Making images:
  ffmpeg, ImageMagick, exiftool, pngquant and libvips' tools. A nicer
  terminal: zoxide (z), btop, fzf, ripgrep (rg), fd, bat and jq. Fetching:
  yt-dlp, gallery-dl, rsync, git and curl. Interactive bash gets zoxide's z,
  fzf's key bindings and completion, and fd and bat under their short names.
- fastfetch shows the Zyme OS mark beside a summary of the system.
+ fastfetch shows the ZymeOS mark beside a summary of the system.
  Not part of zyme-desktop, so the desktop installs without it.
