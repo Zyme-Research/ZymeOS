@@ -12,8 +12,8 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
-## [570] — The name is one word: ZymeOS (2026-12-18)
-What: Every "Zyme OS" in the repository is now "ZymeOS" (247 in 118 files: records, docs, UI text, package metadata, `os-release`, the installer's branding), and "ZYME OS" is "ZYMEOS". The README opens with one shorter sentence: ZymeOS's whole purpose is reconfiguring images.
+## [570] #58 — The name is one word: ZymeOS (2026-12-18)
+What: Every "Zyme OS" in the repository is now "ZymeOS" (247 in 118 files: records, docs, UI text, package metadata, `os-release`, the installer's branding), and "ZYME OS" is "ZYMEOS". The README opens with one shorter sentence: ZymeOS's whole purpose is reconfiguring images. Closes #58.
 Where: fix/570-zymeos-one-word
 Choices:
 - Records are changed too, old WORKLOG entries and `decisions-log.md` included, so a search for the name finds one spelling.
