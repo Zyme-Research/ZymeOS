@@ -43,7 +43,7 @@ Zyme OS is an opinionated Linux distribution whose entire purpose is making imag
 
 The working method is **reductive collage**, not drawing. You begin with source material and then erase, blur, smudge, cut, blend, threshold, recolour and recombine it. Almost nothing originates from a blank canvas. Everything is a resampling of something that already exists.
 
-It also ships as a **contained world**: a single macOS/Windows application that presents its own faux operating system (§4.6).
+It is also planned as a **contained world**: a single macOS/Windows application that presents its own faux operating system (§4.6). That form is not built yet; only the Linux distribution ships.
 
 It grew out of what already existed: a **recursion server** in the studio making about one image a minute, and two shipped apps, **card-deck Zyme** (desktop, Electron) and **Zyme for iOS** (pull-to-commit, no layers, no undo). **Zyme Draw** (its own repo) is the model of graceful degradation: its ONNX and CUDA features switch off where the machine can't run them. **Zyme Research** is the blog. The polarity between the two shipped apps, **destructive and fast** versus **deliberate and deep**, is the aesthetic spine of the whole system.
 
