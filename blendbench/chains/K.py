@@ -1,4 +1,4 @@
-"""Chain K: chain B ported to Rust on candle (Zyme OS's `zyme-lite`, issue [403]).
+"""Chain K: chain B ported to Rust on candle (ZymeOS's `zyme-lite`, issue [403]).
 
 Same weights, same method: full VAE encodes, TAESD decodes, the LCM LoRA fused,
 the LCM scheduler, and PyTorch's own random numbers, so a seed gives what chain

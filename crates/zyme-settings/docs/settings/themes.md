@@ -8,7 +8,7 @@ A theme is how every Zyme window and the desktop's bars are drawn. Choose one in
 - **Tight bevel:** metal frames, raised buttons, sunken channels and drawn icons.
 - **Custom themes:** your own. A custom theme is drawn over the Original window design: Original's layout and sizes, with its frames, title bars, buttons, menus, panels and bars cut from one picture you made. Anything the picture leaves empty is drawn as Original draws it. Windows keep their own title bars under a custom theme, so the title bar's picture shows.
 
-No custom theme comes with Zyme OS: the gallery starts with Original, Tight bevel and **New theme**. Your themes appear between them as you make them.
+No custom theme comes with ZymeOS: the gallery starts with Original, Tight bevel and **New theme**. Your themes appear between them as you make them.
 
 ## Making a custom theme
 

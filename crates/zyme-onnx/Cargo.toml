@@ -1,7 +1,7 @@
 [package]
 name = "zyme-onnx"
 version = "0.1.0"
-description = "Zyme OS's one way onto ONNX Runtime: finding the library, its minimum version, the thread count's default and a session's setup, for every AI tool in the suite"
+description = "ZymeOS's one way onto ONNX Runtime: finding the library, its minimum version, the thread count's default and a session's setup, for every AI tool in the suite"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

@@ -1,6 +1,6 @@
 # blendbench: CPU image-blend benchmark (Surface Laptop 3)
 
-Nov 23, 2026 · exported from the author's write-up (which has the chart and roadmap drawings; this file has the same content as text). Copied into Zyme OS as `blendbench/` by [403]: the author's own artworks are named here as pairs 1–3, not by file. Chain K, the Rust port (on candle), chain L (the same port on ONNX Runtime, from `tools/export_onnx.py`'s files; [405]) and their numbers: `apps/lite.md`.
+Nov 23, 2026 · exported from the author's write-up (which has the chart and roadmap drawings; this file has the same content as text). Copied into ZymeOS as `blendbench/` by [403]: the author's own artworks are named here as pairs 1–3, not by file. Chain K, the Rust port (on candle), chain L (the same port on ONNX Runtime, from `tools/export_onnx.py`'s files; [405]) and their numbers: `apps/lite.md`.
 
 ## Summary
 
@@ -183,7 +183,7 @@ Or fill `inputs/A/` and `inputs/B/` and use `--rounds N` for random pairs. Fixed
 3. Run `tools/convert_sdcpp_gguf.sh`: writes `models/sd15-gguf/sd15-q8_0.gguf` (3.2 GB) and links the LoRA into `models/sd-cpp-loras/`. The q4_0 file it also writes can be deleted.
 4. Run with `--chains H` (needs `chains/_sdcpp.py`, `chains/H.py`).
 
-## Next steps: a `zyme-blend` crate for Zyme OS
+## Next steps: a `zyme-blend` crate for ZymeOS
 
 Port chain B to a pure-Rust crate, `zyme-blend`, built the way Zyme Matte is built, and gate each step on matching chain B's numbers in this benchmark.
 

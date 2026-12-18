@@ -204,7 +204,7 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 
 ### 3.11 Files, folders and settings
 
-*Mostly Zyme OS's already (`zyme-io`, `io.json`, Files' pickers); where Zyme OS has its own answer, it wins.*
+*Mostly ZymeOS's already (`zyme-io`, `io.json`, Files' pickers); where ZymeOS has its own answer, it wins.*
 
 - **Never hard-code folders.** Keep them per machine; a missing settings file means "nothing saved yet". A partial save merges. Store the resolved path.
 - **Settings are hot:** re-read at the next boundary, never mid-gesture, never needing a restart.
@@ -270,13 +270,13 @@ It covers **behaviour and feel**: input, camera, brushes, keys, commitment, pane
 - **A tool constrains the shared camera with a zoom band** rather than owning the view (Zyme Draw's `focusRect`, `setZoomBounds`). *Struck by the author, 24 October 2026.*
 - **The artboard is not the buffer: pass the document size explicitly to all geometry.** *Struck by the author, 24 October 2026.*
 - **No standing progress meters.** *Promise's wearing buttons are a standing meter of what's left, and that's decided.*
-- **Errors need no colour.** *Zyme OS has the alarm hue for exactly that.*
+- **Errors need no colour.** *ZymeOS has the alarm hue for exactly that.*
 - **Translucent chrome over the canvas.** *Desktop language v0 is opaque.* (Still struck: [244]'s see-through windows let the desktop through the window's own ground, beside the canvas, never over it, §2.)
 
 ## 4. Open questions
 
 - **The copy file in Slint.** One place for an app's strings: Slint's `@tr` translations, a TOML file loaded by `zyme-app`, or Fluent? Not needed until a second app shares wording.
-- **Sound.** Does Zyme OS have sound at all, and is it the shell's or each app's?
+- **Sound.** Does ZymeOS have sound at all, and is it the shell's or each app's?
 - **Machine-readable.** The design system is decided to be machine-readable (`CONTEXT.md` §4). Is this file its behaviour half, beside the Paper page's visual half, and in what form?
 - **Where the camera lives** once a second app has one: `zyme-app`, or a canvas crate of its own.
 - **Holding a window at its minimum in the Linux session** (§3.15). Trixie's Wayfire 0.9.0 doesn't, by its source; 0.10 does. Move the session to a Wayfire that has the change (0.10.0 is in Debian unstable, not trixie), carry that one commit as a patch on our own package, or leave it until the base moves? And what should snapping to a half do with a window whose minimum is wider than the half? The session's to answer (`core/distro.md`), after a look in a booted one.

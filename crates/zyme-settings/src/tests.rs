@@ -3811,10 +3811,10 @@ esac
                 "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.",
                 "An earlier update was stopped half way. Run sudo dpkg --configure -a in Terminal, then check again.",
             ),
-            ("sudo: a password is required", "This account isn't allowed to update Zyme OS: sudo refused."),
+            ("sudo: a password is required", "This account isn't allowed to update ZymeOS: sudo refused."),
             (
                 "sudo: /usr/sbin/zyme-update: command not found",
-                "zyme-update isn't installed, so Settings can't update Zyme OS.",
+                "zyme-update isn't installed, so Settings can't update ZymeOS.",
             ),
             ("E: Something new went wrong.", "The update didn't finish."),
         ];
@@ -3860,7 +3860,7 @@ esac
     fn two_updates_are_listed_and_update_now_runs_to_up_to_date() {
         let fake = Fake::new("two");
         let mut page = Page::default();
-        assert_eq!(page.headline(), "Nothing checked yet. Zyme OS looks for updates only when you ask.");
+        assert_eq!(page.headline(), "Nothing checked yet. ZymeOS looks for updates only when you ask.");
         let opened = page.open().expect("the version");
         assert_eq!(opened, Job::Version);
         assert_eq!(page.open(), None, "once");
@@ -3898,7 +3898,7 @@ esac
         });
         assert!(seen.contains(&"Downloading: Retrieving file 1 of 2".to_owned()), "progress as it comes: {seen:?}");
         assert!(seen.contains(&"Installing: Unpacking zyme-shell (amd64)".to_owned()));
-        assert_eq!(page.headline(), "Zyme OS is up to date.");
+        assert_eq!(page.headline(), "ZymeOS is up to date.");
         assert!(page.rows().is_empty());
         assert_eq!(page.failure, None);
         assert_eq!(page.version, "0.40.0", "read again after");
@@ -3986,7 +3986,7 @@ esac
         assert_eq!(
             page.failure,
             Some(Failure {
-                words: "This account isn't allowed to update Zyme OS: sudo refused.".to_owned(),
+                words: "This account isn't allowed to update ZymeOS: sudo refused.".to_owned(),
                 detail: "sudo: a password is required".to_owned()
             })
         );
@@ -3996,7 +3996,7 @@ esac
         run(&Updater::at("/nonexistent/zyme-update"), check, &mut |outcome| page.apply(outcome));
         assert_eq!(
             page.failure.map(|failure| failure.words),
-            Some("sudo isn't installed, so Settings can't update Zyme OS.".to_owned())
+            Some("sudo isn't installed, so Settings can't update ZymeOS.".to_owned())
         );
     }
 
@@ -4038,7 +4038,7 @@ esac
         app.show().expect("show");
         app.invoke_choose(area("updates"));
         assert_eq!(jobs.borrow().as_slice(), [Job::Version], "opening reads the version and checks nothing");
-        assert_eq!(app.get_updates_headline(), "Nothing checked yet. Zyme OS looks for updates only when you ask.");
+        assert_eq!(app.get_updates_headline(), "Nothing checked yet. ZymeOS looks for updates only when you ask.");
         let take = || std::mem::take(&mut *jobs.borrow_mut());
         let feed = |job: Job| {
             fake.run(&mut page.borrow_mut(), job);
@@ -4083,7 +4083,7 @@ esac
         for job in take() {
             feed(job);
         }
-        assert_eq!(app.get_updates_headline(), "Zyme OS is up to date.");
+        assert_eq!(app.get_updates_headline(), "ZymeOS is up to date.");
         assert_eq!(app.get_updates_changes().row_count(), 0);
         assert!(!app.get_updates_can_update());
         assert_eq!(app.get_updates_version(), "0.40.0");

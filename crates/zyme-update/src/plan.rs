@@ -190,7 +190,7 @@ Inst libc6 [2.41-12] (2.41-12+deb13u1 Debian:13.3/stable [amd64]) []
 Inst libc-bin [2.41-12] (2.41-12+deb13u1 Debian:13.3/stable [amd64])
 Inst libfoo2 (2.0-1 Debian:13.3/stable [amd64])
 Remv libfoo1 [1.9-3]
-Inst zyme-z [0.30.0~git812.abc1234] (0.31.0-1 Zyme OS:release [amd64])
+Inst zyme-z [0.30.0~git812.abc1234] (0.31.0-1 ZymeOS:release [amd64])
 Inst libbar:i386 [1:1.0-1] (1:1.1-1 Debian:13.3/stable [i386])
 Conf libc6 (2.41-12+deb13u1 Debian:13.3/stable [amd64])
 Conf libfoo2 (2.0-1 Debian:13.3/stable [amd64])

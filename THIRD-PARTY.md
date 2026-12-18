@@ -1,6 +1,6 @@
 # Third-party notices
 
-Zyme OS's own code is **GPL-3.0-or-later** (see `LICENSE`). This file lists
+ZymeOS's own code is **GPL-3.0-or-later** (see `LICENSE`). This file lists
 what the repository bundles that is not the project's own work, with its
 source, author and licence, and points at the licence text beside each where
 one exists. Rust crate dependencies are not listed here: `cargo deny check
@@ -18,7 +18,7 @@ These are the author's own work and are covered by the GPL like the code:
   installer's `branding/zyme/` and the Plymouth splash frames in
   `build/meta/zyme-splash/`), with the logo's source picture at the
   repository's root, `zymeOS_logo_only.png`;
-- the README's screenshot (`screenshots/`), taken from a running Zyme OS;
+- the README's screenshot (`screenshots/`), taken from a running ZymeOS;
 - the brush stamps under `crates/zyme-brushes/brushes/`;
 - the test sheets (`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
   `crates/zyme-gallery/testdata/`);

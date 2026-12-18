@@ -1,6 +1,6 @@
 //! The wallpaper, as Settings ▸ Background sets it ([147]): a plain colour
 //! (the theme's ground until one is chosen) or a picture of the person's
-//! fitted to the screen, with Zyme OS's logo centred over it unless it's
+//! fitted to the screen, with ZymeOS's logo centred over it unless it's
 //! switched off ([217]), read from `settings.json`'s `"background"` area
 //! (`zyme_settings::background`). The theme's ground ([219], the
 //! `"theme"` area) is followed from the same file: the shell's windows take

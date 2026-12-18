@@ -1,5 +1,5 @@
-//! The Updates page ([464], Linux only): the installed Zyme OS version, a
-//! **Check for updates** button, and after a check either "Zyme OS is up
+//! The Updates page ([464], Linux only): the installed ZymeOS version, a
+//! **Check for updates** button, and after a check either "ZymeOS is up
 //! to date" or what will change (package, from, to, size) with the
 //! download and an **Update now** button.
 //!
@@ -100,7 +100,7 @@ pub enum Busy {
 /// What the page shows.
 #[derive(Debug)]
 pub struct Page {
-    /// The installed Zyme OS, "…" until read.
+    /// The installed ZymeOS, "…" until read.
     pub version: String,
     version_asked: bool,
     pub busy: Option<Busy>,
@@ -300,8 +300,8 @@ impl Page {
         }
         match &self.plan {
             None if self.failure.is_some() => String::new(),
-            None => "Nothing checked yet. Zyme OS looks for updates only when you ask.".to_owned(),
-            Some(plan) if plan.is_empty() => "Zyme OS is up to date.".to_owned(),
+            None => "Nothing checked yet. ZymeOS looks for updates only when you ask.".to_owned(),
+            Some(plan) if plan.is_empty() => "ZymeOS is up to date.".to_owned(),
             Some(plan) => {
                 let count = plan.changes.len();
                 let noun = if count == 1 { "update" } else { "updates" };

@@ -595,7 +595,7 @@ mod tests {
         w.queue.add(&paths);
         w.queue.heard(Event::Engine(Err(Unloaded::NoRuntime(
             "the Upscaler can't run here: ONNX Runtime can't be loaded (libonnxruntime.so.1: cannot open shared \
-             object file). On Zyme OS it comes with the zyme-onnxruntime package"
+             object file). On ZymeOS it comes with the zyme-onnxruntime package"
                 .to_owned(),
         ))));
         w.queue.status = "Upscaling 3 of 14… with a status line long enough to run past the top bar".into();

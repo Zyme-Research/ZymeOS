@@ -893,7 +893,7 @@ fn the_logo_is_centred_sized_and_switched_on_and_off() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = Desktop::new().expect("the desktop");
     let state = ui.global::<ShellState>();
-    let logo = || ElementHandle::find_by_accessible_label(&ui, "Zyme OS").find(|element| element.size().width > 0.0);
+    let logo = || ElementHandle::find_by_accessible_label(&ui, "ZymeOS").find(|element| element.size().width > 0.0);
 
     ui.window().set_size(LogicalSize::new(1920.0, 1080.0));
     let shown = logo().expect("on by default");

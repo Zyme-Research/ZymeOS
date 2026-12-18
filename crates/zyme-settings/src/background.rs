@@ -1,5 +1,5 @@
 //! The `"background"` area ([147]): what the shell draws under everything,
-//! a picture or a plain colour, with Zyme OS's logo centred over it or not
+//! a picture or a plain colour, with ZymeOS's logo centred over it or not
 //! ([217]), as Settings ▸ Background writes it and `zyme-shell` follows it.
 //!
 //! ```json
@@ -179,7 +179,7 @@ pub struct Background {
     pub fit: Fit,
     /// `#rrggbb`; `None` (or one that isn't a colour) is the ground.
     pub colour: Option<String>,
-    /// Zyme OS's logo, centred over the colour or the picture; on until
+    /// ZymeOS's logo, centred over the colour or the picture; on until
     /// switched off.
     pub logo: bool,
     /// How large the logo is; Medium until another is chosen.

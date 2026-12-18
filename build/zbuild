@@ -433,6 +433,10 @@ case "${1:-}" in
       gzip -9nkf "$index"
     ' bash "$SUITE" "${versions[@]}"
     {
+      # Origin and Label stay as first published (17 December 2026), two
+      # words: apt-get update refuses a repository whose Origin or Label
+      # changed until someone accepts it by hand, so every installed
+      # machine's update check would fail.
       echo "Origin: Zyme OS"
       echo "Label: Zyme OS"
       echo "Suite: $SUITE"
@@ -440,7 +444,7 @@ case "${1:-}" in
       echo "Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S UTC')"
       echo "Architectures: amd64"
       echo "Components: main"
-      echo "Description: Zyme OS releases"
+      echo "Description: ZymeOS releases"
       echo "SHA256:"
       for index in main/binary-amd64/Packages main/binary-amd64/Packages.gz; do
         printf ' %s %s %s\n' "$(sha256sum <"$DIST/$index" | cut -d' ' -f1)" "$(wc -c <"$DIST/$index")" "$index"

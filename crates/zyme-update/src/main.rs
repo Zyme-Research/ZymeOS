@@ -1,4 +1,4 @@
-//! `zyme-update`: updates Zyme OS, Zyme's packages and Debian's together, in
+//! `zyme-update`: updates ZymeOS, Zyme's packages and Debian's together, in
 //! one step and only when asked (`core/distro.md`, "Updates").
 //!
 //! - `zyme-update check` refreshes the package lists and says what would

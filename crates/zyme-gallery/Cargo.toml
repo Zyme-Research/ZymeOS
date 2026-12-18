@@ -1,7 +1,7 @@
 [package]
 name = "zyme-gallery"
 version = "0.6.0"
-description = "Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
+description = "ZymeOS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

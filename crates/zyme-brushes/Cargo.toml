@@ -1,7 +1,7 @@
 [package]
 name = "zyme-brushes"
 version = "0.11.0"
-description = "Zyme OS Brushes: builds greyscale brush masks from noise, images and shapes"
+description = "ZymeOS Brushes: builds greyscale brush masks from noise, images and shapes"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

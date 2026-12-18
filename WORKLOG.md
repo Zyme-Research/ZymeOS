@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [570] #58 — The name is one word: ZymeOS (2026-12-18)
+What: Every "Zyme OS" in the repository is now "ZymeOS" (247 in 118 files: records, docs, UI text, package metadata, `os-release`, the installer's branding), and "ZYME OS" is "ZYMEOS". The README opens with one shorter sentence: ZymeOS's whole purpose is reconfiguring images. Closes #58.
+Where: fix/570-zymeos-one-word
+Choices:
+- Records are changed too, old WORKLOG entries and `decisions-log.md` included, so a search for the name finds one spelling.
+- Identifiers are left alone: `zyme-os-DATE-ARCH.iso`, the release tag `zyme-os-20261217`, and lowercase `zymeOS` paths.
+- The archive signing key's name stays "Zyme OS archive signing key": changing it means a new key.
+- The apt repository's `Origin` and `Label` stay "Zyme OS" too: apt refuses a repository whose Origin or Label changed, so installed machines' update checks would fail.
+- No version bumps: installed machines keep the old spelling (in `os-release`, Settings' Updates page, the welcome line) until each package's next bump; a new ISO has the new one.
+Files: README.md, build/meta/zyme-branding/usr/lib/os-release, build/meta/zyme-installer/…/branding.desc, crates/zyme-settings/src/update_page.rs, crates/zyme-settings/ui/app.slint
+
 ## [569] #55 — Records: the repository is public, with a signed apt repository and the release's ISO (2026-12-17)
 What: The repository went public on 17 December 2026. Its security settings are on, the first signed set of packages is served from Pages, and the release holds an ISO that takes Zyme's updates. The records say so. Closes #55.
 Where: fix/569-public-records
@@ -35,7 +46,7 @@ Choices:
 Files: .github/workflows/check.yml, core/distro.md, CONTRIBUTING.md
 
 ## [567] #51 — README: don't say the macOS and Windows app ships, and a fuller leading screenshot (2026-12-17)
-What: The README no longer says Zyme OS ships as a "contained world" app on macOS and Windows, which isn't built. `CLAUDE.md` and `CONTEXT.md` §1 say it is planned. The leading screenshot is the author's own, of the desktop with Orb, Files, Z and Terminal open. Closes #51.
+What: The README no longer says ZymeOS ships as a "contained world" app on macOS and Windows, which isn't built. `CLAUDE.md` and `CONTEXT.md` §1 say it is planned. The leading screenshot is the author's own, of the desktop with Orb, Files, Z and Terminal open. Closes #51.
 Where: fix/567-contained-world-not-yet
 Choices:
 - The README drops the sentence outright, on the author's word; the two working records keep the plan and say it isn't built, since `CONTEXT.md` §4.6 still has it as [decided].
@@ -47,7 +58,7 @@ Files: README.md, CLAUDE.md, CONTEXT.md, screenshots/
 What: `zyme-archive-keyring` 0.2.0 holds the public half of the author's release signing key, so an ISO built from now on has Zyme's apt source enabled and an install from it can take Zyme's packages through `zyme-update`. Closes #49.
 Where: fix/566-archive-key
 Choices:
-- The key's name is the project's alone, "Zyme OS archive signing key", with no address: a key's name ships in every ISO.
+- The key's name is the project's alone, "ZymeOS archive signing key", with no address: a key's name ships in every ISO.
 - No expiry: apt refuses an expired key, and `core/distro.md` already has the rotation for replacing one on purpose.
 - The placeholder path stays in `zbuild`; it costs nothing and covers a tree whose key is taken out.
 - Until Pages serves the first release, the enabled source answers 404 and `zyme-update check` fails on it; the checklist now says to publish as soon as the repository is public.
@@ -571,18 +582,18 @@ Where: closed-no-action
 Choices: none
 Files: none
 
-## [501] #882 — Branding: os-release and /etc/issue name the system Zyme OS, not Debian (6 December 2026)
-What: New `zyme-branding` 0.1.0 (a dependency of `zyme-desktop` 0.23.0) ships Zyme's `/usr/lib/os-release`, `/etc/issue` and `/etc/issue.net`, Debian's diverted beside them, so fastfetch ("OS: Zyme OS x86_64"), `lsb_release` and the consoles say Zyme OS. GRUB keeps Debian's name.
+## [501] #882 — Branding: os-release and /etc/issue name the system ZymeOS, not Debian (6 December 2026)
+What: New `zyme-branding` 0.1.0 (a dependency of `zyme-desktop` 0.23.0) ships Zyme's `/usr/lib/os-release`, `/etc/issue` and `/etc/issue.net`, Debian's diverted beside them, so fastfetch ("OS: ZymeOS x86_64"), `lsb_release` and the consoles say ZymeOS. GRUB keeps Debian's name.
 Where: fix/501-os-release
 Choices:
 - A package of its own rather than inside `zyme-splash`, whose name would mislead.
 - `ID=zyme` with `ID_LIKE=debian`, Debian's `VERSION_ID` and `VERSION_CODENAME=trixie` kept: nothing Zyme ships reads `ID`, live-build reads only `VERSION_ID`, the installer has its own branding. No URLs until the repository is public.
 - Divert by copying to `<file>.debian` then `dpkg-divert --no-rename` (dpkg warns that renaming an essential package's file leaves it missing for a moment); plain files, not conffiles, since `/etc/issue` is `base-files`' conffile and a diverted one made dpkg stop to ask.
 - The postinst relinks `/etc/os-release` where it's a plain file: live-build copies Debian's there while building, which would have hidden ours on the ISO and every install from it.
-- `/etc/default/grub.d/zyme-distributor.cfg` pins `GRUB_DISTRIBUTOR=Debian`: Debian's default takes it from os-release's `NAME`, and it names `EFI/debian`, where the signed shim and GRUB live; in the container it would otherwise have become "Zyme OS".
+- `/etc/default/grub.d/zyme-distributor.cfg` pins `GRUB_DISTRIBUTOR=Debian`: Debian's default takes it from os-release's `NAME`, and it names `EFI/debian`, where the signed shim and GRUB live; in the container it would otherwise have become "ZymeOS".
 Files: `build/meta/zyme-branding/{DEBIAN/{control,conffiles,preinst,postinst,postrm},usr/lib/os-release,etc/issue,etc/issue.net,etc/default/grub.d/zyme-distributor.cfg}`, `build/meta/zyme-desktop/DEBIAN/control`, `core/distro.md`, `components.md`
 
-## [492] #880 — Boot splash: the Zyme OS start-up animation in Plymouth (6 December 2026)
+## [492] #880 — Boot splash: the ZymeOS start-up animation in Plymouth (6 December 2026)
 What: New `zyme-splash` 0.1.0 (a dependency of `zyme-desktop` 0.22.0) plays the author's start-up animation as the Plymouth boot splash, on the live ISO and installed systems: the mark wobbles in, "ZymeOS" fades in, and the logo holds, centred at a seventh of the screen's width on `#1a1a1a`, until Wayfire draws.
 Where: feature/492-boot-splash
 Choices:
@@ -593,8 +604,8 @@ Choices:
 - Rendered at 60 frames a second (`global.fps` in `zyme.script`): 2.8 s to the finished logo. Plymouth refreshes at 50 Hz, so a frame in six is skipped rather than slowing it down. It doesn't follow Settings' logo size or a light ground yet.
 Files: `build/gen-splash`, `build/meta/zyme-splash/{DEBIAN/{control,conffiles,postinst,postrm},etc/default/grub.d/zyme-splash.cfg,usr/lib/systemd/system/plymouth-quit.service.d/zyme-splash.conf,usr/share/plymouth/themes/zyme/}`, `build/meta/zyme-desktop/DEBIAN/control`, `build/live/auto/config`, `core/distro.md`, `components.md`
 
-## [491] #869 — Fastfetch: the Zyme OS mark as its logo, in zyme-tools (6 December 2026)
-What: `zyme-tools` 0.2.0 depends on `fastfetch` and ships the Zyme OS mark as a 36 × 17 half-block logo (`/usr/share/zyme/fastfetch/logo.txt`) with a system config pointing fastfetch at it (`/etc/xdg/fastfetch/config.jsonc`). Run on demand; the person's own config still wins.
+## [491] #869 — Fastfetch: the ZymeOS mark as its logo, in zyme-tools (6 December 2026)
+What: `zyme-tools` 0.2.0 depends on `fastfetch` and ships the ZymeOS mark as a 36 × 17 half-block logo (`/usr/share/zyme/fastfetch/logo.txt`) with a system config pointing fastfetch at it (`/etc/xdg/fastfetch/config.jsonc`). Run on demand; the person's own config still wins.
 Where: fix/491-fastfetch-logo
 Choices:
 - The mark alone, not the wordmark: "ZymeOS" in the serif would need about 90 columns to read, wider than the summary beside it, and the title line already names the machine.
@@ -739,7 +750,7 @@ The limits hold: `What` at most 2 lines, `Choices` at most 5 bullets, no Verifie
 
 ## [477] #867 — The desktop's icons Plain in both looks, the Files launcher a plain folder, and the installer's icon (4 December 2026)
 
-**What:** The desktop's folder, Trash and Trash full are the Plain set's, drawn the same in both looks; the Files launcher is the plain folder (no `Fi`, no Pebble mark). Install Zyme OS gets an icon, an arrow into a drive, in place of `In`.
+**What:** The desktop's folder, Trash and Trash full are the Plain set's, drawn the same in both looks; the Files launcher is the plain folder (no `Fi`, no Pebble mark). Install ZymeOS gets an icon, an arrow into a drive, in place of `In`.
 
 **Where:** `feature/desktop-icons`.
 
@@ -850,7 +861,7 @@ This branch is based on `land/wave6`, so the diff also shows that landing branch
 
 ## [464] #816 — Settings: an Updates page, Check for updates and Update now (1 December 2026)
 
-**What:** Settings gains an Updates page (Linux): the installed Zyme OS version, Check for updates, and the list of what will change with Update now, running `zyme-update check|apply --json` through its sudoers rule on a worker thread, progress line by line, failures in plain words, a restart offered after the kernel, session or shell changed. Hello's last welcome step gains one line pointing to it.
+**What:** Settings gains an Updates page (Linux): the installed ZymeOS version, Check for updates, and the list of what will change with Update now, running `zyme-update check|apply --json` through its sudoers rule on a worker thread, progress line by line, failures in plain words, a restart offered after the kernel, session or shell changed. Hello's last welcome step gains one line pointing to it.
 
 **Where:** `feature/464-settings-updates`, via this PR.
 
@@ -895,7 +906,7 @@ This branch is based on `land/wave6`, so the diff also shows that landing branch
 
 ## [463] #815 — Updates: zyme-update, one command that checks and upgrades everything (30 November 2026)
 
-**What:** A new root tool, `zyme-update` (`/usr/sbin`, in `zyme-desktop`): `check` refreshes the lists and lists each change with its versions and download (exit 0 / 10), `apply` runs `apt-get full-upgrade` asking nothing and keeping changed conffiles, `--json` for a window. A sudoers drop-in lets `%sudo` run exactly its four command lines without a password; a Docs page, "Updating Zyme OS".
+**What:** A new root tool, `zyme-update` (`/usr/sbin`, in `zyme-desktop`): `check` refreshes the lists and lists each change with its versions and download (exit 0 / 10), `apply` runs `apt-get full-upgrade` asking nothing and keeping changed conffiles, `--json` for a window. A sudoers drop-in lets `%sudo` run exactly its four command lines without a password; a Docs page, "Updating ZymeOS".
 
 **Where:** `feature/463-zyme-update`, via this PR.
 
@@ -3200,7 +3211,7 @@ Choices:
 - Ids: `<group>/<entry>`, `<group>` alone = `<group>/index`, parts `[a-z0-9_-]`, `.md` dropped; links in pages are ids (`[Files](files)`), web links go nowhere. Found in `$XDG_DATA_HOME` then `$XDG_DATA_DIRS` `zyme/docs`, and in debug builds first in `crates/*/docs` and `build/meta/*/usr/share/zyme/docs`.
 - Source layout: a crate's pages in `docs/<group>/`, installed by one cargo-deb asset line per group (`["docs/z/*", "usr/share/zyme/docs/z/", "644"]`); `build/meta` packages at their installed path (terminal 0.1.3, installer 0.1.1 bumped for the new file).
 - One window per call: under Wayland a Docs window already open can't bring itself forward, so handing it the entry could look like nothing happened; no IPC. Search is a title/id filter on the list, `Ctrl + F`.
-- Pages for Hello (in the start menu), Terminal and Install Zyme OS too. `zyme-app` 0.28.0 → 0.29.0.
+- Pages for Hello (in the start menu), Terminal and Install ZymeOS too. `zyme-app` 0.28.0 → 0.29.0.
 Files: crates/zyme-docs/, crates/zyme-app/src/{docs,lib}.rs, crates/*/docs/, crates/*/Cargo.toml (assets), build/meta/{zyme-desktop,zyme-terminal,zyme-installer}/, apps/docs.md, components.md, CONTEXT.md
 
 ## [262] #443 — Write replaces mousepad in the image (2026-11-17)
@@ -3699,7 +3710,7 @@ Choices:
 Files: crates/zyme-session/wayfire.ini, crates/zyme-settings/src/{keys.rs,keys_page.rs,tests.rs}, crates/zyme-{session,settings}/Cargo.toml, Cargo.lock, core/shell.md, core/distro.md, apps/settings.md, components.md
 
 ## [217] #364 — Desktop: a plain colour with the centred logo as the default background, the logo on or off (2026-11-10)
-What: the shell's default background is the theme's ground with Zyme OS's logo centred; `wallpaper.png` and the page's Zyme button are gone. Settings ▸ Background gains a LOGO On/Off switch (`"logo"` in the `background` area, absent reads as on) that shows or hides the logo over a colour or a picture. Closes #364.
+What: the shell's default background is the theme's ground with ZymeOS's logo centred; `wallpaper.png` and the page's Zyme button are gone. Settings ▸ Background gains a LOGO On/Off switch (`"logo"` in the `background` area, absent reads as on) that shows or hides the logo over a colour or a picture. Closes #364.
 Where: fix/217-desktop-logo-background
 Choices:
 - Asset `crates/zyme-shell/ui/assets/desktop-logo.png`, 2000 × 550 RGBA at full size: every pixel the logo's grey `#e0e0e0`, alpha its lightness scaled so that grey is opaque (`min(255, L·255/224)`), made with Pillow from the untracked original, which is untouched.
@@ -4008,7 +4019,7 @@ Choices:
 Files: crates/zyme-canvas/src/{canvas.rs,piece.rs,canvas/tests.rs}, crates/zyme-z/src/{main.rs,tests.rs}, crates/zyme-{canvas,z}/Cargo.toml, apps/z.md, core/canvas.md, components.md
 
 ## [171] #292 — Install to disk: Calamares on the live ISO, fixed user with autologin, optional LUKS, Secure Boot (2026-11-08)
-What: the live ISO gets "Install Zyme OS" in the start menu: Calamares (new `zyme-installer` config package, live only) copies the live squashfs to a disk with Erase disk or Manual, an optional LUKS root and shim + signed GRUB, then creates `user` with tty1 autologin and removes itself and the live packages.
+What: the live ISO gets "Install ZymeOS" in the start menu: Calamares (new `zyme-installer` config package, live only) copies the live squashfs to a disk with Erase disk or Manual, an optional LUKS root and shim + signed GRUB, then creates `user` with tty1 autologin and removes itself and the live packages.
 Where: feature/171-calamares-installer
 Choices:
 - Root via `sudo env QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=<full socket path> calamares -c /usr/share/zyme-installer`: no polkit agent in the session for pkexec, and the live user's sudo is passwordless. `-c` keeps Zyme's settings, module configs and branding one set apart from Debian's `/etc/calamares`; `calamares-settings-debian` is still installed for its `dpkg-unsafe-io` jobs.

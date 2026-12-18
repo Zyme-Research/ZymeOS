@@ -52,7 +52,7 @@ recorded in the folder's .zyme-library.json, for Files' lineage.
   --threads <n>      threads for one picture (default half the cores, 1 to 8)
 
 It runs on ONNX Runtime, its library from ORT_DYLIB_PATH or the system's
-(zyme-onnxruntime on Zyme OS); where that can't be loaded it says so and
+(zyme-onnxruntime on ZymeOS); where that can't be loaded it says so and
 exits 1.";
 
 /// The command line as asked: `None` for `--help`.

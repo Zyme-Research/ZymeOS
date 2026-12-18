@@ -1,4 +1,4 @@
-# Zyme OS's Calamares branding: Zyme's name and logo, the dark ground of the
+# ZymeOS's Calamares branding: Zyme's name and logo, the dark ground of the
 # Zyme title bar (#1a1a1a) with its ink, and one plain slide while it installs.
 ---
 componentName: zyme
@@ -10,12 +10,12 @@ windowPlacement: center
 sidebar: widget
 navigation: widget
 strings:
-    productName:         Zyme OS
-    shortProductName:    Zyme OS
+    productName:         ZymeOS
+    shortProductName:    ZymeOS
     version:             ""
     shortVersion:        ""
-    versionedName:       Zyme OS
-    shortVersionedName:  Zyme OS
+    versionedName:       ZymeOS
+    shortVersionedName:  ZymeOS
     # GRUB's menu and GRUB_DISTRIBUTOR: Debian's, so the GRUB packages keep
     # EFI/debian up to date (modules/bootloader.conf).
     bootloaderEntryName: Debian

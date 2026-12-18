@@ -1,7 +1,7 @@
 [package]
 name = "zyme-nodes"
 version = "0.12.0"
-description = "Zyme OS nodes: every app's input and output folders, drawn and rewired as a node graph"
+description = "ZymeOS nodes: every app's input and output folders, drawn and rewired as a node graph"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

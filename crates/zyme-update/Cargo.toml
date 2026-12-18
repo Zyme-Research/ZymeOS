@@ -1,7 +1,7 @@
 [package]
 name = "zyme-update"
 version = "0.1.0"
-description = "Updates Zyme OS, Zyme's packages and Debian's together, only when asked: check, then apply"
+description = "Updates ZymeOS, Zyme's packages and Debian's together, only when asked: check, then apply"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

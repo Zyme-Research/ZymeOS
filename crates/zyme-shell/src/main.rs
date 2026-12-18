@@ -1,4 +1,4 @@
-//! Zyme OS desktop shell: desktop, top bar, taskbar and start menu.
+//! ZymeOS desktop shell: desktop, top bar, taskbar and start menu.
 //!
 //! The UI lives in `ui/*.slint`; this file feeds it data and handles what it
 //! asks for. It draws in one of two shapes:

@@ -1011,7 +1011,7 @@ export component App inherits AppWindow {
     // Opens Zyme's file browser on ~/Zyme to choose a picture.
     callback background-choose();
     callback background-recent(index: int);
-    // Zyme OS's logo, centred over the background, on or off.
+    // ZymeOS's logo, centred over the background, on or off.
     callback background-logo-set(on: bool);
     // Its size: "small", "medium" or "large" ([221]).
     in property <string> background-logo-size: "medium";
@@ -1139,7 +1139,7 @@ export component App inherits AppWindow {
     callback keys-placement(name: string);
     callback keys-mode(name: string);
 
-    // Updates ([464]): the installed Zyme OS; the line saying where things
+    // Updates ([464]): the installed ZymeOS; the line saying where things
     // stand; why the last run failed, in words and in apt's own lines; the
     // changes a check found; while updating, the progress and apt's latest
     // lines; what needs a restart ("" for nothing) and whether Restart was
@@ -2382,7 +2382,7 @@ export component App inherits AppWindow {
                 Rectangle { height: 8px; }
 
                 ControlRow {
-                    label: "ZYME OS";
+                    label: "ZYMEOS";
                     Text {
                         text: root.updates-version;
                         font-family: Theme.mono;
@@ -2612,7 +2612,7 @@ export component App inherits AppWindow {
                 Label { text: "UPDATING"; height: 22px; }
                 Rectangle { height: Theme.hairline; background: Theme.edge; }
                 Text {
-                    text: "Zyme OS is being updated. Closing Settings now would stop the update half way, so it stays open until the update is over.";
+                    text: "ZymeOS is being updated. Closing Settings now would stop the update half way, so it stays open until the update is over.";
                     wrap: word-wrap;
                     font-size: Theme.text-sm;
                     color: Theme.ink;

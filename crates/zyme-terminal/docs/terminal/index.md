@@ -8,7 +8,7 @@ Open **Terminal** from the start menu, press `Super + T`, or run `zyme-terminal`
 
 ## Command-line tools
 
-Zyme OS comes with a set of command-line tools:
+ZymeOS comes with a set of command-line tools:
 
 - **Making images:** `ffmpeg`, ImageMagick (`magick`), `exiftool`, `pngquant` and libvips' tools (`vips`).
 - **A nicer terminal:** `z` jumps to a folder by a word of its name, `btop` shows what is running, `fzf` finds things, `rg` searches text in files, `fd` finds files, `bat` shows a file with colour, and `jq` reads JSON.

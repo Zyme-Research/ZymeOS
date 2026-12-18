@@ -6,7 +6,7 @@ A picture takes about ten seconds on a recent laptop, longer on an older one. A 
 
 ## The first time
 
-Zyme Lite needs its models, which aren't part of Zyme OS. The first time it opens it asks to download them: seven files, about 4.1 GB, into `~/.local/share/zyme/lite/models`. It needs the network this once. Every file is checked against the one pinned before it is used, and a download stopped or cut off is taken up again where it stopped.
+Zyme Lite needs its models, which aren't part of ZymeOS. The first time it opens it asks to download them: seven files, about 4.1 GB, into `~/.local/share/zyme/lite/models`. It needs the network this once. Every file is checked against the one pinned before it is used, and a download stopped or cut off is taken up again where it stopped.
 
 The models come under their own licences: SD 1.5's CreativeML Open RAIL-M, the LCM LoRA's CreativeML Open RAIL++-M and TAESD's MIT. The prompt has a button for each, to read it before you download.
 
@@ -14,7 +14,7 @@ If the files are already there (fetched earlier with `zyme-lite --fetch`, or cop
 
 If the release that holds the files can't be reached, Zyme Lite says so: try again later.
 
-Zyme Lite runs its models on ONNX Runtime, which Zyme OS ships as the `zyme-onnxruntime` package. If that is missing, Zyme Lite says it can't run here and why, and Start stays off until it is installed.
+Zyme Lite runs its models on ONNX Runtime, which ZymeOS ships as the `zyme-onnxruntime` package. If that is missing, Zyme Lite says it can't run here and why, and Start stays off until it is installed.
 
 ## Using it
 

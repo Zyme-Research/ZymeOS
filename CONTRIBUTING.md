@@ -1,6 +1,6 @@
 # Contributing
 
-Zyme OS is built by one author working with coding agents. That shapes how contributions are handled, so it's worth a minute.
+ZymeOS is built by one author working with coding agents. That shapes how contributions are handled, so it's worth a minute.
 
 ## What's welcome before 1.0
 

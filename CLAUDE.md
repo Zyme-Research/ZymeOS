@@ -1,4 +1,4 @@
-# Zyme OS
+# ZymeOS
 
 An opinionated Debian-derived Linux distribution for making images. A "contained world" app for macOS and Windows is planned (`CONTEXT.md` §4.6) and not built yet.
 
