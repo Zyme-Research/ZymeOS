@@ -463,6 +463,9 @@ case "${1:-}" in
     fi
     cp "$KEYRING" "$APT/zyme-archive-keyring.gpg"
     touch "$PAGES/.nojekyll"
+    # The custom domain lives in this file on the Pages branch; publish remakes
+    # everything but .git, so without it a release would drop the domain.
+    echo "apt.zymeresearch.com" >"$PAGES/CNAME"
     echo "published ${#debs[@]} packages to ${PAGES#"$REPO"/}, signed and verified against the shipped key."
     echo "Next, by hand: commit dist/pages to the Pages branch and push it (core/distro.md)."
     ;;

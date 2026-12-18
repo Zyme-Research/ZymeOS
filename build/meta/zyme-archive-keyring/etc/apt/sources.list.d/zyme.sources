@@ -3,7 +3,7 @@
 # (core/distro.md, "The release repository"). The URI is the one constant
 # naming where it lives.
 Types: deb
-URIs: https://stewratt.github.io/ZymeOS/apt
+URIs: https://apt.zymeresearch.com/apt
 Suites: release
 Components: main
 Architectures: amd64
