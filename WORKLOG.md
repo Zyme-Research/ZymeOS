@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [572] #60 — The release repository at apt.zymeresearch.com (2026-12-18)
+What: The Pages site serves on the custom domain `apt.zymeresearch.com` with HTTPS enforced, so the release repository is at `https://apt.zymeresearch.com/apt`; the old `stewratt.github.io/ZymeOS/apt` address redirects there. `zyme-archive-keyring` 0.2.1 names the new address, and `zbuild publish` writes the `CNAME` file. Closes #60.
+Where: fix/572-apt-domain
+Choices:
+- `zyme-archive-keyring` goes to 0.2.1, a patch bump: only the source's address changes, not the key.
+- The domain was set through the Pages API, so GitHub committed the `CNAME` file to the `pages` branch itself; nothing was pushed there by hand.
+- `zbuild publish` writes `CNAME` next to `.nojekyll`, with a comment on why it must be there.
+- `zyme-settings` and `zyme-update` test fixtures that quote the old address in sample apt output are left as they are: they test parsing, not the address.
+- The old address is not named anywhere as current; `core/distro.md` records it as the first one, redirecting.
+Files: build/meta/zyme-archive-keyring/etc/apt/sources.list.d/zyme.sources, build/meta/zyme-archive-keyring/DEBIAN/control, build/zbuild, core/distro.md, components.md
+
 ## [570] #58 — The name is one word: ZymeOS (2026-12-18)
 What: Every "Zyme OS" in the repository is now "ZymeOS" (247 in 118 files: records, docs, UI text, package metadata, `os-release`, the installer's branding), and "ZYME OS" is "ZYMEOS". The README opens with one shorter sentence: ZymeOS's whole purpose is reconfiguring images. Closes #58.
 Where: fix/570-zymeos-one-word
