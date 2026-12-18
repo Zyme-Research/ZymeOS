@@ -17,7 +17,7 @@ The queue lives in GitHub issues (`CONTEXT.md` §10 "Issues"). Each carries a sc
 
 CI runs two workflows on every PR.
 
-**`check`** runs the Rust checks. Run the same lines before you push:
+**`check`** runs the Rust checks. A PR that changes only records and pictures (Markdown at the root, `apps/`, `core/`, `archive/`, `screenshots/`, `vm/`) skips them and passes in seconds. Run the same lines before you push:
 
 ```sh
 build/zbuild check          # cargo fmt, clippy, tests, cargo deny
