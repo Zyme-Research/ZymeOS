@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [568] #53 — CI: a pull request that changes only text and pictures skips the Rust jobs (2026-12-17)
+What: `check.yml` gains a first job that lists the PR's changed files; when all are records or pictures, `fmt, clippy, test` and `cargo deny` are skipped and report as passed. Closes #53.
+Where: fix/568-ci-text-only
+Choices:
+- A list of what is safe (root Markdown and pictures, `apps/`, `core/`, `archive/`, `screenshots/`, `vm/`, `LICENSE`), not a list of what is code: a path nobody thought of runs everything.
+- Markdown under `crates/` is left off: `zyme-docs` tests the apps' pages. The one test that reads outside its crate reads `crates/` and `build/meta` only.
+- The jobs are skipped by a job-level `if`, which branch protection counts as passed; they run when the first job fails or says nothing, so a broken list fails toward the full check.
+- The file list comes from the pulls API, so the first job needs no checkout; a renamed file counts under both names.
+- `guard` is untouched and still runs on every PR.
+Files: .github/workflows/check.yml, core/distro.md, CONTRIBUTING.md
+
 ## [567] #51 — README: don't say the macOS and Windows app ships, and a fuller leading screenshot (2026-12-17)
 What: The README no longer says Zyme OS ships as a "contained world" app on macOS and Windows, which isn't built. `CLAUDE.md` and `CONTEXT.md` §1 say it is planned. The leading screenshot is the author's own, of the desktop with Orb, Files, Z and Terminal open. Closes #51.
 Where: fix/567-contained-world-not-yet

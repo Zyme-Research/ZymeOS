@@ -8,6 +8,13 @@
 # master so the Rust and apt caches live in master's scope, the one every PR
 # can restore from (a PR's own caches are visible to that PR only).
 #
+# Text only ([568]): a PR whose changed files are all records and pictures
+# (the list in the `changes` job) skips the two jobs below. A skipped job
+# reports success to branch protection under its own name, which a
+# workflow-level `paths-ignore` would not: the required checks would never
+# report and the PR could never merge. Anything the list doesn't name, a run
+# that isn't a PR, and a `changes` job that fails all run everything.
+#
 # The runner is a per-job choice (decisions-log, 2026-10-28): moving a job to
 # another runner (Blacksmith, say) changes only its `runs-on`.
 
@@ -26,14 +33,48 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
 
 jobs:
+  # Says whether the PR changes anything the checks below look at. The list
+  # is what no build or test reads: the records at the root, the piece files,
+  # the archive, the README's pictures and vm/ (scripts CI never runs).
+  # Markdown under crates/ is not on it: an app's Docs pages are tested.
+  changes:
+    name: changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.list.outputs.code }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          TEXT: '^((apps|core|archive|screenshots|vm)/.*|[^/]+\.(md|png)|LICENSE)$'
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A renamed file counts under both names.
+            files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)')"
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qvE "$TEXT" <<<"$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   rust:
     name: fmt, clippy, test
+    needs: changes
+    # Runs unless `changes` said, in so many words, that nothing here is
+    # touched: if that job failed, its output is empty and this still runs.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     # 90 since 29 November 2026: a cold build (a PR into a branch other than
     # master restores no cache) is about 48 minutes before a test runs, and
@@ -96,6 +137,8 @@ jobs:
   # daily by advisories.yml and filed as an issue instead of failing PRs.
   deny:
     name: cargo deny
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
