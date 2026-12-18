@@ -1,10 +1,8 @@
 # Zyme OS
 
-Zyme OS is an opinionated Linux distribution, derived from Debian, whose whole purpose is making images. It is a dedicated machine, the kind you cobble together from old hardware and keep in the studio next to the scanner, not a general-purpose computer with art software installed. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine it. It also ships as a "contained world", a single macOS and Windows app that shows its own faux operating system.
+Zyme OS is an opinionated Linux distribution, derived from Debian, whose whole purpose is making images. It is a dedicated machine, the kind you cobble together from old hardware and keep in the studio next to the scanner, not a general-purpose computer with art software installed. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine it.
 
-![The Zyme OS desktop in the Tight bevel look: the workspaces and the clock on the top bar, Files and Trash on the desktop, the logo in the middle and the taskbar below](screenshots/desktop.png)
-
-![Brushes open on the desktop, with a soft round brush in its preview](screenshots/brushes.png)
+![The Zyme OS desktop with four apps open: Orb showing a wall of pictures, Files listing a folder of them, Z with a layered picture, and Terminal](screenshots/desktop.png)
 
 The apps are Rust and Slint, one crate per app under `crates/`, all sharing the `zyme-app` runtime. The project is built by one author with agents, and it is early: expect rough edges and a lot of change before 1.0.
 

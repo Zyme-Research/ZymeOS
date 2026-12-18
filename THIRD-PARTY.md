@@ -18,7 +18,7 @@ These are the author's own work and are covered by the GPL like the code:
   installer's `branding/zyme/` and the Plymouth splash frames in
   `build/meta/zyme-splash/`), with the logo's source picture at the
   repository's root, `zymeOS_logo_only.png`;
-- the README's screenshots (`screenshots/`), taken from a running Zyme OS;
+- the README's screenshot (`screenshots/`), taken from a running Zyme OS;
 - the brush stamps under `crates/zyme-brushes/brushes/`;
 - the test sheets (`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
   `crates/zyme-gallery/testdata/`);

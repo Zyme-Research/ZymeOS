@@ -12,6 +12,15 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [567] #51 — README: don't say the macOS and Windows app ships, and a fuller leading screenshot (2026-12-17)
+What: The README no longer says Zyme OS ships as a "contained world" app on macOS and Windows, which isn't built. `CLAUDE.md` and `CONTEXT.md` §1 say it is planned. The leading screenshot is the author's own, of the desktop with Orb, Files, Z and Terminal open. Closes #51.
+Where: fix/567-contained-world-not-yet
+Choices:
+- The README drops the sentence outright, on the author's word; the two working records keep the plan and say it isn't built, since `CONTEXT.md` §4.6 still has it as [decided].
+- §4.6, the piece files' `platforms:` lines and the code's portability comments are left: they describe the design, not what ships.
+- The new picture replaces `screenshots/desktop.png` under the same name, its text chunks dropped as [562] did; the Brushes picture is dropped, on the author's word.
+Files: README.md, CLAUDE.md, CONTEXT.md, screenshots/
+
 ## [566] #49 — Archive keyring: the release signing key replaces the placeholder (2026-12-17)
 What: `zyme-archive-keyring` 0.2.0 holds the public half of the author's release signing key, so an ISO built from now on has Zyme's apt source enabled and an install from it can take Zyme's packages through `zyme-update`. Closes #49.
 Where: fix/566-archive-key

@@ -1,6 +1,6 @@
 # Zyme OS
 
-An opinionated Debian-derived Linux distribution for making images, which also ships as a "contained world" app on macOS and Windows.
+An opinionated Debian-derived Linux distribution for making images. A "contained world" app for macOS and Windows is planned (`CONTEXT.md` §4.6) and not built yet.
 
 This page is the contract for a session working an issue. Read it, then read only what's below.
 
