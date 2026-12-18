@@ -19,6 +19,7 @@ Choices:
 - Records are changed too, old WORKLOG entries and `decisions-log.md` included, so a search for the name finds one spelling.
 - Identifiers are left alone: `zyme-os-DATE-ARCH.iso`, the release tag `zyme-os-20261217`, and lowercase `zymeOS` paths.
 - The archive signing key's name stays "Zyme OS archive signing key": changing it means a new key.
+- The apt repository's `Origin` and `Label` stay "Zyme OS" too: apt refuses a repository whose Origin or Label changed, so installed machines' update checks would fail.
 - No version bumps: installed machines keep the old spelling (in `os-release`, Settings' Updates page, the welcome line) until each package's next bump; a new ISO has the new one.
 Files: README.md, build/meta/zyme-branding/usr/lib/os-release, build/meta/zyme-installer/…/branding.desc, crates/zyme-settings/src/update_page.rs, crates/zyme-settings/ui/app.slint
 

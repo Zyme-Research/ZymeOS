@@ -433,8 +433,12 @@ case "${1:-}" in
       gzip -9nkf "$index"
     ' bash "$SUITE" "${versions[@]}"
     {
-      echo "Origin: ZymeOS"
-      echo "Label: ZymeOS"
+      # Origin and Label stay as first published (17 December 2026), two
+      # words: apt-get update refuses a repository whose Origin or Label
+      # changed until someone accepts it by hand, so every installed
+      # machine's update check would fail.
+      echo "Origin: Zyme OS"
+      echo "Label: Zyme OS"
       echo "Suite: $SUITE"
       echo "Codename: $SUITE"
       echo "Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S UTC')"
