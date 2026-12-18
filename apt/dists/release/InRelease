@@ -1,0 +1,22 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: Zyme OS
+Label: Zyme OS
+Suite: release
+Codename: release
+Date: Fri, 18 Dec 2026 04:05:27 UTC
+Architectures: amd64
+Components: main
+Description: Zyme OS releases
+SHA256:
+ c09cfa6fc8736e2cdcee0cad87260c892c1b790c7dabd020142ebcee99d92af8 31783 main/binary-amd64/Packages
+ 0812b0088d9af643e792b2134a08e0e0d3a5ff1aa699d22534a3ff4f877855fd 10878 main/binary-amd64/Packages.gz
+
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQQp51a3VzLgdo3btTnQMqANv5GPRgUCaySxDAAKCRDQMqANv5GP
+RpfrAQDqnXu3PEaP3dBipKVMrBVo+q6qzPEy47SqR973z8DEUwEAyKjizBnRcDbo
+fpcVKfo+XUeg8mlLrWe0Ce0VSR9ocgs=
+=0ajP
+-----END PGP SIGNATURE-----

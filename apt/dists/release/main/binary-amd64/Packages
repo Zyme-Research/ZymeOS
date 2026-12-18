@@ -1,0 +1,683 @@
+Package: zyme-archive-keyring
+Version: 0.2.0
+Architecture: all
+Maintainer: stewrat
+Filename: pool/main/zyme-archive-keyring_0.2.0_all.deb
+Size: 2012
+MD5sum: d36643f6a1c57481661ad21bd67b7a91
+SHA1: 324979f8acb444fd09e58324cf38f93abba436a3
+SHA256: 7fd3a5a52fee602c4c3725d69cd9f98339cdba1666ed49eabf1c37d72eda64bb
+Section: misc
+Priority: optional
+Description: Zyme OS archive key and apt source
+ The public key Zyme OS's release repository is signed with, in
+ /usr/share/keyrings/zyme-archive-keyring.gpg, and the apt source that
+ trusts it alone (/etc/apt/sources.list.d/zyme.sources). A package of its
+ own, so the key can be rotated by an upgrade.
+
+Package: zyme-branding
+Version: 0.1.0
+Architecture: all
+Maintainer: stewrat
+Filename: pool/main/zyme-branding_0.1.0_all.deb
+Size: 2692
+MD5sum: 8cbc297fd2215c498f76b5a1da9fcce9
+SHA1: 2e63df06fd0c24ef125c5da53989812a69cc0737
+SHA256: 9d69f744fbcac29a3bdb38c6cfdfd5fab78285798d9394b148c4e0fd22c08b59
+Section: misc
+Priority: optional
+Description: Zyme OS's name for the system
+ os-release, /etc/issue and /etc/issue.net say Zyme OS, not Debian, so
+ fastfetch, hostnamectl and the consoles name the system Zyme OS. Debian's
+ files are diverted, not overwritten, and come back when this is removed.
+ os-release keeps ID_LIKE=debian and the trixie codename, and GRUB keeps
+ Debian's name, so the EFI folder Secure Boot and the GRUB packages expect
+ doesn't move.
+
+Package: zyme-brushes
+Version: 0.11.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 30614
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Conflicts: zyme-brush-designer
+Replaces: zyme-brush-designer
+Filename: pool/main/zyme-brushes_0.11.0-1_amd64.deb
+Size: 9779056
+MD5sum: 1efe6032e4271956a8c4424f67f9622a
+SHA1: 0cf56498541053b1703e523365ac7d6d4f60a55d
+SHA256: d03dacaa568e09d37443e29e2a0177db343c6cee3c11642800c129b3c36b3069
+Section: graphics
+Priority: optional
+Description: Zyme OS Brushes: builds greyscale brush masks from noise, images and shapes
+
+Package: zyme-deck
+Version: 0.38.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 76212
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Recommends: zyme-upscaler, pipewire-bin
+Filename: pool/main/zyme-deck_0.38.0-1_amd64.deb
+Size: 46346960
+MD5sum: 3b770a49201c8a455d9622c8f6113f5d
+SHA1: c517a4d7d570f066741081ed37fca16d8637d35e
+SHA256: 6eca7157a4d07c00253fcfa7151c77627805d7bf0bf8f0e0dad72f6238b43a8a
+Section: graphics
+Priority: optional
+Description: Deck: card-deck collage, a slim Rust Zyme Draw on zyme-canvas (experiment)
+
+Package: zyme-desktop
+Version: 0.23.0
+Architecture: all
+Maintainer: stewrat
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brushes, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, zyme-splash, zyme-branding, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
+Filename: pool/main/zyme-desktop_0.23.0_all.deb
+Size: 2104
+MD5sum: f5a20a73edff1d549c3dfe832027516b
+SHA1: 89b5fb76297b1f6501b3d80bfb7cd3fc3544f485
+SHA256: 8f3914c567e686ae93d4602f4a89756975d5767a4f7131931b1787966f133789
+Section: metapackages
+Priority: optional
+Description: Zyme OS desktop (metapackage)
+ Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
+ Settings, Terminal (Zyme's own, on alacritty_terminal), Write, Zyme's text
+ editor, Impress,
+ the LAN collage game, Gallery, the walkable 3D gallery in a window of
+ its own (an experiment), and Docs,
+ which reads the documentation each package ships; Print, which places
+ a picture on a sheet and prints it through CUPS; zyme-io, the command
+ that reads and changes each app's folders from the terminal;
+ zyme-update, the one command that updates Zyme's packages and Debian's
+ together, only when asked;
+ Zyme Lite, two pictures blended by a diffusion model on the CPU, again
+ and again until stopped (its models are downloaded at first open, not
+ shipped); Upscaler, which makes pictures 2× or 4× bigger on the CPU
+ with its small model shipped; and
+ zyme-onnxruntime, the ONNX Runtime library the suite's heavier models share;
+ zyme-splash, the start-up animation as the boot splash;
+ zyme-branding, which names the system Zyme OS (os-release, the consoles);
+ systemd-timesyncd, which sets the clock from the network, and printing and
+ scanning: CUPS and SANE with driverless support for modern USB and network
+ printers and scanners (ipp-usb, sane-airscan).
+ The ISO recipe names only this package.
+
+Package: zyme-docs
+Version: 0.2.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 28624
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-docs_0.2.0-1_amd64.deb
+Size: 8847516
+MD5sum: ae263a23951410d7421d46d968dcf706
+SHA1: 049cfecccd3fd9be2429194287738a2d84bc55c8
+SHA256: a28e4a1bd0b7ad6af6dd1eb3a832b477f4655761da8fac092d745467656670b8
+Section: graphics
+Priority: optional
+Description: Docs: the documentation each package ships, read offline
+
+Package: zyme-files
+Version: 0.39.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 36953
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, udisks2
+Filename: pool/main/zyme-files_0.39.0-1_amd64.deb
+Size: 10747840
+MD5sum: a3ff93042b6b970c2aab795c3d74830b
+SHA1: 1c8ad489c1481bb18ac5e2765bd4d9e4b5f4a1d6
+SHA256: 33076cddf714c2bb627a79deaabcc595b35a36abc7396a87adade31da8b7c082
+Section: utils
+Priority: optional
+Description: Zyme OS file browser: browse, open and choose files, in the desktop language
+
+Package: zyme-gallery
+Version: 0.6.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 20313
+Depends: libc6 (>= 2.39), libegl1, libgl1-mesa-dri, libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers
+Filename: pool/main/zyme-gallery_0.6.0-1_amd64.deb
+Size: 6419024
+MD5sum: 7317bc5bda7d2324c2fd863d105de057
+SHA1: 4ae159f8bb62c5dc84533668d02cc486c52fec71
+SHA256: db26d29acd34b100f66b86b1797430816e7bc741e08d940dbe8890f5c0c662e2
+Section: graphics
+Priority: optional
+Description: Zyme OS Gallery: walk a 3D room and hang a folder's pictures on its walls, in a
+ wgpu window of its own (stewratt/zymeGallery's Rust port, an experiment)
+
+Package: zyme-hello
+Version: 0.9.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 26601
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-hello_0.9.0-1_amd64.deb
+Size: 8314256
+MD5sum: ebc400d4e7a6a43b2725e475dcb2b907
+SHA1: 1ecc90dc5ebce6c776cda8fc10709411b1faf7a2
+SHA256: 0f50473844d4ef7c2d5354013ee3e6924d91907dd86514d5abbf1937db099da6
+Section: graphics
+Priority: optional
+Description: Hello: this machine's hardware, and which installed apps may run badly on it
+
+Package: zyme-impress
+Version: 0.11.1-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 33240
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-impress_0.11.1-1_amd64.deb
+Size: 9894952
+MD5sum: 06915f30e78b44125febfc063f98164c
+SHA1: e0af6ddb538bf047f77187b0296f4eee6122c143
+SHA256: 5bf17185f2ec50be041a4471c1591813419b8622072f97bb4a80942764c3f432
+Section: graphics
+Priority: optional
+Description: Zyme OS Impress: the LAN collage game, one host and its joiners, the same 5
+ pictures, theme and clock, then stars
+
+Package: zyme-installer
+Version: 0.1.2
+Architecture: all
+Maintainer: stewrat
+Depends: calamares, calamares-settings-debian, sudo, qt6-wayland
+Filename: pool/main/zyme-installer_0.1.2_all.deb
+Size: 37836
+MD5sum: 94bdc51bb0878f894c87dc1da8c18dbe
+SHA1: 6816e0cbd1e651aa3b5f317dc56ee3f843905f34
+SHA256: 505971d1639b2cd0cb2e486bcdd88dbfb4d2d4718ef50422c4ea0fd81987b7e2
+Section: admin
+Priority: optional
+Description: Zyme OS installer (Calamares, for the live ISO only)
+ Installs the live system to a disk with Calamares: an "Install Zyme OS"
+ start-menu entry, Zyme's Calamares settings (welcome, location, keyboard,
+ partitions with an optional encrypted root, summary, install, finish; no
+ users page) and branding. The installed system gets the fixed user `user`,
+ logged in on tty1 into the Zyme session, and loses this package, Calamares
+ and the live-only packages.
+ The live ISO's package list names it; zyme-desktop doesn't depend on it.
+
+Package: zyme-io
+Version: 0.18.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 599
+Depends: libc6 (>= 2.34)
+Filename: pool/main/zyme-io_0.18.0-1_amd64.deb
+Size: 245216
+MD5sum: ae4a9bc7375c6e6cd9a48bc16daa444f
+SHA1: 299b58b098f4ccb0358b43011853355b18a2a866
+SHA256: 2c46058635a7a3c4444fae64f373ce6a6e0ce9abc18a6b70a261090b44538fe3
+Section: utils
+Priority: optional
+Description: Where Zyme apps take pictures from and save to: the central input/output config
+ and the random draw
+
+Package: zyme-lite
+Version: 0.6.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 33110
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Filename: pool/main/zyme-lite_0.6.0-1_amd64.deb
+Size: 10276356
+MD5sum: df58c4c799b1a818fe79056c2e07000c
+SHA1: 559d0d8553bcd7dae464b40d1137670650bebcb3
+SHA256: 25c4d52b34e3521bcba91273202f2b8ff03b11ef089d79fe8a6a156ed9af7408
+Section: graphics
+Priority: optional
+Description: Zyme OS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the
+ CPU, on ONNX Runtime; a library, a window that blends until stopped, and a
+ headless --run
+
+Package: zyme-look
+Version: 0.2.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 27455
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-look_0.2.0-1_amd64.deb
+Size: 8535936
+MD5sum: 88001f27a9bb8efdf4328f3971692937
+SHA1: 65a30636478679709b7a33a350b37ab073322ccb
+SHA256: a4557a5a98ba324e6cc04303ad6e5720022fc08d1327047c0ae560f1eb6f3344
+Section: graphics
+Priority: optional
+Description: Zyme OS Look: one picture in a window, fullscreen on F, stepping through its
+ folder
+
+Package: zyme-matte
+Version: 0.10.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 30834
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Filename: pool/main/zyme-matte_0.10.0-1_amd64.deb
+Size: 9690832
+MD5sum: 825ac791d41a24f9eb3ef3e7c9d81dc6
+SHA1: 41071535fd3606b3d05821ffc598b9dbc0c12213
+SHA256: 58b8b65475af3c2c8cad2f1945abea943996cfcd8d91b21003585597ce7e6e64
+Section: graphics
+Priority: optional
+Description: Zyme OS Matte: cuts the subject out of pictures on-device, as a library, a
+ window to review and export the cutouts, and a headless --run
+ # zyme-matte
+ .
+ Cuts the subject out of a picture, on the device. A library that Z and
+ Promise call, a window to review cutouts before exporting them, and a
+ headless command line, the auto-cutter end of the photobashing direction
+ ([80], #133). One binary: with no arguments it opens the window
+ (`apps/matte.md`); with `--run` it never starts the window's toolkit.
+ .
+ ```text
+ zyme-matte
+ zyme-matte --run <file|folder|-> [--out <folder> | --library <name>] [--mask]
+ [--no-trim]
+ ```
+ .
+ ## The window
+ .
+ Pictures come in by Open image…, Open folder…, a drop on the window, or
+ Import (a picture at random from Matte's input folder). They're cut one
+ after another on a worker thread and each shows in a grid as it's done, on a
+ checkerboard; a click leaves a cutout out of the export. On the right: Trim,
+ Write the mask, and the mask's edge (the level under which the alpha is
+ dropped; 0 by default, where a cutout is exactly `--run`'s), redrawn live from
+ the kept masks; and where Export
+ writes, Matte's output folder or a cutout library `~/Zyme/cutouts/<name>`.
+ Export writes the kept cutouts through the same code as `--run`
+ (`run::deliver`): the same names, part-files and `derived` records. Settings
+ holds the input and output folders.
+ .
+ ## The command line
+ .
+ `--run -` reads files and folders from stdin, one a line, so Matte takes
+ another command's output:
+ .
+ ```sh
+ find ~/Pictures -name '*.jpg' -newer ~/last-run | zyme-matte --run - --library
+ birds
+ ```
+ .
+ A line that's neither a file nor a folder is reported and counts as a
+ failure. Every picture (PNG, JPEG, WebP, or a `.zyme` piece, flattened) is
+ written as a
+ PNG with alpha, trimmed to its subject, named `<source>-<UTC stamp>.png`
+ (`-2`, `-3`… when the name is taken) into `--out`, or into Matte's output
+ folder in `io.json` (`matte` → `~/Matte`). A folder is walked as
+ an app's input is (subfolders included, hidden files skipped), leaving out
+ anything inside the output folder. `--mask` writes the greyscale mask beside
+ each cut-out as `<source>-<stamp>-mask.png`; `--no-trim` keeps the picture's
+ full size. Every file goes through a hidden part-file renamed in, so a folder
+ watcher (Relay, #84) never sees half a file. Each file written is printed on
+ its own line; messages go to stderr. Exit 0 when every picture was cut out
+ (a picture with no subject found is reported and skipped), 1 if any failed,
+ 2 on a usage error.
+ .
+ The library:
+ .
+ ```rust
+ let matte = zyme_matte::Matte::open(zyme_matte::Model::default(), |line|
+ eprintln!("{line}"))?;
+ let mask = matte.mask(&rgba)?;                 // GrayImage, the picture's own
+ size
+ let cutout = zyme_matte::cut(&rgba, &mask, true); // None if no subject
+ ```
+ .
+ ## The model
+ .
+ **U²-Net, small variant (`u2netp`)**, Xuebin Qin et al., *U²-Net: Going
+ Deeper with Nested U-Structure for Salient Object Detection* (2020).
+ Licence: **Apache-2.0**
+ ([xuebinqin/U-2-Net](https://github.com/xuebinqin/U-2-Net)).
+ The ONNX export is the one [rembg](https://github.com/danielgatis/rembg)
+ (MIT) publishes:
+ .
+ - URL:
+ `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx`
+ - SHA-256: `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`
+ - 4,574,861 bytes; input 1 × 3 × 320 × 320.
+ .
+ Preprocessing follows rembg: the picture is resampled to 320 × 320
+ (CatmullRom), scaled so its brightest channel is 1, and normalised with the
+ ImageNet mean and standard deviation. The first output is stretched to 0–255
+ and resampled back to the picture's size (CatmullRom). Alpha in the input is
+ ignored for the mask and multiplied into the cut-out's.
+ .
+ *Why u2netp:* it's the smallest permissively licensed general-purpose
+ salient-object model with a maintained ONNX export (4.6 MB, about a second
+ on a laptop CPU for one picture). Its edges are soft and it can miss thin
+ parts; ISNet (`isnet-general-use`, Apache-2.0, 176 MB) or BiRefNet (MIT) cut
+ better and are the obvious next models. Adding one is a new `Model` variant
+ (URL, checksum, size, input side, normalisation); the API doesn't change.
+ .
+ ## Weights
+ .
+ Nothing is bundled: the `.deb` holds only the binary and its `.desktop`. The
+ weights download
+ on first use into `<cache>/zyme/matte/u2netp.onnx` (`~/.cache` on Linux,
+ `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows) with a one-line
+ message, through a part-file that's renamed in only once its SHA-256
+ matches. A cached file is checked on every start, and one that doesn't match
+ is downloaded again. With no network and no cached weights, the run fails
+ with a message saying to connect once.
+ .
+ ## Runtime
+ .
+ On the CPU, on [ONNX Runtime](https://onnxruntime.ai) (MIT) alone, through
+ the suite's `zyme-onnx` crate and the [`ort`](https://crates.io/crates/ort)
+ crate with `load-dynamic`: its library is opened at run time from
+ `ORT_DYLIB_PATH`, else `libonnxruntime.so.1`, which `zyme-onnxruntime`
+ installs (the package depends on it), and nothing is fetched at build time,
+ so the workspace builds with no runtime. Where the library can't be loaded,
+ the cutout can't run and says so (`Error::Unavailable`; `--run` exits 1).
+ Until [459] the same binary fell back to
+ [`tract`](https://github.com/sonos/tract),
+ about 2.8× slower at 2400 × 3000 (`apps/matte.md` §7). GPU isn't used.
+ .
+ To measure it: `cargo run --release -p zyme-matte --example bench --
+ <u2netp.onnx> [width] [height] [threads]`.
+ .
+ ## Tests
+ .
+ `cargo test -p zyme-matte` runs offline: the cut and trim at an edge, the
+ names, the folder walk, `--run -`'s stdin, `.zyme` flattening, the download
+ (once, cache reused, offline error, checksum mismatch, damaged cache)
+ against a local server, and the window's review and export with a stand-in
+ mask and no window (`src/review/tests.rs`), and a missing runtime said in
+ words (`src/subject.rs`). The model's own tests need the real weights, the
+ network the first time, and ONNX Runtime's library:
+ .
+ ```sh
+ ORT_DYLIB_PATH=<libonnxruntime.so.1.x> cargo test -p zyme-matte --release --
+ --ignored
+ ```
+
+Package: zyme-nodes
+Version: 0.12.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 28061
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Conflicts: zyme-connections
+Replaces: zyme-connections
+Filename: pool/main/zyme-nodes_0.12.0-1_amd64.deb
+Size: 8658100
+MD5sum: 8720518ce1a7de633ec593fc1e8b3ded
+SHA1: 73e6eb9a6c910e4b06298a2ae41492f9035f511b
+SHA256: 11a3f7376541b3e61416ce11cceccb34819d1a02e4de84bf8445e0cb2984cecb
+Section: graphics
+Priority: optional
+Description: Zyme OS nodes: every app's input and output folders, drawn and rewired as a
+ node graph
+
+Package: zyme-onnxruntime
+Version: 1.31.1
+Architecture: amd64
+Maintainer: stewrat
+Depends: libc6 (>= 2.28), libstdc++6, libgcc-s1
+Filename: pool/main/zyme-onnxruntime_1.31.1_amd64.deb
+Size: 8309256
+MD5sum: c1be1bab727abe5b7acd930bf4c2ca1b
+SHA1: 899ae76fb817ec900fc601f7dc143fffebab86ee
+SHA256: b65bb18569ad24ed333e0e1f47a0c23880bf0ecc21d95d6fe22970ea8e62b726
+Section: libs
+Priority: optional
+Description: ONNX Runtime's CPU library, shared by Zyme's apps
+ Microsoft's ONNX Runtime 1.31.1 (MIT), the CPU build, as Microsoft's own
+ release ships it: libonnxruntime.so.1.31.1 in the system's library path,
+ under its soname libonnxruntime.so.1, so an app opens it with no
+ ORT_DYLIB_PATH. The suite's one copy of the runtime for its heavier models
+ (Zyme Lite first): apps depend on this package and never download the
+ runtime themselves. The licence and third-party notices are in
+ /usr/share/doc/zyme-onnxruntime. No headers and no libonnxruntime.so
+ symlink: it is for running, not for building against.
+
+Package: zyme-orb
+Version: 0.9.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 29066
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-orb_0.9.0-1_amd64.deb
+Size: 8938280
+MD5sum: e888fd8f6f208292e6987ae534353ed9
+SHA1: 28bea475f4326ba65fba1b7f7a38e32721275f28
+SHA256: 905ad2d34103dab26fb894568c4afede68c492746b894df665e41ff0c5a0aedd
+Section: graphics
+Priority: optional
+Description: Zyme OS Orb: a folder's pictures as embossed voronoi cells under a lens, panned
+ without end (an experiment)
+
+Package: zyme-print
+Version: 0.2.1-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 29206
+Depends: cups-client, libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, sane-utils
+Filename: pool/main/zyme-print_0.2.1-1_amd64.deb
+Size: 8896312
+MD5sum: 57616b9661d3b3855972ade5d02a855f
+SHA1: 86d0dcfcedb32a97fbfe7498f850fe71b257eba9
+SHA256: 7eefb5f8d51b9cd2f9aae88d39329cb2a9934f05e18ba3821b16e5e76049a2d3
+Section: graphics
+Priority: optional
+Description: Zyme OS Print: a print centre: choose a printer and a sheet, place and size a
+ picture on it, and print it through CUPS; or scan a page into a PNG through
+ SANE
+
+Package: zyme-promise
+Version: 0.36.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 35798
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Filename: pool/main/zyme-promise_0.36.0-1_amd64.deb
+Size: 10666236
+MD5sum: b20aafc039820f259693fb3f001d662e
+SHA1: 6d5206e1b93ed1e718cb0b8e6bdb9c68ebb7dd55
+SHA256: e06511b9724a57ba1c663620b992eb8f6820d9b351d460431ae4aa444b56a018
+Section: graphics
+Priority: optional
+Description: Zyme OS Promise: Z's destructive companion, a picture in hand over a ground,
+ with no undo
+
+Package: zyme-session
+Version: 0.26.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 1005
+Depends: fonts-inter, grim, libc6 (>= 2.39), ntfs-3g, polkitd, procps, slurp, sudo, udisks2, wayfire, wireplumber, wl-clipboard, zyme-shell
+Filename: pool/main/zyme-session_0.26.0-1_amd64.deb
+Size: 381976
+MD5sum: 0bfbf80c25341fc0f2a2cac177e2133a
+SHA1: c34e8e934c8ff894620af82eafc70a8ee8f87544
+SHA256: 11eff1d87957fff746a0312eef95f1decb2d0bf780832ca2661c170c8ad6be18
+Section: x11
+Priority: optional
+Description: Zyme OS session: Wayfire manages the windows, zyme-shell draws the desktop
+
+Package: zyme-settings
+Version: 0.47.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 36622
+Depends: bluez, libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libspa-0.2-bluetooth, libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, network-manager, polkitd, qt6-wayland, wireplumber, wlr-randr
+Filename: pool/main/zyme-settings_0.47.0-1_amd64.deb
+Size: 10723536
+MD5sum: 6fcf1e7278501bded5407c03ab8a22c2
+SHA1: bea1d463194eaf80c7727acc50b1c4e2205fcd44
+SHA256: d09ab268b66e36101573f35baf5123a1cf3df795d11a1edf9624b3f5a58c6ad6
+Section: utils
+Priority: optional
+Description: Zyme OS settings: the session's settings.json, the Wayfire config made from it,
+ and the Settings app
+
+Package: zyme-shell
+Version: 0.39.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 36534
+Depends: fonts-dejavu-core, libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, libxkbcommon0 (>= 0.5.0), mesa-vulkan-drivers
+Filename: pool/main/zyme-shell_0.39.0-1_amd64.deb
+Size: 10607568
+MD5sum: 4d23711d6332cef183497565c087e9ac
+SHA1: b392a36ccd93111b0a493530da2da07402c36f70
+SHA256: fc859764eb613d1c22ef8424edff5f4764a768d03046fabe5a5d2eef31fcef02
+Section: x11
+Priority: optional
+Description: Zyme OS desktop shell: desktop, top bar, taskbar and start menu
+
+Package: zyme-shotgun
+Version: 0.7.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 28307
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-shotgun_0.7.0-1_amd64.deb
+Size: 8770364
+MD5sum: e2e76b0a2a5a496eb093dd14f1ce3c9a
+SHA1: 65d97998b5e288851652f5eb7f323946cc225a54
+SHA256: 71d8cf9ec34021db494e6877458cb21f224fbc7ee9700d157e1a4865f9492359
+Section: graphics
+Priority: optional
+Description: Zyme OS Shotgun: scatters square crops of an image into its output folder, in a
+ window or headless with --run
+
+Package: zyme-splash
+Version: 0.1.0
+Architecture: all
+Maintainer: stewrat
+Depends: plymouth, plymouth-label, initramfs-tools
+Filename: pool/main/zyme-splash_0.1.0_all.deb
+Size: 3851764
+MD5sum: 0faeac250fef3fcc5b1683a379d83abc
+SHA1: 50cdbf9a1b2514e057b033ae67114a0edf502290
+SHA256: 6c062e57f0b237435f4d0cd0c3e386b210d2fe9b9881fb48920fbea69bd000e9
+Section: misc
+Priority: optional
+Description: Zyme OS boot splash
+ The Zyme OS start-up animation as the Plymouth theme: the mark wobbles in,
+ "ZymeOS" fades in beside it, and the finished logo holds, centred on the
+ desktop's dark ground, until the session draws. It sizes itself to a
+ seventh of the screen's width from pictures at three sizes, so it is never
+ blurred. Turns on "splash" on the installed system's GRUB command line.
+
+Package: zyme-terminal
+Version: 0.2.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 26536
+Depends: fonts-jetbrains-mono, libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-terminal_0.2.0-1_amd64.deb
+Size: 8337488
+MD5sum: 2964e36d81059ce2f854051ffb49201c
+SHA1: fe5a9fbe2d685afc8fd3f1506f91a33c45ba1430
+SHA256: 80bdd6b50724fe56affe31f60be118192ce6e751d285074869ff0c59e8343b37
+Section: x11
+Priority: optional
+Description: Terminal: a command line in the desktop language, on alacritty_terminal
+
+Package: zyme-tools
+Version: 0.2.0
+Architecture: all
+Maintainer: stewrat
+Depends: ffmpeg, imagemagick, libimage-exiftool-perl, pngquant, libvips-tools, zoxide, btop, fzf, ripgrep, fd-find, bat, jq, yt-dlp, gallery-dl, rsync, git, curl, bash-completion, fastfetch
+Filename: pool/main/zyme-tools_0.2.0_all.deb
+Size: 3124
+MD5sum: b9d10cd555147cd3878e955bcb4812c0
+SHA1: 0a661e8786057828734b16825fef716b6837dc76
+SHA256: abb181ad2a4011497f48ee45be865bd5186e263b392f35ed56663b642c43c0cb
+Section: metapackages
+Priority: optional
+Description: Zyme OS command-line tools (metapackage)
+ The command line the image ships with, in three groups. Making images:
+ ffmpeg, ImageMagick, exiftool, pngquant and libvips' tools. A nicer
+ terminal: zoxide (z), btop, fzf, ripgrep (rg), fd, bat and jq. Fetching:
+ yt-dlp, gallery-dl, rsync, git and curl. Interactive bash gets zoxide's z,
+ fzf's key bindings and completion, and fd and bat under their short names.
+ fastfetch shows the Zyme OS mark beside a summary of the system.
+ Not part of zyme-desktop, so the desktop installs without it.
+
+Package: zyme-update
+Version: 0.1.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 585
+Depends: apt, libc6 (>= 2.39), sudo
+Filename: pool/main/zyme-update_0.1.0-1_amd64.deb
+Size: 231424
+MD5sum: 0e12623af4630a13078df8d2ca8e821f
+SHA1: 9bde24b9245c4efec7b8f992b0a83be5081820be
+SHA256: 530d9a35a4ede63da6f54f944677a72b63e139ff450be1cae6a0d7f400c24c42
+Section: admin
+Priority: optional
+Description: Updates Zyme OS, Zyme's packages and Debian's together, only when asked: check,
+ then apply
+
+Package: zyme-upscaler
+Version: 0.5.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 38504
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Filename: pool/main/zyme-upscaler_0.5.0-1_amd64.deb
+Size: 17885016
+MD5sum: 3da03a9392a1fc040fec781115e7af0f
+SHA1: 61f1b50d607886df0e9dda49d981ec90684eabe2
+SHA256: 29640990d17ecb2e3aa101f384bb6eb8e1f5ce9b0bb48eb5d034ff9d24bb843e
+Section: graphics
+Priority: optional
+Description: Zyme OS Upscaler: makes a picture 2× or 4× bigger on the device with
+ Real-ESRGAN's compact model, denoise mixed in, tiled, on ONNX Runtime; a
+ library, a window for batches, and a headless --run
+
+Package: zyme-viz
+Version: 0.8.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 30004
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-viz_0.8.0-1_amd64.deb
+Size: 9075364
+MD5sum: 77cb101b707162f301a22f886a3cbe4b
+SHA1: ceec5905b3f41b9123ab81202f2b410eda91ae58
+SHA256: 0fa6470c0cdae20f0d504cdf031d99a54e3217997dc9768f635656d9fbacd29d
+Section: graphics
+Priority: optional
+Description: Zyme OS Viz: a reference board, pictures on an infinite canvas, saved as .zyme
+
+Package: zyme-write
+Version: 0.3.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 27321
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland
+Filename: pool/main/zyme-write_0.3.0-1_amd64.deb
+Size: 8507040
+MD5sum: cb4813d96d4e3b0560ea7d85de6c3240
+SHA1: 7a3d0fe50fd3d762b8a9e571a012ac43eabe1ef2
+SHA256: 2dbd92a528c59490defb0860b1a3182965cdcb123295da10f6bfa4a2da0846f1
+Section: editors
+Priority: optional
+Description: Zyme OS Write: a plain-text editor, several files as tabs
+
+Package: zyme-z
+Version: 0.59.0-1
+Architecture: amd64
+Maintainer: stewrat
+Installed-Size: 37282
+Depends: libc6 (>= 2.39), libegl1, libfontconfig1 (>= 2.12.6), libgl1-mesa-dri, libqt6core6t64 (>= 6.8.2), libqt6gui6 (>= 6.8.2), libqt6widgets6 (>= 6.1.2), libstdc++6 (>= 5), libvulkan1, libwayland-client0, libwayland-cursor0, libxkbcommon0, mesa-vulkan-drivers, qt6-wayland, zyme-onnxruntime
+Recommends: zyme-upscaler
+Filename: pool/main/zyme-z_0.59.0-1_amd64.deb
+Size: 10948540
+MD5sum: 2f1e40bb111f892bf029afaabac13876
+SHA1: 7986024bd955e28229c720266d345b0e03369615
+SHA256: 7c9dc73f5a23982fcb9bd735335d67d69b5f33d3ac356f3cef530871de2e944d
+Section: graphics
+Priority: optional
+Description: Zyme OS Z: the master canvas app, every canvas tool with no limits
+
