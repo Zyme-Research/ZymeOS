@@ -7241,7 +7241,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-lite"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "dirs",
  "fancy-regex",
