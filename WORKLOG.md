@@ -12,6 +12,37 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [553] #39 — Files: right-click in an empty folder opens the folder menu (2026-12-23)
+What: A folder emptied while scrolled down (files trashed or moved) kept its scroll past the end, so its empty space took no right-click; the listing now comes back into view. A folder already empty when opened was not reproduced as failing, so the issue stays open for a check in a booted session.
+Where: burn/2026-12-22-displays-impress via PR #64
+Choices:
+- The pane's scroll is clamped when the listing's scroll range shrinks, rather than moving the TouchArea or changing the "Empty." text: the text doesn't block clicks, the stale scroll does.
+- The clamp is in the pane, so it covers list and grid, and folders that shrink without emptying.
+- `zyme-files` 0.39.0 to 0.39.1.
+Files: crates/zyme-files/ui/app.slint, crates/zyme-files/src/tests.rs, crates/zyme-files/Cargo.toml, Cargo.lock, apps/files.md, components.md
+
+## [552] #38 — Displays: the wallpaper on every display, the logo on the main one (2026-12-23)
+What: In the session every connected display shows the background Settings ▸ Background sets, each picture fitted to its own size; the logo, the icons and the bars stay on the main one. A display connected or disconnected gains or loses its wallpaper at once, and a change in Settings reaches all of them.
+Where: burn/2026-12-22-displays-impress via PR #65
+Choices:
+- One layer surface per other display, drawn by Slint like every other piece of the shell, made and dropped as displays come and go; it takes no keyboard, menu or drops.
+- One request to the wallpaper's thread covers every display: the picture is decoded once and fitted once for each different size, and a display of the main one's size shares its picture unless the logo is Glass.
+- The bars' frost is cut from the main display's wallpaper only, as the bars are only there.
+- Two guards for displays that go: a display that has gone is never given a new surface, and a scale that arrives before a new surface's first configure is kept rather than drawn at. Neither is shown to be the cause of the two-display crashes.
+- Checked in headless sway with virtual outputs; not yet under Wayfire or on real displays, so the issue stays open for that.
+Files: crates/zyme-shell/src/{panels,wallpaper,main,ui_tests}.rs, crates/zyme-shell/ui/{wallpaper,panels,desktop}.slint, crates/zyme-shell/Cargo.toml, Cargo.lock, core/shell.md, components.md
+
+## [551] #37 — Session: the last 5 session logs survive a crash, with how Wayfire ended and a core dump (2026-12-23)
+What: The last five logins' logs are kept (`session.log`, `.1` to `.4`), each starting with the time, versions and displays and ending with how Wayfire ended. After a crash the next login says so in one line on the console, and a core dump is left for `coredumpctl`. Tested with stand-ins for Wayfire and the console; the check in the VM is still to do.
+Where: burn/2026-12-22-displays-impress via PR #63
+Choices:
+- Wayfire 0.9.0 catches SIGSEGV, SIGFPE and SIGABRT, prints a backtrace and exits with code 255, so it would leave no core and no signal. `zyme-session` preloads a small library of its own into Wayfire alone that lets the signal through after the backtrace. The alternative was packaging our own Wayfire.
+- The hook runs `zyme-session --ended STATUS` rather than writing the log itself, so what counts as a crash is the same rule as for the shell ([197]). The shell's own crashes already get a line in the log; nothing is added there.
+- The console line stays for 3 seconds, or Wayfire would cover it at once.
+- The header's displays are the connected ones with the mode and scale the Wayfire config asks for, since Wayfire isn't running yet.
+- A session cut off with no last line (a power cut) is noted in its log only: it can't be told from a Power off that stopped the login shell first.
+Files: crates/zyme-session/{src/log.rs, src/coredump.rs, src/main.rs, src/supervise.rs, zyme-session.sh, tests/hook.rs, docs/session/index.md, Cargo.toml}, build/meta/zyme-desktop/DEBIAN/control, core/distro.md, components.md, Cargo.lock
+
 ## [572] #60 — The release repository at apt.zymeresearch.com (2026-12-18)
 What: The Pages site serves on the custom domain `apt.zymeresearch.com` with HTTPS enforced, so the release repository is at `https://apt.zymeresearch.com/apt`; the old `stewratt.github.io/ZymeOS/apt` address redirects there. `zyme-archive-keyring` 0.2.1 names the new address, and `zbuild publish` writes the `CNAME` file. Closes #60.
 Where: fix/572-apt-domain
