@@ -392,10 +392,13 @@ fn show_building(app: &App, game: &Game) {
     app.set_working(game.still_working().join(", ").into());
 }
 
-/// The canvas drawn afresh, with its handles, its camera and its tool.
+/// The canvas drawn afresh, with its lattice, its handles, its camera and
+/// its tool. Gwarp takes only a press on a node, so its lattice has to show
+/// as soon as it's in hand, and where the picture is now ([554]).
 pub fn show_canvas(app: &App, game: &mut Game) {
     redraw(app, &mut game.canvas);
     show_camera(app, &mut game.canvas);
+    show_lattice(app, &game.canvas);
     show_grips(app, &game.canvas);
     show_tool(app, &game.canvas);
     show_size(app, &game.canvas);
