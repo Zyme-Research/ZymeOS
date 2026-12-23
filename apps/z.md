@@ -91,6 +91,8 @@ It's also the **master** canvas. Every other canvas app is a derivation of it: a
 
 ### Layers
 
+*The right panel (LAYERS, ADJUST, the blend and opacity) is `@zyme/workspace.slint`'s, and its rows, thumbnails and words are `zyme-canvas`'s (`layers`, `thumb`, `effects`, `hints`, `tools`), shared with Impress since [556]; what a click does stays in `zyme-z`. A change to a menu's words is made in Impress's `bench.rs` too, whose test fails until it is.*
+
 - **Rows:** an eye, the pixels' thumbnail, the mask's if it has one, the name, and badges (`twin`, `adj`). An adjustment layer's row has its kind's glyph where the pixels would be (Blur a ring, Dust a scatter of grains, Hue/Saturation a half-filled disc), then its mask in grey. A double-click on a row, or Layer ▸ Rename layer…, types over its name: Enter or a click elsewhere renames it (one undo step), Esc leaves it. A click selects one; Mod + click adds or takes away; Shift + click selects a range from the current layer. Selected rows are washed, the current one outlined in ink.
 - **Order:** a row dragged up or down (8 px, an ink rule where it lands, Esc cancels), or Mod + ] / Mod + [ (Shift: top, bottom). Several selected move as a block.
 - **Several layers:** Move and its handles, turns, distorts and flips act on their joint bounds; the eye, Duplicate (Mod + J with nothing selected), Delete (Delete or Backspace with nothing selected, [163]; the last layer goes too, as Layer ▸ Delete's does), the blend modes and Opacity act on all of them. Painting, masks and selections stay on the current layer.

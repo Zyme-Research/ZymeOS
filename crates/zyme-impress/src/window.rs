@@ -2,10 +2,10 @@
 //! from a thread of their own (a [`Finder`] blocks while it listens); the
 //! join and the table's events are picked up on a tick, so the window never
 //! waits on the network. The building's canvas ([279]) is Z's, put on
-//! screen by `canvas_glue!` as Z and Promise put theirs, and its tools,
-//! buttons, dials and menus are whatever the round's toolset has ([290],
-//! `bench`): the window draws those lists and hands back a command's id or
-//! a dial's value. The showing and the results ([280]) are drawn from
+//! screen by `canvas_glue!` as Z and Promise put theirs, its LAYERS rows by
+//! `layers_glue!` ([556]), and its tools, options, dials and menus are
+//! whatever the round's toolset has ([290], `bench`): the window draws those
+//! lists and hands back a command's id or a dial's value. The showing and the results ([280]) are drawn from
 //! `showing`.
 
 use std::cell::RefCell;
@@ -17,23 +17,28 @@ use std::time::Duration;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{Color, ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use zyme_canvas::keys::MOD;
+use zyme_canvas::{drag, effects, layers};
 use zyme_impress::find::{Finder, Round};
 use zyme_impress::wire::{Keep, Shape, Stage, Toolset};
 use zyme_io::{AppIo, Config};
 
-use crate::bench;
+use crate::bench::{self, Ask, Part};
 use crate::building::{self, Action};
 use crate::game::{self, Game};
 use crate::showing;
 use crate::{
-    App, Bounds, ButtonRow, CanvasState, DialRow, KeyPress, LayerRow, Loose, Node, PictureTile, ResultRow, RoundRow,
-    Screen, SeatRow, Theme, ZFlyoutItem, ZMenuBarMenu, ZMenuItem,
+    App, Bounds, ButtonRow, CanvasState, DialRow, KeyPress, LayerRow, Loose, Node, OptionPart, OptionRow, PictureTile,
+    ResultRow, RoundRow, Screen, SeatRow, Theme, ZBrush, ZFlyoutItem, ZMenuBarMenu, ZMenuItem, ZSubmenuItem,
 };
 
 // `redraw`, `show_camera`, `show_grips`, `ask_frame`, `wire_canvas` and the
 // rest, against this app's `App` and its `Game` (whose `canvas` they reach).
 zyme_canvas::canvas_glue!(App, Game);
+// Z's brush settings and LAYERS' rows, against the same.
+zyme_canvas::brush_glue!(App);
+zyme_canvas::layers_glue!(App);
 
 /// How often the join and the table are looked at: often enough that a
 /// player list or a clock never lags.
@@ -261,12 +266,27 @@ fn sync<T: Clone + PartialEq + 'static>(shown: ModelRc<T>, rows: Vec<T>, set: im
     }
 }
 
-/// The toolset's buttons as the window takes them.
+/// The toolset's tools as the window takes them.
 fn buttons(buttons: Vec<bench::Button>) -> Vec<ButtonRow> {
     buttons
         .into_iter()
-        .map(|button| {
-            let choices: Vec<ZFlyoutItem> = button
+        .map(|button| ButtonRow {
+            id: button.id.into(),
+            label: button.label.into(),
+            hint: button.hint.into(),
+            active: button.active,
+            key: button.key.into(),
+            name: button.name.into(),
+        })
+        .collect()
+}
+
+/// The options bar's parts as the window takes them.
+fn options(parts: Vec<bench::Opt>) -> Vec<OptionRow> {
+    parts
+        .into_iter()
+        .map(|option| {
+            let choices: Vec<ZFlyoutItem> = option
                 .choices
                 .into_iter()
                 .map(|choice| ZFlyoutItem {
@@ -278,14 +298,29 @@ fn buttons(buttons: Vec<bench::Button>) -> Vec<ButtonRow> {
                 })
                 .collect();
             let choices = if choices.is_empty() { ModelRc::default() } else { ModelRc::new(VecModel::from(choices)) };
-            ButtonRow {
-                id: button.id.into(),
-                label: button.label.into(),
-                hint: button.hint.into(),
-                active: button.active,
+            let dial = option.dial;
+            OptionRow {
+                part: match option.part {
+                    Part::Button => OptionPart::Button,
+                    Part::Combine(_) => OptionPart::Combine,
+                    Part::Greys => OptionPart::Greys,
+                    Part::Slider => OptionPart::Slider,
+                    Part::Dynamics => OptionPart::Dynamics,
+                    Part::Says => OptionPart::Says,
+                    Part::Rule => OptionPart::Rule,
+                },
+                id: option.id.into(),
+                label: option.label.into(),
+                hint: option.hint.into(),
+                active: option.active,
+                enabled: option.enabled,
                 choices,
-                key: button.key.into(),
-                name: button.name.into(),
+                how: if let Part::Combine(how) = option.part { how as i32 } else { 0 },
+                value: dial.as_ref().map_or(0.0, |dial| dial.value),
+                low: dial.as_ref().map_or(0.0, |dial| dial.min),
+                high: dial.as_ref().map_or(1.0, |dial| dial.max),
+                whole: dial.as_ref().is_some_and(|dial| !dial.share),
+                curve: dial.as_ref().map_or(1.0, |dial| dial.curve),
             }
         })
         .collect()
@@ -306,43 +341,102 @@ fn dials(dials: Vec<bench::Dial>) -> Vec<DialRow> {
         .collect()
 }
 
-/// The building's menu bar, remade only when what it says changed (a menu
+/// A menu's lines as the window takes them.
+fn items(items: Vec<bench::Item>) -> ModelRc<ZMenuItem> {
+    let rows: Vec<ZMenuItem> = items
+        .into_iter()
+        .map(|item| {
+            let submenu: Vec<ZSubmenuItem> = item
+                .submenu
+                .into_iter()
+                .map(|line| ZSubmenuItem {
+                    separator: line.label.is_empty(),
+                    id: line.id.into(),
+                    label: line.label.into(),
+                    shortcut: line.shortcut.into(),
+                    enabled: line.enabled,
+                })
+                .collect();
+            ZMenuItem {
+                separator: item.label.is_empty(),
+                id: item.id.into(),
+                label: item.label.into(),
+                shortcut: item.shortcut.into(),
+                enabled: item.enabled,
+                checkable: item.checked.is_some(),
+                checked: item.checked == Some(true),
+                submenu: if submenu.is_empty() { ModelRc::default() } else { ModelRc::new(VecModel::from(submenu)) },
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+/// The building's menus, remade only when what they say changed (a menu
 /// remade while it's open would lose its place).
 fn show_menus(app: &App, game: &Game) {
-    let menus = game.menus();
+    let bar = game.menus();
+    let menus = [game.canvas_items(), game.layer_items(), game.mask_items()];
     let mut hasher = DefaultHasher::new();
-    menus.hash(&mut hasher);
+    (&bar, &menus).hash(&mut hasher);
     let stamp = (hasher.finish() & 0x7fff_ffff) as i32;
     if app.get_menus_stamp() == stamp {
         return;
     }
     app.set_menus_stamp(stamp);
-    let menus: Vec<ZMenuBarMenu> = menus
-        .into_iter()
-        .map(|menu| {
-            let items: Vec<ZMenuItem> = menu
-                .items
-                .into_iter()
-                .map(|item| ZMenuItem {
-                    id: item.id.into(),
-                    label: item.label.into(),
-                    shortcut: item.shortcut.into(),
-                    enabled: true,
-                    separator: item.id.is_empty(),
-                    checkable: item.checked.is_some(),
-                    checked: item.checked == Some(true),
-                    submenu: ModelRc::default(),
-                })
-                .collect();
-            ZMenuBarMenu { title: menu.title.into(), items: ModelRc::new(VecModel::from(items)) }
-        })
-        .collect();
-    app.set_menus(ModelRc::new(VecModel::from(menus)));
+    let bar: Vec<ZMenuBarMenu> =
+        bar.into_iter().map(|menu| ZMenuBarMenu { title: menu.title.into(), items: items(menu.items) }).collect();
+    app.set_menus(ModelRc::new(VecModel::from(bar)));
+    let [canvas, layer, mask] = menus.map(items);
+    app.set_canvas_items(canvas);
+    app.set_layer_items(layer);
+    app.set_mask_items(mask);
+}
+
+/// The right side: ADJUST, the current layer's blend and opacity and
+/// LAYERS, as Z shows them, as far as the toolset has them; or Promise's
+/// strips and picture in hand.
+fn show_panel(app: &App, game: &Game) {
+    let piece = &game.canvas.piece;
+    let layer = piece.layer();
+    let toolset = game.bench.toolset;
+    let (full, promise) = (toolset == Toolset::Full, toolset == Toolset::Promise);
+    app.set_stack(!promise);
+    app.set_layer_chips(full);
+    app.set_has_layer(layer.is_some());
+    app.set_several(piece.selected().len() > 1);
+    app.set_mirror_on(piece.mirror.on);
+    show_layers(app, piece);
+    let adjust = layer.map(|layer| layer.props.adjust).unwrap_or_default();
+    app.set_adjust_hue(adjust.hue.round());
+    app.set_adjust_saturation(adjust.saturation.round());
+    app.set_adjust_lightness(adjust.lightness.round());
+    app.set_adjust_brightness(adjust.brightness.round());
+    app.set_adjust_contrast(adjust.contrast.round());
+    let effect = game.canvas.effect();
+    app.set_effect_kind(effects::kind(effect));
+    app.set_effect_title(effect.map_or("", effects::title).into());
+    let [a, b, c] = effect.map(effects::values).unwrap_or_default();
+    app.set_effect_a(a);
+    app.set_effect_b(b);
+    app.set_effect_c(c);
+    let blended = layer.filter(|_| full || game.in_hand());
+    let blend = blended.and_then(|layer| layers::BLENDS.iter().position(|&each| each == layer.props.blend));
+    app.set_blend(blend.map_or(-1, |at| at as i32));
+    app.set_layer_opacity(blended.map_or(100.0, |layer| (layer.props.opacity * 100.0).round()));
+    app.set_layer_title(game.layer_title().into());
+    // The opacity is `ZBlend`'s.
+    let strips = if promise { game.layer_dials() } else { Vec::new() };
+    let strips = strips.into_iter().filter(|dial| dial.id != "opacity").collect();
+    sync(app.get_layer_dials(), dials(strips), |rows| app.set_layer_dials(rows));
+    app.set_in_hand(game.in_hand());
+    let hand = layer.filter(|_| game.in_hand()).map(|layer| layer.props.name.as_str());
+    app.set_hand_name(hand.unwrap_or_default().into());
 }
 
 /// The building's panels: the round, its toolset, the theme, the clock,
-/// the strip, the layers, the toolset's tools, buttons, dials and menus,
-/// and who is still working. The canvas itself is `show_canvas`'s.
+/// the strip, the toolset's tools, options and menus, the right side, and
+/// who is still working. The canvas itself is `show_canvas`'s.
 fn show_building(app: &App, game: &Game) {
     let Some(seated) = &game.seated else { return };
     let view = &seated.view;
@@ -362,30 +456,23 @@ fn show_building(app: &App, game: &Game) {
             .collect()
     });
     app.set_pictures_dealt(ModelRc::new(VecModel::from(tiles)));
-    let layers: Vec<LayerRow> = game
-        .layer_rows()
-        .into_iter()
-        .map(|row| LayerRow {
-            name: row.name.into(),
-            current: row.current,
-            selected: row.selected,
-            visible: row.visible,
-            mask: row.mask,
-            on_mask: row.on_mask,
-        })
-        .collect();
-    sync(app.get_layers(), layers, |rows| app.set_layers(rows));
     let toolset = game.bench.toolset;
     app.set_round_toolset(format!("{} TOOLS", toolset.name().to_uppercase()).into());
     app.set_round_shape(view.canvas.unwrap_or_default().ratio().into());
     app.set_round_keep(view.keep.unwrap_or_default().said().into());
-    app.set_layer_chips(toolset == Toolset::Full);
+    let canvas = &game.canvas;
     sync(app.get_tool_buttons(), buttons(game.tool_buttons()), |rows| app.set_tool_buttons(rows));
-    sync(app.get_option_buttons(), buttons(game.option_buttons()), |rows| app.set_option_buttons(rows));
-    sync(app.get_layer_buttons(), buttons(game.layer_buttons()), |rows| app.set_layer_buttons(rows));
-    sync(app.get_tool_dials(), dials(game.tool_dials()), |rows| app.set_tool_dials(rows));
-    sync(app.get_layer_dials(), dials(game.layer_dials()), |rows| app.set_layer_dials(rows));
-    app.set_layer_title(game.layer_title().into());
+    app.set_tool_name(bench::name(canvas.tool()).into());
+    let parts = game.options();
+    app.set_has_dynamics(parts.iter().any(|part| part.part == Part::Dynamics));
+    sync(app.get_option_rows(), options(parts), |rows| app.set_option_rows(rows));
+    app.set_option_line(game.option_line().into());
+    sync(app.get_selection_rows(), options(game.selection_options()), |rows| app.set_selection_rows(rows));
+    let grey = |grey| Color::from_rgb_u8(grey, grey, grey);
+    app.set_fore_grey(grey(canvas.greys.fore));
+    app.set_back_grey(grey(canvas.greys.back));
+    show_brush(app, &canvas.settings());
+    show_panel(app, game);
     show_menus(app, game);
     app.set_can_build(game.can_build());
     app.set_handed_in(game.handed_in());
@@ -539,15 +626,34 @@ fn build<T: 'static>(app: &App, shared: &Shared, act: fn(&mut Game, T) -> bool) 
     }
 }
 
-/// A key's action on the building screen. True if it changed the canvas.
-fn act(game: &mut Game, action: Action) -> bool {
-    match action {
-        Action::Canvas(key) => {
-            let done = game.canvas.key(key);
-            game.settle();
-            done
+/// Does the command `id`: a tool's, an option's or a menu item's, or what a
+/// key asks for. The toolset takes or refuses it (`bench::has`). One the
+/// window answers (`Ask`) is answered once the game is let go, as it moves
+/// the keys, which the canvas hears of.
+fn command(app: &App, shared: &Shared, id: &str) {
+    let ask = {
+        let Ok(mut game) = shared.try_borrow_mut() else { return };
+        if !game.can_build() {
+            return;
         }
-        Action::Command(id) => game.command(id),
+        let ask = game.ask(id);
+        if ask.is_none() {
+            game.command(id);
+        }
+        // Drawn afresh either way, since a command that can't act may still
+        // have let a drag land.
+        show_canvas(app, &mut game);
+        show(app, &game);
+        ask
+    };
+    match ask {
+        Some(Ask::Adjust) => app.invoke_focus_adjust(),
+        Some(Ask::Feather(radius)) => {
+            app.set_feather(radius);
+            app.set_feather_open(true);
+        }
+        Some(Ask::Rename(row)) => app.set_renaming(i32::try_from(row).unwrap_or(-1)),
+        None => {}
     }
 }
 
@@ -621,26 +727,42 @@ fn wire_building(app: &App, shared: &Shared) {
                 selected: canvas.selection().is_some(),
                 on_mask: canvas.piece.on_mask(),
                 sheet: game.bench.sheet.is_some(),
+                dragging: app.get_drag_row() >= 0,
                 pushing: game.pushing(),
             };
             let Some(action) = building::dispatch(&press, &context) else { return false };
-            if act(&mut game, action) {
-                show_canvas(&app, &mut game);
-            } else {
-                show_camera(&app, &mut game.canvas);
+            match action {
+                Action::Canvas(key) => {
+                    let done = game.canvas.key(key);
+                    game.settle();
+                    if done {
+                        show_canvas(&app, &mut game);
+                    } else {
+                        show_camera(&app, &mut game.canvas);
+                    }
+                    show(&app, &game);
+                }
+                Action::Command(id) => {
+                    drop(game);
+                    command(&app, &shared, id);
+                }
+                Action::Menus => {
+                    drop(game);
+                    app.invoke_open_menus();
+                }
+                Action::CancelDrag => app.set_drag_row(-1),
             }
-            show(&app, &game);
             true
         });
     }
     app.on_place(build(app, shared, |game, index: i32| usize::try_from(index).is_ok_and(|index| game.place(index))));
-    // A tool, a button or a menu item, by its id: the toolset's to take or
-    // refuse (`bench::has`). The canvas is drawn afresh either way, since a
-    // command that can't act may still have let a drag land.
-    app.on_command(build(app, shared, |game, id: SharedString| {
-        game.command(&id);
-        true
-    }));
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_command(move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            command(&app, &shared, &id);
+        });
+    }
     {
         let (weak, shared) = (app.as_weak(), Rc::clone(shared));
         app.on_dial(move |id, value| {
@@ -653,6 +775,71 @@ fn wire_building(app: &App, shared: &Shared) {
         });
     }
     app.on_dial_released(build(app, shared, |game, id: SharedString| game.dial_released(&id)));
+    app.on_blend_chosen(build(app, shared, |game, index: i32| {
+        let blend = usize::try_from(index).ok().and_then(|index| layers::BLENDS.get(index));
+        blend.is_some_and(|&blend| game.command(&format!("layer.blend.{}", layers::blend_name(blend))))
+    }));
+    {
+        // ADJUST's values, all of them: read before any is set, as setting
+        // one shows them all.
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_adjust_changed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            let values = if app.get_effect_kind() < 0 {
+                vec![
+                    ("adjust.hue", app.get_adjust_hue()),
+                    ("adjust.saturation", app.get_adjust_saturation()),
+                    ("adjust.lightness", app.get_adjust_lightness()),
+                    ("adjust.brightness", app.get_adjust_brightness()),
+                    ("adjust.contrast", app.get_adjust_contrast()),
+                ]
+            } else {
+                vec![
+                    ("effect.a", app.get_effect_a()),
+                    ("effect.b", app.get_effect_b()),
+                    ("effect.c", app.get_effect_c()),
+                ]
+            };
+            let mut changed = false;
+            if game.can_build() {
+                for (id, value) in values {
+                    changed |= game.dial(id, value);
+                }
+            }
+            if changed {
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
+    let settled = build(app, shared, |game, ()| game.dial_released("adjust.hue"));
+    app.on_adjust_released(move || settled(()));
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_brush_changed(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            let mut settings = game.canvas.settings();
+            read_brush(&app, &mut settings);
+            if game.can_build() {
+                game.dynamics(&settings);
+            }
+            show(&app, &game);
+        });
+    }
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_feather_accepted(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() {
+                game.feather(app.get_feather());
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
     {
         let (weak, shared) = (app.as_weak(), Rc::clone(shared));
         app.on_pick_layer(move |row, command| {
@@ -667,9 +854,53 @@ fn wire_building(app: &App, shared: &Shared) {
     app.on_toggle_layer(build(app, shared, |game, row: i32| {
         usize::try_from(row).is_ok_and(|row| game.toggle_row(row))
     }));
-    app.on_target_layer(build(app, shared, |game, row: i32| {
-        usize::try_from(row).is_ok_and(|row| game.target_row(row))
-    }));
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_thumb_chosen(move |row, mask, command| {
+            let Some(app) = weak.upgrade() else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() && usize::try_from(row).is_ok_and(|row| game.thumb(row, mask, command)) {
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_layer_moved(move |from, to| {
+            let (Some(app), Ok(from), Ok(to)) = (weak.upgrade(), usize::try_from(from), usize::try_from(to)) else {
+                return;
+            };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() && game.move_row(from, to) {
+                show_canvas(&app, &mut game);
+            }
+            show(&app, &game);
+        });
+    }
+    {
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_layer_renamed(move |row, name| {
+            let (Some(app), Ok(row)) = (weak.upgrade(), usize::try_from(row)) else { return };
+            let Ok(mut game) = shared.try_borrow_mut() else { return };
+            if game.can_build() {
+                game.rename_row(row, &name);
+            }
+            show(&app, &game);
+        });
+    }
+    {
+        // An `adj` badge: that layer current, and ADJUST takes the keys.
+        let (weak, shared) = (app.as_weak(), Rc::clone(shared));
+        app.on_adjust_badge(move |row| {
+            let Some(app) = weak.upgrade() else { return };
+            app.invoke_pick_layer(row, false);
+            command(&app, &shared, "layer.hsl");
+        });
+    }
+    // A row's drag carries only this mark: nothing leaves the window.
+    app.set_layer_drag_data(drag::mark());
+    app.set_mod_name(MOD.into());
     app.on_hand_in(on(app, shared, Game::done));
 }
 

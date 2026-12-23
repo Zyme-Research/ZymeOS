@@ -6,7 +6,7 @@
 //! costs what the thumbnail's own pixels do whatever the layer's size, and
 //! is made afresh each time the panel is shown, with nothing to keep in
 //! step. The Shape tool's picker ([88]) shows each shape's mask the same
-//! way (`zyme_canvas::library`, shared with Promise since [225]).
+//! way (`library`, shared with Promise since [225]).
 
 use image::RgbaImage;
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};

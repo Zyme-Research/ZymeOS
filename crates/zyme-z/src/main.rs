@@ -146,13 +146,10 @@
 //! (`perf`, `core/performance.md`).
 
 mod deeper;
-mod effects;
 mod keys;
 mod menus;
 mod perf;
-mod thumb;
 mod toolbar;
-mod tools;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -161,11 +158,15 @@ use std::time::{Duration, SystemTime};
 
 use futures_channel::oneshot;
 use image::RgbaImage;
-use slint::{Color, ComponentHandle, DataTransfer, Model, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, DataTransfer, ModelRc, SharedString, VecModel};
 use zyme_canvas::keys::CanvasKey;
 use zyme_canvas::keys::MOD;
 use zyme_canvas::piece::{self, Anchor};
 use zyme_canvas::{drag, export};
+// The tools' names and keys, the adjustment layers' settings, the bar's
+// lines and the rows' thumbnails, shared with Impress ([556]).
+use zyme_canvas::layers::BLENDS;
+use zyme_canvas::{effects, hints, thumb, tools};
 use zyme_filing::clipboard::Clipboard;
 // Select's kinds ([166]), shared with Promise ([208]).
 use zyme_canvas::select::{self, Member};
@@ -179,7 +180,7 @@ use zyme_canvas::library as shapes;
 use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Finish, Flip, Greys, Kind, MaskOp, Merge, Pressed, SelectKey, Shape, Trace,
 };
-use zyme_format::{Adjust, Blend};
+use zyme_format::Adjust;
 use zyme_io::recent::Recent;
 use zyme_io::{AppIo, Config, Draw, Drawn, settings};
 // Cut out subject ([87]), shared with Promise ([208]).
@@ -195,9 +196,8 @@ slint::include_modules!();
 zyme_canvas::canvas_glue!(App, Studio);
 zyme_canvas::studio_glue!(App, Studio, "Z", SLUG);
 zyme_canvas::brush_glue!(App);
-
-/// The blend modes, in the order of the panel's buttons.
-const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Darken, Blend::Lighten];
+// LAYERS' rows, shared with Impress ([556]).
+zyme_canvas::layers_glue!(App);
 
 /// The selection tools' modes, in the panel's order: New, Add, Subtract,
 /// Intersect ([96]).
@@ -2078,61 +2078,6 @@ fn chosen(path: PathBuf) -> Drawn {
     Drawn { path, derived_from }
 }
 
-/// The options bar's line for a brush on a targeted mask ([153]): the
-/// Brush's greys and keys, or what the brush does to the mask. Empty off
-/// a mask's brushes; the bar shows it only on one.
-fn mask_hint(tool: Kind, greys: Greys) -> String {
-    let painting = match greys.fore {
-        0 => "black hides",
-        255 => "white reveals",
-        _ => "grey shows in part",
-    };
-    match tool {
-        Kind::Brush => format!("Painting the mask: {painting}. X swaps black and white, Shift + D resets."),
-        Kind::Erase => "Painting the mask: Erase hides, as black does.".to_owned(),
-        Kind::Noise => "Painting the mask: Dust lays grain on it.".to_owned(),
-        Kind::Blur => "Painting the mask: Blur softens its edge.".to_owned(),
-        Kind::Smudge => "Painting the mask: Smieer smears it.".to_owned(),
-        _ => String::new(),
-    }
-}
-
-/// Move's line under its settings: what its handles, the corners and the
-/// keys do ([90]), and how a click picks or puts the handles away ([129]).
-fn move_hint() -> String {
-    format!(
-        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews. H flips horizontal, Shift + H vertical. Double-click a layer to pick it; click where none shows to hide the handles."
-    )
-}
-
-/// The selection tool in hand's line under its settings: how its press
-/// and its modifiers work.
-fn selector_hint(tool: Kind, trace: Trace) -> String {
-    match tool {
-        Kind::Lasso if trace == Trace::Magnetic => format!(
-            "Click on an edge, then move along it: the outline snaps to the strongest edge within the width, anchoring as it goes. Click to anchor, Backspace takes the last anchor off; click the start, or Enter, to close. Esc cancels. Shift adds, {MOD} subtracts, both intersect."
-        ),
-        Kind::Shape => format!(
-            "Drag out a shape (Shift keeps its aspect). Drag inside to move it, a handle to scale it, the knob to turn it (Shift snaps). Enter selects it as the mode says; Shift + Enter adds, {MOD} + Enter subtracts, both intersect. Esc drops it."
-        ),
-        Kind::Quick => format!(
-            "Paint over what to take: it grows over like colour and stops at strong edges. It adds; {MOD} subtracts. [ ] or Shift + drag sizes it."
-        ),
-        Kind::Wand => {
-            format!("Click to select by colour from the current layer. Shift adds, {MOD} subtracts, both intersect.")
-        }
-        _ => {
-            let polygon = tool == Kind::Lasso && trace == Trace::Polygon;
-            let close = if polygon {
-                "Click each corner; click the first, or Enter, to close. Backspace takes the last corner off; Esc cancels. "
-            } else {
-                ""
-            };
-            format!("{close}Shift adds, {MOD} subtracts, both intersect; a click deselects.")
-        }
-    }
-}
-
 /// Puts everything but the canvas on screen, the Brush first given back
 /// if no mask is targeted (`settle_brush`).
 fn show(app: &App, studio: &mut Studio) {
@@ -2233,10 +2178,10 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_wand(canvas.tool() == Kind::Wand);
     app.set_tolerance(f32::from(tolerance));
     app.set_contiguous(canvas.wand.contiguous);
-    app.set_selector_hint(selector_hint(canvas.tool(), trace).into());
+    app.set_selector_hint(hints::selector(canvas.tool(), trace).into());
     app.set_shape(canvas.tool() == Kind::Shape);
     app.set_move_tool(canvas.tool() == Kind::Move);
-    app.set_move_hint(move_hint().into());
+    app.set_move_hint(hints::moving().into());
     let chosen = studio.shapes.chosen();
     let tiles: Vec<ShapeTile> = studio
         .shapes
@@ -2263,52 +2208,9 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_paint(studio.canvas.tool() == Kind::Brush);
     app.set_fore_grey(Color::from_rgb_u8(greys.fore, greys.fore, greys.fore));
     app.set_back_grey(Color::from_rgb_u8(greys.back, greys.back, greys.back));
-    app.set_mask_hint(mask_hint(studio.canvas.tool(), greys).into());
+    app.set_mask_hint(hints::mask(studio.canvas.tool(), greys).into());
 
-    let layers = &studio.canvas.piece.doc.layers;
-    let canvas_size = studio.canvas.piece.size();
-    let rows: Vec<LayerRow> = layers
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(index, layer)| {
-            let current = studio.canvas.piece.current() == Some(index);
-            // An adjustment layer's mask covers the canvas, and it has no
-            // pixels: its row shows a glyph and the mask ([140]).
-            let bounds = if layer.is_adjustment() { canvas_size } else { layer.pixels().dimensions() };
-            let mask_thumb = layer.mask.as_ref().map(|mask| thumb::mask(mask, bounds)).unwrap_or_default();
-            LayerRow {
-                name: layer.props.name.as_str().into(),
-                blend: blend_name(layer.props.blend).into(),
-                current,
-                selected: studio.canvas.piece.is_selected(index),
-                visible: layer.props.visible,
-                thumb: if layer.is_adjustment() {
-                    mask_thumb.clone()
-                } else {
-                    thumb::pixels(layer.pixels(), layer.props.adjust)
-                },
-                has_mask: layer.mask.is_some(),
-                mask_thumb,
-                mask_on: layer.mask.as_ref().is_some_and(|mask| mask.enabled),
-                on_mask: current && on_mask,
-                twin: studio.canvas.piece.twin(index).is_some(),
-                adjusted: !layer.props.adjust.is_none(),
-                adjustment: effects::kind(layer.effect),
-            }
-        })
-        .collect();
-    // The rows changed in place when their number didn't, so a row's drag
-    // under way ([117]) keeps its row and finishes.
-    let shown = app.get_layers();
-    match shown.as_any().downcast_ref::<VecModel<LayerRow>>() {
-        Some(model) if model.row_count() == rows.len() => {
-            for (index, row) in rows.into_iter().enumerate() {
-                model.set_row_data(index, row);
-            }
-        }
-        _ => app.set_layers(ModelRc::new(VecModel::from(rows))),
-    }
+    show_layers(app, &studio.canvas.piece);
     app.set_blend(
         studio
             .canvas
@@ -2343,7 +2245,7 @@ fn show(app: &App, studio: &mut Studio) {
     app.set_can_merge_down(
         piece.current().and_then(|index| index.checked_sub(1)).is_some_and(|i| !piece.is_adjustment(i)),
     );
-    app.set_can_merge_visible(layers.iter().filter(|layer| layer.props.visible).count() > 1);
+    app.set_can_merge_visible(piece.doc.layers.iter().filter(|layer| layer.props.visible).count() > 1);
     let mirror = studio.canvas.piece.mirror;
     app.set_mirror_on(mirror.on);
     app.set_mirror_axis(Axis::ALL.iter().position(|&axis| axis == mirror.axis).map_or(0, |i| i as i32));
@@ -2395,16 +2297,6 @@ fn show_toolbar(app: &App, toolbar: &Toolbar) {
         .map(|&slot| ToolbarRow { name: slot.name().into(), key: slot.key().into(), shown: toolbar.is_shown(slot) })
         .collect();
     app.set_toolbar_rows(ModelRc::new(VecModel::from(rows)));
-}
-
-fn blend_name(blend: Blend) -> &'static str {
-    match blend {
-        Blend::Normal => "normal",
-        Blend::Multiply => "multiply",
-        Blend::Screen => "screen",
-        Blend::Darken => "darken",
-        Blend::Lighten => "lighten",
-    }
 }
 
 /// Import: draws a picture from the input folder at random, then loads it.

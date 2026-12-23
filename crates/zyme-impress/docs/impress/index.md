@@ -22,7 +22,7 @@ When the host starts, everyone sees the same thing: a canvas in the host's shape
 In every toolset:
 
 - **Click a picture in the strip** to place it in the middle of the canvas. Place each as often as you like. Nothing else can go on the canvas: there's no paste, no import and no dropping files in, and nothing is saved or exported by hand.
-- The **tools** are at the left, each with its key; with the pointer on one, the top line names it. The bar under the top has the options of the tool in hand; the sliders at the right are that tool's, and under them the current layer's.
+- The screen is laid out as Z's. The **tools** are at the left; hold the pointer on one for its name and key. The bar above the canvas has the options of the tool in hand. The **menus** are along the top (F10 opens them), each line with its key; a right-click on the canvas has the ones that apply there.
 - **Move** (V) moves the current picture. Drag a handle to resize it, drag just outside a corner to turn it (Shift snaps to 15°), and hold Ctrl (Cmd on a Mac) on a corner to distort it.
 - A brush's size is `[` and `]`, or Shift and drag.
 - Space and drag, or Ctrl and drag, moves the view; Ctrl and scroll zooms; 0 fits the canvas. Esc backs out of a drag.
@@ -36,20 +36,22 @@ In every toolset:
 Z's canvas: every tool and command Z has for working a picture.
 
 - **Tools**: Move (double-click a picture to make its layer current), Blur (B), Dust (D, which lays grain), Erase (E), Smieer (S, which smudges), Gwarp (G, which warps), Select (Q) and Shape (U), as Z names them. The **Brush** (P) appears while a layer's mask is targeted: it paints the mask, black hiding and white showing; X swaps the two and Shift+D puts them back to black over white.
-- **Select** has seven kinds, chosen from the list on the options bar or by pressing Q again: quick selection, magic wand, the rectangular and elliptical marquees, and the freehand, polygonal and magnetic lassos. Beside it are New, Add, Subtract and Intersect, and the kind's own options. While something is selected the bar has Deselect, Invert, Feather, Clear, Cut to layer, Copy to layer and Mask.
+- **Select** has seven kinds, chosen from the list on the options bar or by pressing Q again: quick selection, magic wand, the rectangular and elliptical marquees, and the freehand, polygonal and magnetic lassos. Beside it are New, Add, Subtract and Intersect, and the kind's own options. While something is selected the bar has Deselect, Invert, Mask, Copy up and Cut up (to a new layer), and Delete. Select ▸ Feather… softens its edge.
 - **Shape** drags out a circle, rectangle, rounded rectangle, triangle, star, ring or hexagon; Enter makes it the selection.
-- **The menus** (Edit, Image, Layer, Mask, Select) have the rest, with their keys: undo and redo, Clip to canvas, Mirror, new Blur, Dust and Hue/Saturation layers, duplicate, rasterise, the flips, the layer order, the merges, and everything a mask can do.
-- **At the right**: Adjust (hue, saturation, lightness, brightness, contrast) for the current layer, or an adjustment layer's own settings; its opacity; then **Layers**, top first. Click a row to make it current (Ctrl-click and Shift-click select several); **on**/**off** shows or hides it; **mask** makes its mask what the brushes paint, and again its pixels. Under the list are Up, Down, Delete and the blend mode.
+- **Dynamics**, on a brush's options bar, has its flow and what varies from dab to dab.
+- **The menus** (Edit, Image, Layer, Select) have the rest, with their keys: undo and redo, Clip to canvas, Mirror, new Blur, Dust and Hue/Saturation layers, duplicate, rasterise, the flips, the layer order, the merges, and everything a mask can do (Layer ▸ Mask).
+- **At the right**: Adjust (hue, saturation, lightness, brightness, contrast) for the current layer, or an adjustment layer's own settings; its blend mode and opacity; then **Layers**, top first. Click a row to make it current (Ctrl-click and Shift-click select several), drag it to move it in the stack, double-click it to rename it, and right-click it for the Layer menu. The eye shows or hides it.
+- **A mask**: M adds one to the current layer, and its thumbnail appears on the row with the Brush in hand. Click a row's mask to paint the mask, or its picture to paint the picture. Shift-click a mask to turn it off or on, Alt-click it to see it alone.
 - **Undo** and **Redo**: Ctrl+Z and Ctrl+Shift+Z.
 
-Not in a round, though Z has them: opening, importing, saving and exporting, the clipboard, canvas size, brush tips and the shape library (they'd be your own files, and a round's material is the same for everyone), and Cut out subject.
+Not in a round, though Z has them: opening, importing, saving and exporting, the clipboard, canvas size, brush tips and the shape library (they'd be your own files, and a round's material is the same for everyone), Deeper and Cut out subject.
 
 ### Promise
 
 Promise's rules: nothing can be undone, and there are no layers to rearrange. There is one **picture in hand** and, under it, the **ground**: everything already committed, as one layer.
 
 - **Click a picture in the strip** and it's in hand. The next one you place commits the one before into the ground.
-- **Enter** commits the picture in hand. **Delete** throws it away for good.
+- **Enter** commits the picture in hand. **Delete** throws it away for good. **Commit** and **Throw away**, at the right, do the same.
 - **Move** and **Gwarp** (G) work the picture in hand. **Blur** (B), **Dust** (D), **Erase** (E) and **Smieer** (S) work it too, or the ground when nothing is in hand.
 - **Select** (Q) is a cutting tool, with the same seven kinds as Full: **Delete** clears what's selected, and **Cut** (Ctrl+X) lifts it out as the new picture in hand, committing the rest. With something selected, the brushes and the adjustments reach only inside it. **Shape** (U) makes a selection from a shape.
 - **Adjust**, at the right, is five strips you push left or right: hue, saturation, lightness, brightness, contrast. The change shows while you hold and is baked into the pixels when you let go. Esc while holding backs out.
@@ -60,11 +62,11 @@ Promise's rules: nothing can be undone, and there are no layers to rearrange. Th
 
 A simplified set, for a first game.
 
-- **Move** (V), **Erase** (E), **Blur** (B) and **Smieer** (S, which smudges). Each brush has a size, a softness and a strength at the right.
-- **Select** (Q): a rectangle, an ellipse or a freehand lasso, chosen from the list on the options bar or by pressing Q again. While something is selected the bar has **Cut** (to a layer of its own, so you can move it), **Delete** and **Deselect**.
+- **Move** (V), **Erase** (E), **Blur** (B) and **Smieer** (S, which smudges). Each brush has a size, a softness and a strength on the options bar.
+- **Select** (Q): a rectangle, an ellipse or a freehand lasso, chosen from the list on the options bar or by pressing Q again. While something is selected the bar has **Cut up** (to a layer of its own, so you can move it), **Delete** and **Deselect**.
 - **Adjust**, at the right: hue, saturation, lightness, brightness and contrast for the current layer.
-- **Layers**, at the right, top first: click one to make it current; **Up** and **Down** move it in the stack (Ctrl+] and Ctrl+[, with Shift to the top or bottom), **Delete** (or the Delete key) takes it off.
-- **Undo** and **Redo**, under the tools: Ctrl+Z and Ctrl+Shift+Z.
+- **Layers**, at the right, top first: click one to make it current, drag it to move it in the stack (or Ctrl+] and Ctrl+[, with Shift to the top or bottom). The Delete key takes it off.
+- **Undo** and **Redo**, in the Edit menu: Ctrl+Z and Ctrl+Shift+Z.
 
 ## Rating the pictures
 

@@ -7004,7 +7004,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -7057,7 +7057,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7209,7 +7209,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-impress"
-version = "0.11.3"
+version = "0.12.0"
 dependencies = [
  "fastrand",
  "i-slint-backend-testing",
