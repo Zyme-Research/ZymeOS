@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [555] #41 — Impress: selection and transform frames with handles stay on screen (2026-12-23)
+What: Every frame, handle, outline and lattice now goes when its gesture ends, the tool or the picture changes, or the round leaves composing. [554] had already fixed the frames left behind while composing in Full and Minimal; still failing were Promise's toolset, which framed the whole canvas with handles whenever nothing was in hand, and every toolset once the picture was handed in, the time was up or the table was left.
+Where: burn/2026-12-22-displays-impress via PR #67
+Choices:
+- The clearing at the round's end is in Impress (`Game::shut`) and acts on the canvas, not only on what the window shows, because a frame a late move asked for would draw the handles again. The shared canvas gains one switch, `Canvas::handles`, on for every other app; `zyme-canvas` keeps its version.
+- A finished selection's ants stay when the tool or the picture changes, as in Z: Cut, Delete and Promise's brushes work inside it. They go on Deselect and when the round leaves composing.
+- Move's handles and Gwarp's lattice stay on the current picture while their tool is in hand, as in Z; in Promise's toolset only over a picture in hand. The Promise app itself still shows them over its ground and isn't changed.
+- The window's tick is now a function (`window::poll`), so the tests run the same steps as the window; they cover all three toolsets, and check that a hand-in is the layers alone.
+- [554]'s Gwarp test asked for a selection by an id that doesn't exist, so its "selected" case selected nothing; corrected. `zyme-impress` 0.11.2 to 0.11.3.
+Files: crates/zyme-impress/src/{game,bench,window,window_tests}.rs, crates/zyme-canvas/src/canvas.rs, crates/zyme-canvas/src/canvas/{poses,tests}.rs, crates/zyme-impress/Cargo.toml, Cargo.lock, apps/impress.md, components.md
+
 ## [554] #40 — Impress: Gwarp works only some of the time (2026-12-23)
 What: Impress didn't show Gwarp's lattice until a drag had already hit one of its nodes, and then left it where that drag ended while the picture moved. Gwarp takes only a press on a node, so most drags missed. The lattice now shows as soon as Gwarp is in hand and follows the picture, as in Z and Promise.
 Where: burn/2026-12-22-displays-impress via PR #66
