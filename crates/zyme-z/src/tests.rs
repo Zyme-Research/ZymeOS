@@ -3,8 +3,10 @@
 //! Files reads it.
 
 use super::*;
+use slint::Model;
 use zyme_canvas::piece::Piece;
 use zyme_canvas::scale::Handle;
+use zyme_format::Blend;
 
 /// More gestures than any Promise budget allows (its largest is 16).
 const MANY: usize = 40;
@@ -2663,7 +2665,7 @@ fn a_row_dragged_in_the_window_reorders_and_lets_its_file_go() {
         });
     }
     show(&app, &mut studio.borrow_mut());
-    let rows: Vec<_> = ElementHandle::find_by_element_id(&app, "App::row-touch").collect();
+    let rows: Vec<_> = ElementHandle::find_by_element_id(&app, "ZLayers::row-touch").collect();
     assert_eq!(rows.len(), 3, "a row per layer");
     let at = |row: usize| {
         let (position, size) = (rows[row].absolute_position(), rows[row].size());
@@ -2750,9 +2752,9 @@ fn a_long_stack_scrolls_by_wheel_and_a_held_drag_reaches_the_top() {
     let (top, height) = (frame.absolute_position(), frame.size().height);
     let x = top.x + 60.0;
     // Only the rows in sight are found, top first.
-    let rows = || -> Vec<_> { ElementHandle::find_by_element_id(&app, "App::row-touch").collect() };
+    let rows = || -> Vec<_> { ElementHandle::find_by_element_id(&app, "ZLayers::row-touch").collect() };
     assert!(rows().len() < 32, "the stack is longer than the list");
-    assert_eq!(ElementHandle::find_by_element_id(&app, "App::layers-bar").count(), 1, "a scroll bar shows");
+    assert_eq!(ElementHandle::find_by_element_id(&app, "ZLayers::layers-bar").count(), 1, "a scroll bar shows");
     let tick = || {
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
         slint::platform::update_timers_and_animations();
@@ -2856,7 +2858,7 @@ fn the_menus_reach_the_studio_through_the_window() {
     assert_eq!(app.get_open_menu(), -1);
 
     // A layer row's right-click: the Layer items.
-    let row = ElementHandle::find_by_element_id(&app, "App::row-touch").next().expect("a row");
+    let row = ElementHandle::find_by_element_id(&app, "ZLayers::row-touch").next().expect("a row");
     let (at, size) = (row.absolute_position(), row.size());
     press(LogicalPosition::new(at.x + size.width - 20.0, at.y + size.height / 2.0), PointerEventButton::Right);
     click("Duplicate layer");
