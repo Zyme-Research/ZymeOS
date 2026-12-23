@@ -1,3 +1,20 @@
+// The background alone: the colour, then the picture over it. What every
+// display but the main one shows ([552]), and what the main one's logo and
+// icons stand on.
+export component Backdrop inherits Rectangle {
+    in property <color> colour;
+    in property <image> picture;
+
+    background: root.colour;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.picture;
+        image-fit: fill;
+    }
+}
+
 // The background under everything (Settings ▸ Background), the same in the
 // one window and on the panels' background layer: the colour, then the
 // person's picture, which Rust fitted at the screen's size in physical
@@ -8,15 +25,9 @@
 import { ShellState } from "state.slint";
 import { Theme } from "theme.slint";
 
-export component Wallpaper inherits Rectangle {
-    background: ShellState.wallpaper-colour;
-
-    Image {
-        width: parent.width;
-        height: parent.height;
-        source: ShellState.wallpaper;
-        image-fit: fill;
-    }
+export component Wallpaper inherits Backdrop {
+    colour: ShellState.wallpaper-colour;
+    picture: ShellState.wallpaper;
 
     // A share of the screen's width (Small a twelfth, Medium an eighth,
     // Large a quarter, [221]), keeping its proportions, never wider than

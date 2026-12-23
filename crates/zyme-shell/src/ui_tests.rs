@@ -15,7 +15,10 @@ use std::rc::Rc;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
 
-use crate::{AppEntry, BarPanel, Desktop, DesktopItem, ShellState, TaskItem, TaskbarPanel, Theme, ThemeLook};
+use crate::{
+    AppEntry, BackdropPanel, BarPanel, Desktop, DesktopItem, ShellState, TaskItem, TaskbarPanel, Theme, ThemeLook,
+    WallpaperPanel,
+};
 
 /// The top bar's height and the taskbar's under Tight bevel ([352],
 /// `Metrics.bar`, `Metrics.taskbar`); Original's are 44px each.
@@ -3044,4 +3047,18 @@ fn custom_theme_bars_measure_as_original_and_take_the_pictures() {
     assert!(bar.global::<crate::CustomTheme>().get_top_bar().image.size().width > 0);
     crate::show_custom_theme(&custom_theme, None);
     assert_eq!(custom_theme.get_taskbar().image.size().width, 0, "none: drawn as Original");
+}
+
+/// A display other than the main one ([552]) has the background and nothing
+/// on it: the logo, on by default, is the main one's.
+#[test]
+fn the_logo_is_on_the_main_displays_wallpaper_alone() {
+    use i_slint_backend_testing::ElementHandle;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let main = WallpaperPanel::new().expect("the wallpaper");
+    main.global::<ShellState>().set_wallpaper_logo(true);
+    let other = BackdropPanel::new().expect("another display's");
+    assert_eq!(ElementHandle::find_by_accessible_label(&main, "ZymeOS").count(), 1);
+    assert_eq!(ElementHandle::find_by_accessible_label(&other, "ZymeOS").count(), 0);
 }
