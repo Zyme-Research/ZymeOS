@@ -23,7 +23,7 @@
 //! wallpaper, the shell hears its own drag and feeds it to Slint as pointer
 //! motion, so the in-surface drag carries on as if nothing happened.
 //!
-//! Every panel goes on one output, the home ([372]): the one Settings ▸
+//! Every panel but the backdrops goes on one output, the home ([372]): the one Settings ▸
 //! Displays chose as primary (`displays.primary`, handed in through
 //! [`Panels::set_primary`]) while it's present, else the first present, in
 //! the order the compositor announced them ([`home`]). The outputs and their
@@ -32,6 +32,11 @@
 //! layout and is gone from them. A layer surface can't change output, so
 //! when the home moves (a new primary, the primary unplugged or back) each
 //! shown panel's surface is made again on the new one.
+//!
+//! Every other output gets a backdrop ([552]): the wallpaper alone, a panel
+//! that stays on the one output it was made for ([`Panels::place_on`]).
+//! `main` makes and drops them to match [`Panels::elsewhere`] whenever the
+//! outputs or the home change.
 
 use std::cell::{Cell, RefCell};
 use std::io::Read as _;
@@ -107,6 +112,13 @@ impl Spec {
         }
     }
 
+    /// The wallpaper on an output other than the home: the whole output,
+    /// under every window, with nothing on it to type or click at. It still
+    /// takes the pointer, so the cursor over it is the shell's.
+    pub fn backdrop() -> Self {
+        Self { namespace: "zyme-backdrop", keyboard: KeyboardInteractivity::None, ..Self::wallpaper() }
+    }
+
     /// Along the top edge; windows keep clear of all of it.
     pub fn top_bar(height: u32) -> Self {
         Self {
@@ -154,6 +166,11 @@ pub struct Panels {
     shared: Rc<Shared>,
 }
 
+/// An output present now, other than the home. One unplugged and plugged in
+/// again is another output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output(wl_output::WlOutput);
+
 impl Panels {
     /// Gives a panel its place: before `show()`, or again while it's shown
     /// (a change of look gives the bars new heights, [354]), which the
@@ -163,6 +180,28 @@ impl Panels {
             panel.spec.set(Some(spec));
             panel.replace();
         }
+    }
+
+    /// Gives a panel its place on `output` for good: it doesn't follow the
+    /// home. Before `show()`.
+    pub fn place_on(&self, window: &slint::Window, spec: Spec, output: &Output) {
+        if let Some(panel) = self.shared.live_panels().into_iter().find(|panel| std::ptr::eq(&panel.window, window)) {
+            *panel.pinned.borrow_mut() = Some(output.0.clone());
+            panel.spec.set(Some(spec));
+        }
+    }
+
+    /// The outputs present that need a backdrop: all but the home
+    /// ([`others`]).
+    pub fn elsewhere(&self) -> Vec<Output> {
+        let wl = self.shared.wl.borrow();
+        others(wl.home.as_ref(), &wl.present()).into_iter().map(Output).collect()
+    }
+
+    /// `hook` hears that the outputs changed (one came, changed or went),
+    /// once the panels are on their home.
+    pub fn on_outputs(&self, hook: impl Fn() + 'static) {
+        *self.shared.outputs_changed.borrow_mut() = Some(Rc::new(hook));
     }
 
     /// The output chosen as primary (`displays.primary`), or none. The
@@ -312,6 +351,15 @@ pub fn home<'a>(primary: Option<&str>, present: &[&'a str]) -> Option<&'a str> {
         .or_else(|| present.first().copied())
 }
 
+/// The outputs that get a backdrop ([552]), from the home and the outputs
+/// present: every one but the home, which has the wallpaper itself. None
+/// while there's no home yet: the wallpaper hasn't landed, and any of them
+/// may be the one it lands on.
+pub fn others<T: PartialEq + Clone>(home: Option<&T>, present: &[T]) -> Vec<T> {
+    let Some(home) = home else { return Vec::new() };
+    present.iter().filter(|output| *output != home).cloned().collect()
+}
+
 /// Connects to the compositor and makes this the Slint platform. Fails when
 /// there is no Wayland session or no layer shell (GNOME, X11), or no GPU.
 pub fn install() -> Result<Panels, PlatformError> {
@@ -383,6 +431,7 @@ pub fn install() -> Result<Panels, PlatformError> {
         start: Instant::now(),
         quit: Cell::new(false),
         away: RefCell::new(None),
+        outputs_changed: RefCell::new(None),
     });
     shared.rehome();
     slint::platform::set_platform(Box::new(PanelPlatform { shared: Rc::clone(&shared) }))
@@ -441,6 +490,8 @@ struct Shared {
     quit: Cell<bool>,
     /// Hears whether the shell's own drag is off its origin.
     away: RefCell<Option<AwayHook>>,
+    /// Hears that the outputs changed ([`Panels::on_outputs`]).
+    outputs_changed: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl Shared {
@@ -462,9 +513,14 @@ impl Shared {
     fn rehome(&self) {
         let home = {
             let mut wl = self.wl.borrow_mut();
-            let present: Vec<(wl_output::WlOutput, String)> = wl
-                .outputs
-                .outputs()
+            let present = wl.present();
+            // An output that went is no place to make a surface: until
+            // another is home, the compositor chooses.
+            if wl.home.as_ref().is_some_and(|home| !present.contains(home)) {
+                wl.home = None;
+            }
+            let present: Vec<(wl_output::WlOutput, String)> = present
+                .into_iter()
                 .filter_map(|output| {
                     let name = wl.outputs.info(&output)?.name?;
                     Some((output, name))
@@ -523,7 +579,13 @@ impl Shared {
                             hook(away);
                         }
                     }
-                    Pending::Rehome => self.rehome(),
+                    Pending::Rehome => {
+                        self.rehome();
+                        let hook = self.outputs_changed.borrow().clone();
+                        if let Some(hook) = hook {
+                            hook();
+                        }
+                    }
                     Pending::Call(call) => call(),
                     Pending::Quit => self.quit.set(true),
                 }
@@ -545,6 +607,7 @@ impl Platform for PanelPlatform {
             renderer,
             shared: Rc::clone(&self.shared),
             spec: Cell::new(None),
+            pinned: RefCell::new(None),
             shown: Cell::new(false),
             mapped: RefCell::new(None),
             size: Cell::new((0, 0)),
@@ -634,6 +697,9 @@ struct Panel {
     renderer: FemtoVGWGPURenderer,
     shared: Rc<Shared>,
     spec: Cell<Option<Spec>>,
+    /// The one output it stays on (a backdrop); none for the rest, which
+    /// go on the home.
+    pinned: RefCell<Option<wl_output::WlOutput>>,
     /// Slint has it shown. It stays shown while its surface is made again
     /// on another output, or waits for one after its output went.
     shown: Cell<bool>,
@@ -658,15 +724,10 @@ impl Panel {
         let spec = self.spec.get().ok_or("a panel was shown before it was placed")?;
         let shared = &self.shared;
         let mut wl = shared.wl.borrow_mut();
+        let output = self.pinned.borrow().clone().or_else(|| wl.home.clone());
         let surface = wl.compositor.create_surface(&shared.qh);
-        let layer = wl.layer_shell.create_layer_surface(
-            &shared.qh,
-            surface,
-            spec.layer,
-            Some(spec.namespace),
-            wl.home.as_ref(),
-        );
-        let output = wl.home.clone();
+        let layer =
+            wl.layer_shell.create_layer_surface(&shared.qh, surface, spec.layer, Some(spec.namespace), output.as_ref());
         // A new surface starts at scale 1 as smithay-client-toolkit sees
         // it; the output it enters says otherwise if it should.
         self.scale.set(1);
@@ -714,17 +775,24 @@ impl Panel {
 
     /// Makes a shown panel's surface again on `home` when it's on another
     /// output or has none (its output went); a hidden one maps there when
-    /// shown.
+    /// shown. A backdrop's home is its own output: it never moves, and once
+    /// that has gone it waits to be dropped.
     fn go_home(&self, home: Option<&wl_output::WlOutput>) {
         if !self.shown.get() {
             return;
         }
+        let pinned = self.pinned.borrow().clone();
+        if pinned.as_ref().is_some_and(|output| !self.shared.wl.borrow().present().contains(output)) {
+            self.unmap();
+            return;
+        }
+        let home = pinned.as_ref().or(home);
         if self.mapped.borrow().as_ref().is_some_and(|mapped| mapped.output.as_ref() == home) {
             return;
         }
         self.unmap();
         if let Err(err) = self.map() {
-            eprintln!("zyme-shell: could not move a panel to the primary display: {err}");
+            eprintln!("zyme-shell: could not move a panel to its display: {err}");
         }
     }
 
@@ -807,8 +875,12 @@ impl Panel {
         self.dirty.set(true);
     }
 
+    /// A scale heard before the surface's first configure is only kept: the
+    /// size is still the last surface's, and drawing at it would give the
+    /// compositor a frame it hasn't asked for, which ends the connection.
     fn set_scale(&self, scale: i32) {
-        if self.scale.replace(scale) != scale {
+        let configured = self.mapped.borrow().as_ref().is_some_and(|mapped| mapped.config.is_some());
+        if self.scale.replace(scale) != scale && configured {
             let (width, height) = self.size.get();
             self.configure(width, height);
         }
@@ -927,7 +999,7 @@ struct Wl {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<ThemedPointer>,
     keyboard_focus: Option<WlSurface>,
-    /// The output every panel goes on ([`home`]): the primary while it's
+    /// The output every panel but the backdrops goes on ([`home`]): the primary while it's
     /// present, else the first. With no output named, the one the first
     /// panel landed on, so the start menu opens there too, not wherever
     /// focus happens to be.
@@ -962,6 +1034,12 @@ struct Told {
 }
 
 impl Wl {
+    /// The outputs present, in the order the compositor announced them,
+    /// once it has described each.
+    fn present(&self) -> Vec<wl_output::WlOutput> {
+        self.outputs.outputs().filter(|output| self.outputs.info(output).is_some()).collect()
+    }
+
     fn key(&mut self, event: &KeyEvent, make: fn(SharedString) -> WindowEvent) {
         if let (Some(surface), Some(text)) = (&self.keyboard_focus, key_text(event)) {
             let window_event = make(text);
@@ -1649,6 +1727,25 @@ mod tests {
             .map(|present| home(primary, present))
             .collect();
         assert_eq!(seen, [Some("HDMI-A-1"), Some("eDP-1"), Some("HDMI-A-1")]);
+    }
+
+    #[test]
+    fn every_output_but_the_home_gets_a_backdrop() {
+        assert_eq!(others(Some(&"DP-1"), &["DP-1", "DP-2", "HDMI-A-1"]), ["DP-2", "HDMI-A-1"]);
+        assert_eq!(others(Some(&"DP-1"), &["DP-1"]), [""; 0], "one display: the wallpaper alone");
+        assert_eq!(others(Some(&"DP-1"), &[]), [""; 0], "none left");
+        assert_eq!(others(None, &["DP-1", "DP-2"]), [""; 0], "the wallpaper hasn't landed yet");
+    }
+
+    #[test]
+    fn the_backdrops_follow_the_home_as_outputs_come_and_go() {
+        let backdrops =
+            |primary: Option<&str>, present: &[&'static str]| others(home(primary, present).as_ref(), present);
+        let both = ["eDP-1", "HDMI-A-1"];
+        assert_eq!(backdrops(None, &both), ["HDMI-A-1"]);
+        assert_eq!(backdrops(Some("HDMI-A-1"), &both), ["eDP-1"], "a new primary: they change places");
+        assert_eq!(backdrops(Some("HDMI-A-1"), &["eDP-1"]), [""; 0], "the primary unplugged: the other is home");
+        assert_eq!(backdrops(Some("HDMI-A-1"), &["eDP-1", "HDMI-A-1"]), ["eDP-1"], "and back");
     }
 
     #[test]

@@ -8,7 +8,7 @@ import { TopBar } from "bar.slint";
 import { Taskbar } from "taskbar.slint";
 import { StartMenu } from "start-menu.slint";
 import { DesktopIcons } from "desktop-icons.slint";
-import { Wallpaper } from "wallpaper.slint";
+import { Backdrop, Wallpaper } from "wallpaper.slint";
 import { PinMenu } from "pin-menu.slint";
 import { KeysSheet } from "keys-sheet.slint";
 import { ZDocsMenu } from "@zyme/controls.slint";
@@ -38,6 +38,23 @@ export component WallpaperPanel inherits Window {
         y: Metrics.bar;
         width: parent.width;
         height: parent.height - Metrics.bar - Metrics.taskbar;
+    }
+}
+
+// The background layer of every display but the main one ([552]): the
+// background, with no logo and no icons. Rust gives each its picture, fitted
+// to its own display.
+export component BackdropPanel inherits Window {
+    in property <color> colour;
+    in property <image> picture;
+
+    background: root.colour;
+
+    Backdrop {
+        width: parent.width;
+        height: parent.height;
+        colour: root.colour;
+        picture: root.picture;
     }
 }
 
