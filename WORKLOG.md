@@ -12,6 +12,20 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [571] #59 — Move the repository to a Zyme Research organization (2026-12-23)
+
+What: The packages' `Source:` lines, Zyme Lite's model downloads, the export notes and the records name `Zyme-Research/ZymeOS` as the project's home. The records also say that machines installed with keyring 0.2.0 can't update since the transfer. The issue stays open for the author's steps: a signed release with `zyme-archive-keyring` 0.2.1, a way back for the machines already installed, a new ISO, the DNS CNAME, the links on the website and blog, and an installed machine seen updating from the new address.
+
+Where: burn/2026-12-22-displays-impress via PR #69
+
+Choices:
+- `zyme-branding`, `zyme-splash`, `zyme-tools` and `zyme-installer` go up a patch version: `core/distro.md` says a `build/meta` package bumps whenever its contents change, and theirs were already published. `zyme-desktop` 0.24.0 and `zyme-archive-keyring` 0.2.1 are above what is published, so they stay.
+- `zyme-lite` is 0.6.1: 0.6.0 is published, and installed machines only take the new download address under a higher version. The old address still redirects.
+- `core/distro.md` no longer says the first apt address redirects to the new one; it ends in a 404. What restores those machines is listed there as outstanding.
+- Dated decisions keep `stewratt/ZymeOS` as written, with a line on where it lives now. The README needed no change: its links are relative.
+
+Files: `build/meta/*/usr/share/doc/*/copyright`, four `DEBIAN/control`, `crates/zyme-lite/src/models.rs`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `blendbench/tools/onnx_release/NOTES.md`, `CONTEXT.md`, `core/distro.md`, `core/going-public.md`, `components.md`
+
 ## [556] #42 — Impress: the workspace rebuilt on Z's Layers panel, toolbar, masks, adjustments and undo (2026-12-23)
 
 What: Impress's composing screen is now laid out as Z's and built from Z's own parts: LAYERS, ADJUST, blend and opacity, the tool bar, options bar, menus and right-click menus. Full has all of it, Minimal the same panels with what it has, and Promise's toolset the Promise app's right side.
