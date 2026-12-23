@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zyme_canvas::{Canvas, Kind};
+use zyme_canvas::{Canvas, Kind, SelectKey};
 use zyme_impress::deal::{self, PICTURES};
 use zyme_impress::find::Round;
 use zyme_impress::host::{Host, Options};
@@ -107,7 +107,8 @@ pub struct Game {
     pub bench: Bench,
     /// This round's building, once dealt to you.
     pub building: Option<Building>,
-    /// A deal has just cleared the canvas: the window draws it afresh.
+    /// A deal has just cleared the canvas, or the round's end shut it: the
+    /// window draws it afresh.
     fresh: bool,
     /// The picture on show, read once as it came, and your stars for it.
     pub shown: Option<OnShow>,
@@ -246,7 +247,7 @@ impl Game {
         self.building.as_ref().is_some_and(|b| b.handed_in)
     }
 
-    /// The canvas was cleared by a deal since the window last asked.
+    /// The canvas was cleared by a deal, or shut, since the window last asked.
     pub fn take_fresh(&mut self) -> bool {
         std::mem::take(&mut self.fresh)
     }
@@ -291,9 +292,26 @@ impl Game {
             Ok(_) => {
                 building.handed_in = true;
                 self.status.clear();
+                self.shut();
             }
             Err(e) => self.status = format!("Couldn't hand the picture in: {e}"),
         }
+    }
+
+    /// The canvas shut, as the round leaves composing ([555]): a drag under
+    /// way lands, and everything drawn over the picture goes (what's
+    /// selected, an outline or a shape not yet placed, the handles, Gwarp's
+    /// lattice, Mirror's guide). *Put away on the canvas itself, not only on
+    /// screen: a frame the last move asked for, or the view resized, would
+    /// draw them again.* The next deal's canvas is a new one.
+    fn shut(&mut self) {
+        self.canvas.pointer_up();
+        // A shape or an open outline goes with its tool.
+        self.canvas.choose_tool(Kind::Move);
+        self.canvas.selecting(SelectKey::Deselect);
+        self.canvas.piece.mirror.on = false;
+        self.canvas.handles = false;
+        self.fresh = true;
     }
 
     /// Where a picture is kept: every app's export folder, the output, or
@@ -475,6 +493,7 @@ impl Game {
         self.shown = None;
         self.results.clear();
         self.winner_kept = None;
+        self.shut();
     }
 
     /// Back to the opening screen, saying why.
@@ -530,7 +549,11 @@ impl Game {
                 Event::Results { round, rows, pictures } => self.counted(round, &rows, &pictures),
                 // The host's clock ran out: what's on the canvas goes in as
                 // it stands. A machine never ends its round by its own time.
-                Event::TimeUp { round } if self.building.as_ref().is_some_and(|b| b.round == round) => self.hand_in(),
+                // Shut even if it couldn't be handed in.
+                Event::TimeUp { round } if self.building.as_ref().is_some_and(|b| b.round == round) => {
+                    self.hand_in();
+                    self.shut();
+                }
                 _ => {}
             }
         }

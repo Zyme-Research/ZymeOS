@@ -457,13 +457,26 @@ fn drag(app: &App, from: (f32, f32), to: (f32, f32)) {
 }
 
 fn press_and_move(app: &App, from: (f32, f32), to: (f32, f32)) {
+    press_and_move_with(app, from, to, false);
+}
+
+/// `press_and_move`, with Ctrl/Cmd held at the press or not (`control`).
+fn press_and_move_with(app: &App, from: (f32, f32), to: (f32, f32), control: bool) {
     let state = app.global::<CanvasState>();
     let (x, y, zoom) = (state.get_origin_x(), state.get_origin_y(), state.get_zoom());
     let on_screen = |at: (f32, f32)| (x + at.0 * zoom, y + at.1 * zoom);
     let (from, to) = (on_screen(from), on_screen(to));
-    state.invoke_pressed(from.0, from.1, false);
+    state.invoke_pressed(from.0, from.1, control);
     state.invoke_moved(to.0, to.1);
     // The frame the move asked for.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+}
+
+/// The pointer, still down, on to `to` in canvas pixels.
+fn move_to(app: &App, to: (f32, f32)) {
+    let state = app.global::<CanvasState>();
+    let (x, y, zoom) = (state.get_origin_x(), state.get_origin_y(), state.get_zoom());
+    state.invoke_moved(x + to.0 * zoom, y + to.1 * zoom);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
 }
 
@@ -528,7 +541,7 @@ fn a_gwarp_drag_on_a_node_shown_always_bends_the_picture() {
                 drag(&app, outside, (outside.0 - 90.0, outside.1 + 60.0));
             }),
             ("selected", &|| {
-                app.invoke_command("select.kind.rectangle".into());
+                app.invoke_command("select.kind.marquee".into());
                 let (x, y) = centre();
                 drag(&app, (x - 60.0, y - 40.0), (x + 60.0, y + 40.0));
             }),
@@ -568,6 +581,445 @@ fn a_gwarp_drag_on_a_node_shown_always_bends_the_picture() {
     }
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
+}
+
+/// A two-player round under way, the host's worked through the window's own
+/// callbacks and ticks.
+struct Played {
+    app: App,
+    ann: Rc<RefCell<Game>>,
+    bo: Game,
+    dirs: [PathBuf; 2],
+}
+
+impl Played {
+    fn new(app: App, name: &str, toolset: Toolset, compose: Duration) -> Played {
+        let dirs = [scratch(&format!("{name}-host")), scratch(&format!("{name}-joiner"))];
+        let mut ann = named(&dirs[0], "ann");
+        let mut bo = named(&dirs[1], "bo");
+        pictures(&dirs[0].join("Zyme"), 10);
+        ann.set_toolset(toolset);
+        table_timed(&mut ann, &mut bo, Timing { compose, collect: Duration::from_secs(5), show: SHOWN });
+        let ann = Rc::new(RefCell::new(ann));
+        window::wire(&app, &ann);
+        app.global::<CanvasState>().invoke_view_resized(1000.0, 700.0);
+        let mut played = Played { app, ann, bo, dirs };
+        played.start();
+        played
+    }
+
+    /// The host's Start, or Next round, to everyone building.
+    fn start(&mut self) {
+        self.app.invoke_start_round();
+        self.until("both building", |ann, bo| ann.can_build() && bo.can_build());
+    }
+
+    /// Ticks both machines, the host's window as it ticks itself.
+    fn until(&mut self, what: &str, done: impl Fn(&Game, &Game) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            {
+                let mut ann = self.ann.borrow_mut();
+                if window::poll(&self.app, &mut ann) {
+                    window::show(&self.app, &ann);
+                }
+            }
+            self.bo.poll();
+            if done(&self.ann.borrow(), &self.bo) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never: {what}");
+    }
+
+    fn command(&self, id: &str) {
+        self.app.invoke_command(id.into());
+    }
+
+    fn key(&self, key: slint::platform::Key) {
+        self.app.invoke_dispatch(KeyPress { text: key.into(), ..KeyPress::default() });
+    }
+
+    /// The current picture's bounds on the canvas.
+    fn bounds(&self) -> zyme_canvas::rect::Rect {
+        self.ann.borrow().canvas.piece.layer_rect()
+    }
+
+    /// One picture alone on the canvas, nothing selected, Move in hand.
+    fn afresh(&self) {
+        self.command("select.deselect");
+        self.command("tool.move");
+        if self.ann.borrow().bench.toolset == Toolset::Promise {
+            self.command("hand.throw");
+        } else {
+            while layers(&self.ann.borrow()) > 0 {
+                self.command("layer.delete");
+            }
+        }
+        self.app.invoke_place(0);
+        assert!(self.app.global::<CanvasState>().get_grips(), "a picture placed has Move's handles");
+    }
+
+    /// Begins `gesture` and leaves the pointer down (a polygon's on its third corner).
+    fn hold(&self, gesture: &str) {
+        let rect = self.bounds();
+        let (x0, y0, x1, y1) = (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
+        let centre = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let by = |at: (f32, f32), dx: f32, dy: f32| (at.0 + dx, at.1 + dy);
+        let kind = |id: &str| self.command(&format!("select.kind.{id}"));
+        match gesture {
+            "move" => press_and_move(&self.app, centre, by(centre, 120.0, 80.0)),
+            "scale" => press_and_move(&self.app, (x1, y1), (x1 - 120.0, y1 - 70.0)),
+            "turn" => {
+                // Just outside the corner, past its handle, on the screen.
+                let off = 18.0 / self.app.global::<CanvasState>().get_zoom();
+                press_and_move(&self.app, (x1 + off, y1 + off), (x1 - 90.0, y1 + off + 90.0));
+            }
+            "distort" => press_and_move_with(&self.app, (x1, y1), (x1 + 70.0, y1 + 40.0), true),
+            "gwarp" => {
+                self.command("tool.warp");
+                press_and_move(&self.app, (x0, y0), (x0 + 70.0, y0 + 50.0));
+            }
+            "shape" => {
+                self.command("tool.shape");
+                press_and_move(&self.app, centre, by(centre, 200.0, 150.0));
+            }
+            "polygon" => {
+                kind("polygon");
+                drag(&self.app, centre, centre);
+                drag(&self.app, by(centre, 200.0, 0.0), by(centre, 200.0, 0.0));
+                press_and_move(&self.app, by(centre, 200.0, 90.0), by(centre, 200.0, 150.0));
+            }
+            "lasso" => {
+                kind("lasso");
+                press_and_move(&self.app, centre, by(centre, 200.0, 0.0));
+                move_to(&self.app, by(centre, 200.0, 150.0));
+            }
+            select => {
+                kind(select);
+                press_and_move(&self.app, centre, by(centre, 200.0, 150.0));
+            }
+        }
+        let ann = self.ann.borrow();
+        let canvas = &ann.canvas;
+        let under_way = match gesture {
+            "move" => canvas.doing() == "move",
+            "scale" => canvas.scaling().is_some(),
+            "turn" => canvas.turning(),
+            "distort" => canvas.posing() && !canvas.turning(),
+            "gwarp" => canvas.warping(),
+            "shape" => canvas.placing(),
+            "quick" => canvas.stroking() && canvas.selection().is_some(),
+            _ => canvas.stroking() && canvas.outlining(),
+        };
+        assert!(under_way, "{gesture} isn't under way: {}", canvas.doing());
+    }
+
+    /// The handles, frame or lattice shown that aren't the current
+    /// picture's as it is now.
+    fn astray(&self) -> Vec<String> {
+        let state = self.app.global::<CanvasState>();
+        let ann = self.ann.borrow();
+        let (at, rect) = (state.get_bounds(), ann.canvas.piece.layer_rect());
+        let around = (at.x0, at.y0, at.x1, at.y1) == (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
+        let nodes: Vec<(f32, f32)> = state.get_nodes().iter().map(|node| (node.x, node.y)).collect();
+        let own = nodes == ann.canvas.nodes() && state.get_guides() == ann.canvas.guides().as_str();
+        if (around || !state.get_grips()) && own { Vec::new() } else { frames(&self.app) }
+    }
+
+    fn release(&self) {
+        self.app.global::<CanvasState>().invoke_released();
+        // Any frame a move had asked for.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    }
+}
+
+impl Drop for Played {
+    fn drop(&mut self) {
+        for dir in &self.dirs {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// How long each picture is shown in a `Played` round.
+const SHOWN: Duration = Duration::from_millis(300);
+
+/// The gestures that draw a frame, handles, a mesh or an outline, in the
+/// toolsets that have them.
+fn gestures(toolset: Toolset) -> Vec<&'static str> {
+    let mut gestures = vec!["move", "scale", "turn", "distort", "marquee", "ellipse", "lasso"];
+    if toolset != Toolset::Minimal {
+        gestures.extend(["polygon", "quick", "gwarp", "shape"]);
+    }
+    gestures
+}
+
+/// Everything the window draws over the picture, by name and place.
+fn overlays(app: &App) -> Vec<String> {
+    let state = app.global::<CanvasState>();
+    let mut shown = Vec::new();
+    if state.get_grips() {
+        let at = state.get_bounds();
+        shown.push(format!("handles {} {} {} {}", at.x0, at.y0, at.x1, at.y1));
+    }
+    let nodes: Vec<String> = state.get_nodes().iter().map(|node| format!("{:.0} {:.0}", node.x, node.y)).collect();
+    if !nodes.is_empty() {
+        shown.push(format!("nodes {}", nodes.join(", ")));
+    }
+    for (what, path) in [
+        ("mesh or frame", state.get_guides()),
+        ("ants", state.get_ants_even()),
+        ("ants", state.get_ants_odd()),
+        ("outline", state.get_outline_even()),
+        ("outline", state.get_outline_odd()),
+    ] {
+        if !path.is_empty() {
+            shown.push(format!("{what} {path}"));
+        }
+    }
+    for (what, on) in [
+        ("mirror's guide", state.get_mirror_vertical() || state.get_mirror_horizontal()),
+        ("a handle held", state.get_scaling() >= 0),
+        ("a turn held", state.get_turning()),
+        ("a brush's size held", state.get_resizing()),
+    ] {
+        if on {
+            shown.push(what.to_owned());
+        }
+    }
+    shown
+}
+
+/// `overlays` without the ants of a finished selection, which stay with any
+/// tool until it's deselected.
+fn frames(app: &App) -> Vec<String> {
+    overlays(app).into_iter().filter(|shown| !shown.starts_with("ants")).collect()
+}
+
+/// While composing ([555]): a gesture's frame, handles, mesh or outline go
+/// when it ends, is cancelled, the tool changes or the picture changes.
+fn no_frame_is_left_while_composing(toolset: Toolset) {
+    use slint::platform::Key;
+    let played = Played::new(window(), &format!("frames-{}", toolset.name()), toolset, Duration::from_secs(600));
+    let app = &played.app;
+    let mut wrong = Vec::new();
+    let mut check = |case: String, left: Vec<String>| {
+        if !left.is_empty() {
+            wrong.push(format!("{case}: {left:?}"));
+        }
+    };
+    // What's shown that `then` isn't: a frame where the picture isn't.
+    let unlike = |now: Vec<String>, then: &[String]| if now == then { Vec::new() } else { now };
+    for gesture in gestures(toolset) {
+        let moves = matches!(gesture, "move" | "scale" | "turn" | "distort");
+        // The tool changed under the pointer, let go, and changed again.
+        played.afresh();
+        played.hold(gesture);
+        played.command("tool.erase");
+        played.release();
+        played.command("tool.erase");
+        check(format!("{gesture}, the tool changed"), frames(app));
+        played.command("select.deselect");
+        check(format!("{gesture}, deselected"), overlays(app));
+
+        // Esc under the pointer: what was there before the press.
+        played.afresh();
+        if gesture == "gwarp" {
+            played.command("tool.warp");
+        }
+        let before = frames(app);
+        played.hold(gesture);
+        played.key(Key::Escape);
+        played.release();
+        if gesture == "gwarp" {
+            // A warp that has bent the picture isn't backed out of: it lands.
+            check(format!("{gesture}, Esc"), played.astray());
+        } else if moves {
+            check(format!("{gesture}, Esc"), unlike(frames(app), &before));
+        } else {
+            check(format!("{gesture}, Esc"), overlays(app));
+        }
+
+        // Let go: a selection's outline goes, or is closed by Enter.
+        if !moves && gesture != "gwarp" {
+            played.afresh();
+            played.hold(gesture);
+            played.release();
+            if matches!(gesture, "polygon" | "shape") {
+                assert!(!frames(app).is_empty(), "{gesture} waits for Enter");
+                played.key(Key::Return);
+            }
+            check(format!("{gesture}, done"), frames(app));
+            assert!(app.global::<CanvasState>().get_selected(), "{gesture} selected nothing");
+        }
+
+        // Another picture taken up: only its own frame shows, as a fresh
+        // one's does.
+        if moves || gesture == "gwarp" {
+            let tool = if moves { "tool.move" } else { "tool.warp" };
+            played.afresh();
+            played.command(tool);
+            let fresh = frames(app);
+            played.hold(gesture);
+            played.release();
+            app.invoke_place(0);
+            played.command(tool);
+            check(format!("{gesture}, another placed"), unlike(frames(app), &fresh));
+            if toolset != Toolset::Promise {
+                let first = {
+                    app.invoke_pick_layer(1, false);
+                    frames(app)
+                };
+                app.invoke_pick_layer(0, false);
+                check(format!("{gesture}, another picked"), unlike(frames(app), &fresh));
+                app.invoke_pick_layer(1, false);
+                check(format!("{gesture}, picked again"), unlike(frames(app), &first));
+                // The picture back from a delete (its pose or its warp isn't
+                // kept through one: the frame is its bounds again).
+                played.command("layer.delete");
+                played.command("edit.undo");
+                app.invoke_pick_layer(1, false);
+                check(format!("{gesture}, deleted and undone"), played.astray());
+            }
+            // The picture gone.
+            if toolset == Toolset::Promise {
+                played.command("hand.commit");
+                check(format!("{gesture}, committed"), overlays(app));
+                app.invoke_place(0);
+                played.command("hand.throw");
+                check(format!("{gesture}, thrown away"), overlays(app));
+            } else {
+                played.command("layer.delete");
+                played.command("layer.delete");
+                check(format!("{gesture}, every picture deleted"), overlays(app));
+            }
+        }
+        if (moves || gesture == "gwarp") && toolset != Toolset::Promise {
+            played.afresh();
+            played.command(if moves { "tool.move" } else { "tool.warp" });
+            let fresh = frames(app);
+            played.hold(gesture);
+            played.release();
+            check(format!("{gesture}, let go"), played.astray());
+            played.command("edit.undo");
+            check(format!("{gesture}, undone"), unlike(frames(app), &fresh));
+            played.command("edit.redo");
+            check(format!("{gesture}, redone"), played.astray());
+        }
+    }
+    assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_full() {
+    no_frame_is_left_while_composing(Toolset::Full);
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_minimal() {
+    no_frame_is_left_while_composing(Toolset::Minimal);
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_promise() {
+    no_frame_is_left_while_composing(Toolset::Promise);
+}
+
+/// Once the round leaves composing ([555]), by Done, the host's time's up
+/// or leaving the table, with any gesture still under the pointer: nothing
+/// is drawn over the picture, then or after the pointer's late moves, its
+/// release and the view resized; nor through the showing and the results,
+/// nor on the next round's canvas. What's handed in is the picture alone.
+fn no_frame_outlasts_composing(toolset: Toolset) {
+    let mut wrong = Vec::new();
+    let mut check = |case: String, app: &App| {
+        let left = overlays(app);
+        if !left.is_empty() {
+            wrong.push(format!("{case}: {left:?}"));
+        }
+    };
+    let late = |played: &Played| {
+        let state = played.app.global::<CanvasState>();
+        state.invoke_moved(300.0, 300.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+        played.release();
+        state.invoke_view_resized(900.0, 640.0);
+        state.invoke_view_resized(1000.0, 700.0);
+    };
+    let name = format!("over-{}", toolset.name());
+    let mut played = Played::new(window(), &name, toolset, Duration::from_secs(600));
+    for gesture in gestures(toolset) {
+        // Something selected too, and Full's Mirror on.
+        played.afresh();
+        played.command("select.all");
+        played.command("image.mirror");
+        played.hold(gesture);
+        let before = own_pictures(&played.dirs[0]);
+        // A move whose frame is still to come as Done is pressed.
+        played.app.global::<CanvasState>().invoke_moved(420.0, 380.0);
+        played.app.invoke_hand_in();
+        assert!(played.ann.borrow().handed_in());
+        check(format!("{gesture}, Done"), &played.app);
+        late(&played);
+        check(format!("{gesture}, after Done"), &played.app);
+        let handed = zyme_format::flatten(&played.ann.borrow().canvas.piece.doc);
+        // What's kept is what's sent, byte for byte.
+        let kept: Vec<_> = own_pictures(&played.dirs[0]).into_iter().filter(|path| !before.contains(path)).collect();
+        assert_eq!(kept.len(), 1, "{gesture}: one picture kept");
+        let sent = image::open(&kept[0]).expect("a png").into_rgba8();
+        assert!(sent == handed, "{gesture}: what was handed in isn't the picture alone");
+        played.bo.done();
+        played.until("the showing", |ann, _| ann.screen() == game::Screen::Showing);
+        check(format!("{gesture}, the showing"), &played.app);
+        played.until("the results", |ann, _| ann.screen() == game::Screen::Results);
+        check(format!("{gesture}, the results"), &played.app);
+        played.start();
+        check(format!("{gesture}, the next round"), &played.app);
+    }
+    // Leaving the table mid-gesture.
+    played.afresh();
+    played.hold("scale");
+    played.app.invoke_leave();
+    {
+        let mut ann = played.ann.borrow_mut();
+        window::poll(&played.app, &mut ann);
+    }
+    check("left the table".to_owned(), &played.app);
+    late(&played);
+    check("after leaving the table".to_owned(), &played.app);
+    drop(played);
+
+    // The host's clock runs out on a gesture; one of each kind of overlay.
+    let cut_off: &[&str] =
+        if toolset == Toolset::Minimal { &["turn", "lasso"] } else { &["gwarp", "shape", "polygon"] };
+    for gesture in cut_off {
+        let mut played =
+            Played::new(App::new().expect("window"), &format!("{name}-clock"), toolset, Duration::from_secs(3));
+        played.afresh();
+        played.hold(gesture);
+        played.until("time's up", |ann, _| ann.handed_in());
+        check(format!("{gesture}, time's up"), &played.app);
+        late(&played);
+        check(format!("{gesture}, after time's up"), &played.app);
+    }
+    assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_full() {
+    no_frame_outlasts_composing(Toolset::Full);
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_minimal() {
+    no_frame_outlasts_composing(Toolset::Minimal);
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_promise() {
+    no_frame_outlasts_composing(Toolset::Promise);
 }
 
 /// What a game shows of the picture on show: its round, its place and its
@@ -651,7 +1103,12 @@ fn build_and_hand_in(games: &mut [&mut Game]) {
 /// A host and a joiner seated at one table over loopback.
 fn table_of_two(ann: &mut Game, bo: &mut Game) {
     let long = Duration::from_secs(60);
-    host_for(ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+    table_timed(ann, bo, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+}
+
+/// `table_of_two`, with a clock of its own.
+fn table_timed(ann: &mut Game, bo: &mut Game, timing: Timing) {
+    host_for(ann, timing);
     until(&mut [&mut *ann], "the host seated", |g| g[0].seated.is_some());
     let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
     bo.join_address(&address.to_string());
