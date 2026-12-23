@@ -12,6 +12,21 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [556] #42 — Impress: the workspace rebuilt on Z's Layers panel, toolbar, masks, adjustments and undo (2026-12-23)
+
+What: Impress's composing screen is now laid out as Z's and built from Z's own parts: LAYERS, ADJUST, blend and opacity, the tool bar, options bar, menus and right-click menus. Full has all of it, Minimal the same panels with what it has, and Promise's toolset the Promise app's right side.
+
+Where: burn/2026-12-22-displays-impress via PR #68
+
+Choices:
+- Z's window can't be linked, so what both apps need moved out of it: the panels to `@zyme/workspace.slint`, the tools' names, lines, effect settings, thumbnails and rows to `zyme-canvas`. Z looks and behaves as before.
+- The menus are the one list written again in Impress, because a toolset takes lines out of them. A test reads Z's `app.slint` and fails when Full's words, keys or order differ.
+- Minimal has a menu bar now, and undo, redo and the layer order are in the menus and on keys, as in Z, instead of buttons.
+- The menu bar moved to the top bar, so the theme has room beside the clock and Done at the minimum width (802 px).
+- Left out: files and the clipboard, a layer dragged out as a PNG, brush tips, the shape library, Deeper, Cut out subject, Canvas size, the tool bar's arrangement, the Keys sheet and a tool's link to its documentation.
+
+Files: `crates/zyme-app/ui/workspace.slint`, `crates/zyme-canvas/src/{tools,hints,effects,thumb,layers,glue}.rs`, `crates/zyme-z/{src,ui}`, `crates/zyme-impress/{src,ui,docs}`, `apps/impress.md`, `apps/z.md`, `components.md`
+
 ## [555] #41 — Impress: selection and transform frames with handles stay on screen (2026-12-23)
 What: Every frame, handle, outline and lattice now goes when its gesture ends, the tool or the picture changes, or the round leaves composing. [554] had already fixed the frames left behind while composing in Full and Minimal; still failing were Promise's toolset, which framed the whole canvas with handles whenever nothing was in hand, and every toolset once the picture was handed in, the time was up or the table was left.
 Where: burn/2026-12-22-displays-impress via PR #67
