@@ -7378,7 +7378,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "zyme-filing",
  "zyme-io",

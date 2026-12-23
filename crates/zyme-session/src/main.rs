@@ -21,10 +21,15 @@
 //!
 //! Wayfire also starts `zyme-session --shell`, which runs `zyme-shell
 //! --panels` and starts it again if it crashes ([`supervise`], [197]).
+//!
+//! The logs of the last five logins are kept, and the login hook runs
+//! `zyme-session --ended STATUS` to record how Wayfire ended ([`log`], [551]).
 
+mod log;
 mod supervise;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -59,13 +64,34 @@ const SESSION_ENV: [(&str, &str); 5] = [
     ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
 ];
 
-/// `$XDG_STATE_HOME/zyme/session.log`, which survives the session for a look
-/// over SSH or from another console.
-fn log_path() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))?;
-    Some(state.join("zyme/session.log"))
+/// The library that lets a crash of Wayfire leave a core dump (`coredump.rs`).
+/// Debug builds use the one built beside this program.
+fn coredump_library() -> Option<PathBuf> {
+    let library = if cfg!(debug_assertions) {
+        std::env::current_exe().ok()?.with_file_name("libzyme_coredump.so")
+    } else {
+        PathBuf::from("/usr/lib/zyme-session/libzyme_coredump.so")
+    };
+    library.is_file().then_some(library)
+}
+
+/// How long the line about a crash stays on the console before Wayfire
+/// takes the screen.
+const NOTICE: Duration = Duration::from_secs(3);
+
+/// `zyme-session --ended STATUS`, run by the login hook once Wayfire is gone.
+fn ended(status: Option<&str>) -> ExitCode {
+    let Some(status) = status.and_then(|status| status.parse().ok()) else {
+        eprintln!("usage: zyme-session --ended STATUS");
+        return ExitCode::from(2);
+    };
+    match log::Logs::open().map(|logs| logs.end(status)) {
+        Some(Err(err)) => {
+            eprintln!("zyme-session: can't record how the session ended: {err}");
+            ExitCode::FAILURE
+        }
+        _ => ExitCode::SUCCESS,
+    }
 }
 
 /// Whether `virtio_gpu`, the driver for QEMU's virtual GPU, is loaded. The
@@ -194,6 +220,7 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("--follow") => return follow(),
         Some("--shell") => return shell(),
+        Some("--ended") => return ended(std::env::args().nth(2).as_deref()),
         _ => {}
     }
 
@@ -209,7 +236,16 @@ fn main() -> ExitCode {
     }
 
     let mut wayfire = Command::new("wayfire");
-    wayfire.arg("-c").arg(config()).envs(SESSION_ENV);
+    let config = config();
+    wayfire.arg("-c").arg(&config).envs(SESSION_ENV);
+
+    // The library takes itself out of the environment once Wayfire has it.
+    // A preload of the person's own is left alone.
+    if std::env::var_os("LD_PRELOAD").is_none()
+        && let Some(library) = coredump_library()
+    {
+        wayfire.env("LD_PRELOAD", library);
+    }
 
     // On virtio-gpu (the VM) the hardware cursor comes out upside down, its
     // tip below where clicks land, whichever QEMU display shows it. Drawing
@@ -223,17 +259,21 @@ fn main() -> ExitCode {
     // `$ZYME_SESSION_LOG`. Append mode keeps the writers from overwriting
     // each other. Without a log the console still works, so a failure to
     // open one isn't fatal.
-    if let Some(path) = log_path() {
-        let opened = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| File::create(&path))
-            .and_then(|_| OpenOptions::new().append(true).open(&path));
-        match opened.and_then(|log| Ok((log.try_clone()?, log))) {
+    if let Some(logs) = log::Logs::open() {
+        let path = logs.path(0);
+        match logs.start(&log::header(&config)).and_then(|log| Ok((log.try_clone()?, log))) {
             Ok((out, err)) => {
                 wayfire.stdout(out).stderr(err).env("ZYME_SESSION_LOG", &path);
             }
             Err(err) => eprintln!("zyme-session: no log at {}: {err}", path.display()),
+        }
+        if let Some(notice) = logs.crash_notice() {
+            let mut console = std::io::stdout();
+            // A console that can't be written to is no reason to stop here.
+            let _ = writeln!(console, "{notice}");
+            if console.is_terminal() {
+                std::thread::sleep(NOTICE);
+            }
         }
     }
 
