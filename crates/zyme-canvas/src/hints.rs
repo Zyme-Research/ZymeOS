@@ -23,11 +23,19 @@ pub fn mask(tool: Kind, greys: Greys) -> String {
     }
 }
 
-/// Move's line under its settings: what its handles, the corners and the
-/// keys do ([90]), and how a click picks or puts the handles away ([129]).
+/// What Move's handles and the corners do ([90]), which every canvas has.
+pub fn handles() -> String {
+    format!(
+        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews."
+    )
+}
+
+/// Move's line under its settings: its handles, its keys, and how a click
+/// picks or puts the handles away ([129]).
 pub fn moving() -> String {
     format!(
-        "Drag to move; a handle resizes (Shift keeps the aspect). Drag just outside a corner to turn (Shift snaps to 15°); {MOD} + drag a corner distorts it, {MOD} + Shift skews. H flips horizontal, Shift + H vertical. Double-click a layer to pick it; click where none shows to hide the handles."
+        "{} H flips horizontal, Shift + H vertical. Double-click a layer to pick it; click where none shows to hide the handles.",
+        handles()
     )
 }
 

@@ -1022,6 +1022,289 @@ fn no_frame_outlasts_composing_with_promise() {
     no_frame_outlasts_composing(Toolset::Promise);
 }
 
+/// The element labelled `label` that shows, in the middle.
+fn labelled(app: &App, label: &str) -> slint::LogicalPosition {
+    let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+        .find(|element| element.size().width > 0.0)
+        .unwrap_or_else(|| panic!("{label} shows"));
+    let (at, size) = (found.absolute_position(), found.size());
+    slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+}
+
+/// LAYERS' rows on screen, top first: where each is, and its size.
+fn rows(app: &App) -> Vec<(slint::LogicalPosition, slint::LogicalSize)> {
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "ZLayers::row-touch")
+        .map(|row| (row.absolute_position(), row.size()))
+        .collect()
+}
+
+/// A row carried to another by the pointer.
+fn carry(app: &App, from: usize, to: usize) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let on = |row: usize| {
+        let (at, size) = rows(app)[row];
+        slint::LogicalPosition::new(at.x + 120.0, at.y + size.height / 2.0)
+    };
+    let (start, end) = (on(from), on(to));
+    let send = |event| app.window().dispatch_event(event);
+    send(WindowEvent::PointerMoved { position: start });
+    send(WindowEvent::PointerPressed { position: start, button: PointerEventButton::Left });
+    for step in 1..=10 {
+        let position = slint::LogicalPosition::new(start.x, start.y + (end.y - start.y) * step as f32 / 10.0);
+        send(WindowEvent::PointerMoved { position });
+    }
+    send(WindowEvent::PointerReleased { position: end, button: PointerEventButton::Left });
+}
+
+impl Played {
+    /// Mod and a letter, with Shift or not.
+    fn with_mod(&self, letter: &str, shift: bool) {
+        // The canvas keeps Shift itself, from its own key events.
+        self.ann.borrow_mut().canvas.shift.set(shift);
+        self.app.invoke_dispatch(KeyPress { text: letter.into(), command: true, shift, ..KeyPress::default() });
+        self.ann.borrow_mut().canvas.shift.set(false);
+    }
+
+    /// The layers' names, bottom first.
+    fn stack(&self) -> Vec<String> {
+        self.ann.borrow().canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    }
+
+    /// `ask` of the current layer.
+    fn current<T>(&self, ask: impl Fn(&zyme_format::Layer) -> T) -> T {
+        ask(self.ann.borrow().canvas.piece.layer().expect("a layer"))
+    }
+}
+
+/// LAYERS is Z's panel ([556]), worked by the pointer: a row carried up the
+/// stack, an eye, a blend mode and the opacity, each one step for Ctrl+Z and
+/// Ctrl+Shift+Z.
+#[test]
+fn full_s_layers_panel_reorders_hides_blends_and_fades() {
+    let played = Played::new(window(), "layers-full", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    for at in 0..3 {
+        app.invoke_place(at);
+    }
+    let before = played.stack();
+    assert_eq!((before.len(), rows(app).len()), (3, 3));
+    // The bottom layer's row, the last, to the top.
+    carry(app, 2, 0);
+    let after = [before[1].clone(), before[2].clone(), before[0].clone()];
+    assert_eq!(played.stack(), after);
+    assert_eq!(app.get_drag_row(), -1);
+    played.with_mod("z", false);
+    assert_eq!(played.stack(), before);
+    played.with_mod("z", true);
+    assert_eq!(played.stack(), after);
+    // The top row's eye.
+    let shown = || played.ann.borrow().canvas.piece.doc.layers[2].props.visible;
+    let (at, size) = rows(app)[0];
+    click(app, at.x + 14.0, at.y + size.height / 2.0);
+    assert!(!shown());
+    played.with_mod("z", false);
+    assert!(shown());
+    // Its blend mode, M for Multiply, and its opacity.
+    click(app, at.x + 120.0, at.y + size.height / 2.0);
+    let multiply = labelled(app, "M");
+    click(app, multiply.x, multiply.y);
+    let blend = || played.current(|layer| layer.props.blend);
+    assert_eq!(blend(), zyme_format::Blend::Multiply);
+    assert_eq!(app.get_blend(), 1);
+    let slider = i_slint_backend_testing::ElementHandle::find_by_element_type_name(app, "ZBlend").next();
+    let blending = slider.expect("the blend and the opacity");
+    let (at, size) = (blending.absolute_position(), blending.size());
+    click(app, at.x + size.width / 2.0, at.y + size.height - 12.0);
+    let opacity = || played.current(|layer| layer.props.opacity);
+    let faded = opacity();
+    assert!(faded > 0.2 && faded < 0.8, "{faded}");
+    played.with_mod("z", false);
+    assert_eq!((opacity(), blend()), (1.0, zyme_format::Blend::Multiply));
+    played.with_mod("z", false);
+    assert_eq!(blend(), zyme_format::Blend::Normal);
+    played.with_mod("z", true);
+    played.with_mod("z", true);
+    assert_eq!((opacity(), blend()), (faded, zyme_format::Blend::Multiply));
+}
+
+/// Minimal has the same panel with what it has: the rows, carried, and no
+/// eyes, blend or opacity.
+#[test]
+fn minimal_s_layers_panel_reorders_and_no_more() {
+    let played = Played::new(window(), "layers-minimal", Toolset::Minimal, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    app.invoke_place(0);
+    app.invoke_place(1);
+    let before = played.stack();
+    carry(app, 1, 0);
+    assert_eq!(played.stack(), [before[1].clone(), before[0].clone()]);
+    played.with_mod("z", false);
+    assert_eq!(played.stack(), before);
+    assert_eq!(app.get_blend(), -1, "no blend or opacity");
+    let (at, size) = rows(app)[0];
+    click(app, at.x + 14.0, at.y + size.height / 2.0);
+    app.invoke_toggle_layer(0);
+    app.invoke_layer_renamed(0, "renamed".into());
+    app.invoke_blend_chosen(1);
+    assert!(played.current(|layer| layer.props.visible && layer.props.blend == zyme_format::Blend::Normal));
+    assert_eq!(played.stack(), before);
+}
+
+/// A mask added with M, painted with the Brush as in Z, and each taken back
+/// and put again with Ctrl+Z and Ctrl+Shift+Z.
+#[test]
+fn a_mask_is_painted_and_undone() {
+    let played = Played::new(window(), "mask", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.invoke_place(0);
+    let mask = || played.current(|layer| layer.mask.as_ref().map(|mask| mask.pixels().clone()));
+    app.invoke_dispatch(KeyPress { text: "m".into(), ..KeyPress::default() });
+    let blank = mask().expect("a mask");
+    assert_eq!(app.get_tool_name(), "Brush");
+    assert!(app.get_layers().row_data(0).is_some_and(|row| row.has_mask && row.on_mask));
+    let rect = played.bounds();
+    let centre = ((rect.x0 + rect.x1) as f32 / 2.0, (rect.y0 + rect.y1) as f32 / 2.0);
+    let pixels = played.current(|layer| layer.pixels().clone());
+    drag(app, centre, (centre.0 + 150.0, centre.1));
+    let painted = mask().expect("a mask");
+    assert!(painted != blank, "the stroke is in the mask");
+    assert!(played.current(|layer| *layer.pixels() == pixels), "and not in the picture");
+    played.with_mod("z", false);
+    assert!(mask() == Some(blank));
+    played.with_mod("z", false);
+    assert!(mask().is_none());
+    played.with_mod("z", true);
+    played.with_mod("z", true);
+    assert!(mask() == Some(painted));
+}
+
+/// ADJUST's sliders, in the toolsets with Z's panel: a drag is live and one
+/// undo step, and an adjustment layer's settings are the same section's.
+#[test]
+fn an_adjustment_is_applied_and_undone() {
+    let mut played = Played::new(window(), "adjust", Toolset::Full, Duration::from_secs(300));
+    let hue = |played: &Played| played.current(|layer| layer.props.adjust.hue);
+    let push = |played: &Played, value: f32| {
+        played.app.set_adjust_hue(value);
+        played.app.invoke_adjust_changed();
+    };
+    played.app.invoke_place(0);
+    push(&played, 30.0);
+    push(&played, 60.0);
+    assert_eq!(hue(&played), 60.0);
+    played.app.invoke_adjust_released();
+    played.with_mod("z", false);
+    assert_eq!((hue(&played), played.app.get_adjust_hue()), (0.0, 0.0));
+    played.with_mod("z", true);
+    assert_eq!((hue(&played), played.app.get_adjust_hue()), (60.0, 60.0));
+    // A Hue/Saturation layer over it.
+    played.command("adjustment.hsv");
+    assert_eq!(played.app.get_effect_title(), "Hue/Saturation");
+    played.app.set_effect_a(-40.0);
+    played.app.invoke_adjust_changed();
+    played.app.invoke_adjust_released();
+    let set = |played: &Played| played.ann.borrow().canvas.effect();
+    let hsv = |hue| Some(zyme_format::Effect::Hsv { hue, saturation: 0.0, lightness: 0.0 });
+    assert_eq!(set(&played), hsv(-40.0));
+    played.with_mod("z", false);
+    assert_eq!(set(&played), hsv(0.0));
+    // Handed in, neither the panel nor a key changes anything.
+    played.app.invoke_hand_in();
+    played.until("handed in", |ann, _| !ann.can_build());
+    let app = &played.app;
+    app.set_effect_a(90.0);
+    app.invoke_adjust_changed();
+    app.invoke_layer_moved(0, 1);
+    app.invoke_toggle_layer(0);
+    app.invoke_thumb_chosen(0, true, false);
+    played.with_mod("z", false);
+    assert_eq!((set(&played), layers(&played.ann.borrow())), (hsv(0.0), 2));
+    assert!(played.ann.borrow().canvas.piece.doc.layers.iter().all(|layer| layer.props.visible));
+}
+
+/// What a command asks of the window: Ctrl+U gives ADJUST the keys, Rename
+/// opens the row's name, Feather… its sheet; and F10 opens the menus.
+#[test]
+fn the_menus_open_z_s_sheets() {
+    let played = Played::new(window(), "asks", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    app.invoke_place(0);
+    played.with_mod("u", false);
+    assert!(app.get_adjust_focused());
+    played.command("layer.rename");
+    assert_eq!(app.get_renaming(), 0);
+    app.set_renaming(-1);
+    app.invoke_layer_renamed(0, "sky".into());
+    assert_eq!(played.stack(), ["sky"]);
+    played.command("select.feather");
+    assert!(!app.get_feather_open(), "nothing is selected");
+    played.command("select.all");
+    played.command("select.feather");
+    assert!(app.get_feather_open());
+    app.set_feather(20.0);
+    app.invoke_feather_accepted();
+    assert_eq!(played.ann.borrow().canvas.feather, 20.0);
+    app.set_feather_open(false);
+    played.key(slint::platform::Key::F10);
+    assert_eq!(app.get_open_menu(), 0);
+}
+
+/// At the window's least width, in both looks, the theme
+/// has room to be read, the tool's options are in reach, and the clock and Done are whole and on screen.
+fn the_round_s_bar_shows_at_the_minimum_size(toolset: Toolset) {
+    use i_slint_backend_testing::ElementHandle;
+    use zyme_app::look::{self, Look};
+    let played = Played::new(window(), &format!("least-{toolset:?}"), toolset, Duration::from_secs(300));
+    let app = &played.app;
+    app.invoke_place(0);
+    for each in [Look::Original, Look::TightBevel] {
+        look::show(app, each);
+        // The longest state of the bar and the options.
+        for id in ["tool.move", "select.kind.quick", "select.kind.lasso", "select.all"] {
+            played.command(id);
+            let least = zyme_app::testing::minimum_size(app);
+            app.window().set_size(least);
+            assert!(least.width <= 1000.0, "{toolset:?} {each:?} {id}: {least:?}");
+            for (id, room) in [
+                ("App::theme-line", 160.0),
+                ("App::tool-options", 200.0),
+                ("App::clock-line", 30.0),
+                ("App::done-button", 40.0),
+            ] {
+                let shown = ElementHandle::find_by_element_id(app, id).next().expect("on the bars");
+                let (at, size) = (shown.absolute_position(), shown.size());
+                assert!(size.width >= room, "{toolset:?} {each:?}: {id} is {} wide", size.width);
+                assert!(at.x >= 0.0 && at.x + size.width <= least.width, "{toolset:?} {each:?}: {id} is off");
+            }
+            // The options begin where the bar does, not past its edge.
+            let left = |id: &str| {
+                ElementHandle::find_by_element_id(app, id).next().expect("on the options bar").absolute_position().x
+            };
+            assert!((left("App::option-row") - left("App::tool-options")).abs() < 0.5, "{toolset:?} {each:?}");
+            whole(app, if each == Look::Original { "Done" } else { "DONE" }, "the round's bar");
+        }
+    }
+    look::show(app, Look::Original);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_full() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Full);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_promise() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Promise);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_minimal() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Minimal);
+}
+
 /// What a game shows of the picture on show: its round, its place and its
 /// bytes as the host sent them.
 fn on_show(game: &Game) -> Option<(u32, u32, Vec<u8>)> {
@@ -1364,9 +1647,9 @@ fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
     // tool bar and menus its menu bar have, and whether it takes Full's
     // Add mask, Promise's Image ▸ Blur… and undo.
     let rounds = [
-        (Toolset::Full, "FULL TOOLS", 10, 5, [true, false, true]),
+        (Toolset::Full, "FULL TOOLS", 8, 4, [true, false, true]),
         (Toolset::Promise, "PROMISE TOOLS", 8, 3, [false, true, false]),
-        (Toolset::Minimal, "MINIMAL TOOLS", 7, 0, [false, false, true]),
+        (Toolset::Minimal, "MINIMAL TOOLS", 5, 3, [false, false, true]),
     ];
     for (round, (toolset, says, tools, menus, takes)) in (1u32..).zip(rounds) {
         ann.set_toolset(toolset);
@@ -1804,10 +2087,15 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
         fits(&app, &format!("{toolset:?}: two pictures placed"));
         let tools: Vec<ButtonRow> = app.get_tool_buttons().iter().collect();
         for tool in tools {
-            let mut ids: Vec<String> = tool.choices.iter().map(|choice| choice.id.to_string()).collect();
-            if ids.is_empty() {
-                ids.push(tool.id.to_string());
-            }
+            game.command(&tool.id);
+            window::show(&app, game);
+            fits(&app, &format!("{toolset:?}: {}", tool.id));
+            // The choices of the options that drop a list.
+            let ids: Vec<String> = app
+                .get_option_rows()
+                .iter()
+                .flat_map(|option| option.choices.iter().map(|choice| choice.id.to_string()).collect::<Vec<_>>())
+                .collect();
             for id in ids {
                 game.command(&id);
                 window::show(&app, game);
@@ -2091,6 +2379,34 @@ fn every_screen_rendered() {
         }
         window::show_canvas(&app, &mut shared.borrow_mut());
         shot(&format!("{}-building-{slug}-placed", 11 + (round - 1) * 2));
+        // With more going on, then at the window's least size.
+        for id in ["mask.add", "tool.blur", "adjustment.hsv", "select.kind.magnetic", "select.all"] {
+            shared.borrow_mut().command(id);
+        }
+        window::show(&app, &shared.borrow());
+        window::show_canvas(&app, &mut shared.borrow_mut());
+        shot(&format!("{}-building-{slug}-busy", 11 + (round - 1) * 2));
+        if toolset == Toolset::Full {
+            // What opens over it: a menu, a row's name on hover, Dynamics.
+            let layer = labelled(&app, "Layer");
+            click(&app, layer.x, layer.y);
+            shot("11-building-full-menu");
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: slint::platform::Key::Escape.into() });
+            app.invoke_command("tool.erase".into());
+            app.invoke_command("select.deselect".into());
+            shot("11-building-full-erase");
+            let dynamics = labelled(&app, "Dynamics ▾");
+            click(&app, dynamics.x, dynamics.y);
+            let (row, _) = self::rows(&app)[1];
+            let position = slint::LogicalPosition::new(row.x + 120.0, row.y + 10.0);
+            app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+            shot("11-building-full-dynamics");
+            click(&app, 500.0, 600.0);
+        }
+        app.window().set_size(zyme_app::testing::minimum_size(&app));
+        shot(&format!("{}-building-{slug}-least", 11 + (round - 1) * 2));
+        app.window().set_size(LogicalSize::new(1280.0, 800.0));
         {
             let mut ann = shared.borrow_mut();
             ann.done();

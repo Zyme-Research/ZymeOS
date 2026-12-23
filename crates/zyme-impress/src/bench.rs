@@ -18,10 +18,14 @@
 //! ([`canvas`]), so the canvas itself refuses a tool the mode hasn't; every
 //! command goes through [`Game::command`] by its id and is refused by
 //! [`has`] outside the mode's own, and a dial through [`Game::dial`], which
-//! takes only the dials the mode shows. The window draws what
-//! [`Game::tool_buttons`], [`Game::option_buttons`], [`Game::tool_dials`],
-//! [`Game::layer_dials`], [`Game::layer_buttons`] and [`Game::menus`] say,
-//! so a mode's screen is its tool set and nothing else.
+//! takes only the dials the mode shows. The window is Z's ([556]): its tool
+//! bar, options bar, menus and right panel, filled with what
+//! [`Game::tool_buttons`], [`Game::options`], [`Game::layer_dials`] and
+//! [`Game::menus`] say, so a mode's screen is its tool set and nothing else.
+//! The tools' names and keys, the bar's lines, the adjustment layers'
+//! settings and LAYERS' rows are Z's own (`zyme_canvas::{tools, hints,
+//! effects, layers}`); the menus are Z's words in Z's order, which a test
+//! holds against Z's window.
 //!
 //! Nothing here opens, imports, pastes, saves or exports: the five dealt
 //! pictures are the only way in ([`Game::land`]) and the hand-in the only
@@ -32,14 +36,15 @@
 use std::sync::Arc;
 
 use image::RgbaImage;
-use zyme_canvas::keys::{CanvasKey, MOD};
+use zyme_canvas::keys::MOD;
 use zyme_canvas::rect::Rect;
 use zyme_canvas::select::{self, Member};
 use zyme_canvas::{
     Arrange, Axis, Canvas, Cap, Combine, Flip, Greys, Ground, Kind, MaskOp, Merge, Pressed, Primitive, SelectKey,
-    Stencil, Unlimited, selection,
+    Settings, Stencil, Unlimited, selection,
 };
-use zyme_format::{Adjust, Blend, Effect, Layer};
+use zyme_canvas::{effects, hints, layers, tools};
+use zyme_format::{Adjust, Effect, Layer};
 use zyme_impress::wire::{Shape, Toolset};
 
 use crate::game::Game;
@@ -122,7 +127,7 @@ pub fn canvas(toolset: Toolset, shape: Shape) -> Canvas<Kind> {
 /// toolset can be asked to do. A tool's or a Select kind's own id is also
 /// checked against the mode's lists when it's taken up.
 pub fn has(toolset: Toolset, id: &str) -> bool {
-    const MINIMAL_COMMANDS: [&str; 10] = [
+    const MINIMAL_COMMANDS: [&str; 11] = [
         "edit.undo",
         "edit.redo",
         "layer.up",
@@ -130,11 +135,12 @@ pub fn has(toolset: Toolset, id: &str) -> bool {
         "layer.top",
         "layer.bottom",
         "layer.delete",
+        "layer.hsl",
         "select.all",
         "select.deselect",
         "select.delete",
     ];
-    const PROMISE_COMMANDS: [&str; 12] = [
+    const PROMISE_COMMANDS: [&str; 11] = [
         "select.all",
         "select.deselect",
         "select.reselect",
@@ -145,7 +151,6 @@ pub fn has(toolset: Toolset, id: &str) -> bool {
         "select.contiguous",
         "layer.flip-h",
         "layer.flip-v",
-        "shape.place",
         "adjust.back-out",
     ];
     let tool = id.starts_with("tool.") || id.starts_with("select.kind.");
@@ -160,42 +165,11 @@ pub fn has(toolset: Toolset, id: &str) -> bool {
     }
 }
 
-/// A tool's name on the bar: Z's and Promise's, so Gwarp, Smieer and Dust
-/// are Deck's names on G, S and D ([470], [472]). Only what's shown: the
-/// commands ([`tool_id`]) keep `warp`, `smudge` and `noise`.
+/// A tool's name on the bar, Z's (`zyme_canvas::tools`), Select's kinds as
+/// the one tool they are there. Only what's shown: the commands
+/// ([`tool_id`]) keep `warp`, `smudge` and `noise`.
 pub fn name(tool: Kind) -> &'static str {
-    match tool {
-        Kind::Move => "Move",
-        Kind::Blur => "Blur",
-        Kind::Noise => "Dust",
-        Kind::Erase => "Erase",
-        Kind::Brush => "Brush",
-        Kind::Smudge => "Smieer",
-        Kind::Warp => "Gwarp",
-        Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Select",
-        Kind::Shape => "Shape",
-    }
-}
-
-/// A tool's key, Z's and Promise's: Q for every kind of Select.
-pub fn key(tool: Kind) -> &'static str {
-    match tool {
-        Kind::Move => "V",
-        Kind::Blur => "B",
-        Kind::Noise => "D",
-        Kind::Erase => "E",
-        Kind::Brush => "P",
-        Kind::Smudge => "S",
-        Kind::Warp => "G",
-        Kind::Marquee | Kind::Lasso | Kind::Quick | Kind::Wand => "Q",
-        Kind::Shape => "U",
-    }
-}
-
-/// A tool's hover hint on the bar, as Z's, its name and its key:
-/// "Gwarp — G", "Blur — B" ([473]).
-pub fn hint(tool: Kind) -> String {
-    format!("{} — {}", name(tool), key(tool))
+    if select::holds(tool) { "Select" } else { tools::name(tool) }
 }
 
 /// The command that takes `tool` up: Select's kinds share one.
@@ -213,53 +187,39 @@ pub fn tool_id(tool: Kind) -> &'static str {
     }
 }
 
-const COMBINES: [(Combine, &str); 4] = [
-    (Combine::Replace, "New"),
-    (Combine::Add, "Add"),
-    (Combine::Subtract, "Subtract"),
-    (Combine::Intersect, "Intersect"),
-];
-
-const BLENDS: [(Blend, &str, &str); 5] = [
-    (Blend::Normal, "layer.blend.normal", "Normal"),
-    (Blend::Multiply, "layer.blend.multiply", "Multiply"),
-    (Blend::Screen, "layer.blend.screen", "Screen"),
-    (Blend::Darken, "layer.blend.darken", "Darken"),
-    (Blend::Lighten, "layer.blend.lighten", "Lighten"),
-];
+/// Select's modes, in the options bar's order: New, Add, Subtract,
+/// Intersect.
+const COMBINES: [Combine; 4] = [Combine::Replace, Combine::Add, Combine::Subtract, Combine::Intersect];
 
 /// The Shape tool's shapes: the canvas's seven primitives, by its picker's
 /// order (`Primitive::ALL`). No `.zb` library: that's a player's own files.
 const SHAPES: [&str; 7] = ["Circle", "Rectangle", "Rounded rectangle", "Triangle", "Star", "Ring", "Hexagon"];
 
-/// The whole-layer effects, Z's adjustment kinds and Promise's Image
-/// commands: (the command's last part, a fresh effect's title).
-const EFFECTS: [&str; 3] = ["blur", "noise", "hsv"];
-
-/// A new effect of the kind `index` of [`EFFECTS`], as Z's and Promise's
-/// start: a blur and a grain that show at once, an HSV at 0 to be tuned.
-fn fresh_effect(index: usize) -> Option<Effect> {
-    match index {
-        0 => Some(Effect::Blur { radius: 12.0 }),
-        1 => Some(Effect::Noise { amount: 0.15, size: 1, seed: fastrand::u32(..) }),
-        2 => Some(Effect::Hsv { hue: 0.0, saturation: 0.0, lightness: 0.0 }),
-        _ => None,
-    }
+/// A new effect of the kind `id` (`adjustment.…`, `effect.…`), as Z's and
+/// Promise's start.
+fn fresh_effect(id: &str) -> Option<Effect> {
+    let fresh = match id {
+        "blur" => effects::Fresh::Blur,
+        "noise" => effects::Fresh::Noise,
+        "hsv" => effects::Fresh::Hsv,
+        _ => return None,
+    };
+    Some(fresh.effect(fastrand::u32(..)))
 }
 
 /// An effect's settings as dials, in Z's ranges: Blur its Radius, Dust
 /// its Amount and Size, Hue/Saturation its three.
 fn effect_dials(effect: Effect, ids: [&'static str; 3]) -> Vec<Dial> {
-    let [a, b, c] = ids;
+    let ([a, b, c], [x, y, z]) = (ids, effects::values(effect));
     match effect {
-        Effect::Blur { radius } => vec![Dial::new(a, "Radius", radius, 0.0, 200.0)],
-        Effect::Noise { amount, size, .. } => {
-            vec![Dial::new(a, "Amount", amount * 100.0, 0.0, 100.0), Dial::new(b, "Size", size as f32, 1.0, 32.0)]
+        Effect::Blur { .. } => vec![Dial::new(a, "Radius", x, 0.0, effects::MOST_RADIUS)],
+        Effect::Noise { .. } => {
+            vec![Dial::new(a, "Amount", x, 0.0, 100.0), Dial::new(b, "Size", y, 1.0, effects::MOST_SIZE)]
         }
-        Effect::Hsv { hue, saturation, lightness } => vec![
-            Dial::new(a, "Hue", hue, -180.0, 180.0),
-            Dial::new(b, "Saturation", saturation, -100.0, 100.0),
-            Dial::new(c, "Lightness", lightness, -100.0, 100.0),
+        Effect::Hsv { .. } => vec![
+            Dial::new(a, "Hue", x, -180.0, 180.0),
+            Dial::new(b, "Saturation", y, -100.0, 100.0),
+            Dial::new(c, "Lightness", z, -100.0, 100.0),
         ],
     }
 }
@@ -267,22 +227,11 @@ fn effect_dials(effect: Effect, ids: [&'static str; 3]) -> Vec<Dial> {
 /// `effect` with the dial at `place` moved to `value`, its kind and its
 /// grain's seed kept.
 fn effect_with(effect: Effect, place: usize, value: f32) -> Effect {
-    let value = if value.is_finite() { value } else { 0.0 };
-    match (effect, place) {
-        (Effect::Blur { .. }, 0) => Effect::Blur { radius: value.clamp(0.0, 200.0) },
-        (Effect::Noise { size, seed, .. }, 0) => Effect::Noise { amount: value.clamp(0.0, 100.0) / 100.0, size, seed },
-        (Effect::Noise { amount, seed, .. }, 1) => Effect::Noise { amount, size: value.clamp(1.0, 32.0) as u32, seed },
-        (Effect::Hsv { saturation, lightness, .. }, 0) => {
-            Effect::Hsv { hue: value.clamp(-180.0, 180.0), saturation, lightness }
-        }
-        (Effect::Hsv { hue, lightness, .. }, 1) => {
-            Effect::Hsv { hue, saturation: value.clamp(-100.0, 100.0), lightness }
-        }
-        (Effect::Hsv { hue, saturation, .. }, 2) => {
-            Effect::Hsv { hue, saturation, lightness: value.clamp(-100.0, 100.0) }
-        }
-        (effect, _) => effect,
+    let mut values = effects::values(effect);
+    if let Some(slot) = values.get_mut(place) {
+        *slot = value;
     }
+    effects::with_values(effect, values)
 }
 
 /// The five rows of Adjust, Z's and Promise's: (dial, name, limit).
@@ -307,20 +256,64 @@ fn adjust_with(adjust: Adjust, place: usize, value: f32) -> Adjust {
     Adjust { hue, saturation, lightness, brightness, contrast }.clamped()
 }
 
-/// A button: a command by its id, or (with `choices`) a list of them to
-/// pick from. `hint` is what the status line says while the pointer is on
-/// it (a tool's, [`hint`]); empty for none.
+/// A tool on the bar: the command that takes it up, its name and key (which
+/// picks its Plain icon, `ZIcons.tool`), and its hover name ([`tools::hint`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Button {
     pub id: String,
     pub label: String,
     pub hint: String,
     pub active: bool,
-    pub choices: Vec<Choice>,
-    /// A tool's key letter, which picks its Plain icon (`ZIcons.tool`),
-    /// and its name under the icon; empty for any other button.
     pub key: &'static str,
     pub name: &'static str,
+}
+
+/// What a part of the options bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Part {
+    /// A button for a command, or (with `choices`) for a list of them.
+    #[default]
+    Button,
+    /// One of Select's modes, an index into [`COMBINES`].
+    Combine(usize),
+    /// The mask Brush's two greys.
+    Greys,
+    /// A dial.
+    Slider,
+    /// The brush settings panel's button: flow and the dynamics.
+    Dynamics,
+    /// A line saying what the brush does to an adjustment layer.
+    Says,
+    /// A rule between groups.
+    Rule,
+}
+
+/// A part of the options bar, in Z's order. `hint` is its hover name; empty
+/// for none.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Opt {
+    pub part: Part,
+    pub id: String,
+    pub label: String,
+    pub hint: String,
+    pub active: bool,
+    pub enabled: bool,
+    pub dial: Option<Dial>,
+    pub choices: Vec<Choice>,
+}
+
+impl Opt {
+    fn new(part: Part) -> Opt {
+        Opt { part, enabled: true, ..Opt::default() }
+    }
+
+    fn button(id: &str, label: impl Into<String>, hint: impl Into<String>) -> Opt {
+        Opt { id: id.to_owned(), label: label.into(), hint: hint.into(), ..Opt::new(Part::Button) }
+    }
+
+    fn slider(dial: Dial) -> Opt {
+        Opt { id: dial.id.to_owned(), label: dial.label.to_owned(), dial: Some(dial), ..Opt::new(Part::Slider) }
+    }
 }
 
 /// One line of a button's list.
@@ -333,25 +326,11 @@ pub struct Choice {
     pub active: bool,
 }
 
-impl Button {
-    fn new(id: &str, label: impl Into<String>) -> Button {
-        Button { id: id.to_owned(), label: label.into(), ..Button::default() }
-    }
-
-    fn lit(mut self, active: bool) -> Button {
-        self.active = active;
-        self
-    }
-
-    fn hinted(mut self, hint: String) -> Button {
-        self.hint = hint;
-        self
-    }
-}
-
 /// A slider: a setting by its id, whole numbers between `min` and `max`.
 /// A `jog` is Promise's strip: it holds no value, only a push of up to
-/// `max` either way, baked when it's let go.
+/// `max` either way, baked when it's let go. A `share` runs 0–1, shown to
+/// two places as Z's Softness and Strength are; `curve` is the track's
+/// (`ZSlider`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dial {
     pub id: &'static str,
@@ -360,60 +339,91 @@ pub struct Dial {
     pub min: f32,
     pub max: f32,
     pub jog: bool,
+    pub share: bool,
+    pub curve: f32,
 }
 
 impl Dial {
     fn new(id: &'static str, label: &'static str, value: f32, min: f32, max: f32) -> Dial {
-        Dial { id, label, value: value.round().clamp(min, max), min, max, jog: false }
+        Dial { id, label, value: value.round().clamp(min, max), min, max, jog: false, share: false, curve: 1.0 }
+    }
+
+    fn share(id: &'static str, label: &'static str, value: f32, min: f32) -> Dial {
+        Dial { value: value.clamp(min, 1.0), share: true, ..Dial::new(id, label, 0.0, min, 1.0) }
     }
 }
 
-/// A menu of the building's menu bar (Full's and Promise's).
+/// A menu of the building's menu bar.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Menu {
     pub title: &'static str,
     pub items: Vec<Item>,
 }
 
-/// A line of a menu: a command, its key as a hint, and a tick for a switch
-/// that's on. No id is a rule between groups.
+/// A line of a menu: a command, its key as a hint, whether it can be done
+/// now, and a tick for a switch that's on. One with a `submenu` opens it
+/// and has no id; no label is a rule between groups.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Item {
     pub id: &'static str,
     pub label: &'static str,
     pub shortcut: String,
+    pub enabled: bool,
     pub checked: Option<bool>,
+    pub submenu: Vec<Item>,
 }
 
 impl Item {
-    fn new(id: &'static str, label: &'static str) -> Item {
-        Item { id, label, ..Item::default() }
+    fn new(id: &'static str, label: &'static str, shortcut: &str, enabled: bool) -> Item {
+        Item { id, label, shortcut: shortcut.replace("Mod", MOD), enabled, ..Item::default() }
     }
 
-    fn key(id: &'static str, label: &'static str, shortcut: &str) -> Item {
-        Item { shortcut: shortcut.replace("Mod", MOD), ..Item::new(id, label) }
-    }
-
-    fn switch(id: &'static str, label: &'static str, shortcut: &str, on: bool) -> Item {
-        Item { checked: Some(on), ..Item::key(id, label, shortcut) }
+    fn sub(label: &'static str, enabled: bool, submenu: Vec<Item>) -> Item {
+        Item { label, enabled, submenu, ..Item::default() }
     }
 
     fn rule() -> Item {
         Item::default()
     }
+
+    fn is_rule(&self) -> bool {
+        self.label.is_empty()
+    }
 }
 
-/// A row of the layer list, top first.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub name: String,
-    pub current: bool,
-    /// One of several selected layers, beside the current one.
-    pub selected: bool,
-    pub visible: bool,
-    /// It has a mask; `on_mask`, and the brushes paint it.
-    pub mask: bool,
-    pub on_mask: bool,
+/// `items` as `toolset` has them: a command it hasn't goes, with a submenu
+/// or a rule left with nothing to hold or part.
+fn kept(toolset: Toolset, items: Vec<Item>) -> Vec<Item> {
+    let mut kept: Vec<Item> = Vec::new();
+    for mut item in items {
+        if !item.submenu.is_empty() {
+            item.submenu = self::kept(toolset, item.submenu);
+            if item.submenu.is_empty() {
+                continue;
+            }
+        } else if !item.is_rule() && !has(toolset, item.id) {
+            continue;
+        }
+        if item.is_rule() && kept.last().is_none_or(Item::is_rule) {
+            continue;
+        }
+        kept.push(item);
+    }
+    if kept.last().is_some_and(Item::is_rule) {
+        kept.pop();
+    }
+    kept
+}
+
+/// What a command asks of the window rather than the canvas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    /// ADJUST takes the keys (Mod + U).
+    Adjust,
+    /// The feather sheet, at this radius (Shift + F6).
+    Feather(f32),
+    /// The row whose name is typed over, from the top.
+    Rename(usize),
 }
 
 /// Promise's whole-canvas effect, previewed on the ground until Apply.
@@ -519,8 +529,12 @@ impl Game {
                 return;
             }
         }
+        let adjusted = |game: &Game| game.canvas.piece.layer().is_some_and(|layer| !layer.props.adjust.is_none());
+        let was = adjusted(self);
         match self.canvas.pointer_down(x, y, control) {
             Some(Pressed::NoLayer) => self.status = "Place a picture first: click one below.".to_owned(),
+            // A stroke on an adjusted layer commits the adjustment first.
+            Some(Pressed::Started) if was && !adjusted(self) => self.status = "Adjustment applied.".to_owned(),
             Some(Pressed::Started) => self.status.clear(),
             _ => {}
         }
@@ -629,7 +643,7 @@ impl Game {
             return Member::from_id(kind).is_some_and(|member| self.pick(member));
         }
         if let Some(how) = id.strip_prefix("combine.") {
-            let Some(&(how, _)) = how.parse::<usize>().ok().and_then(|at| COMBINES.get(at)) else { return false };
+            let Some(&how) = how.parse::<usize>().ok().and_then(|at| COMBINES.get(at)) else { return false };
             self.canvas.combine = how;
             return true;
         }
@@ -639,7 +653,10 @@ impl Game {
             self.bench.shape = shape;
             return true;
         }
-        if let Some(&(blend, ..)) = BLENDS.iter().find(|(_, blend, _)| *blend == id) {
+        if let Some(name) = id.strip_prefix("layer.blend.") {
+            let Some(blend) = layers::BLENDS.into_iter().find(|&each| layers::blend_name(each) == name) else {
+                return false;
+            };
             if self.canvas.pressing() || (self.bench.toolset == Toolset::Promise && !self.in_hand()) {
                 return false;
             }
@@ -658,7 +675,7 @@ impl Game {
             return match kind {
                 "apply" => self.apply_effect(),
                 "cancel" => self.cancel_effect(),
-                _ => EFFECTS.iter().position(|&each| each == kind).is_some_and(|at| self.open_effect(at)),
+                _ => fresh_effect(kind).is_some_and(|effect| self.open_effect(effect)),
             };
         }
         let promise = self.bench.toolset == Toolset::Promise;
@@ -670,7 +687,7 @@ impl Game {
             "layer.top" => self.canvas.arrange(Arrange::Top),
             "layer.bottom" => self.canvas.arrange(Arrange::Bottom),
             "layer.delete" => self.canvas.delete_layers(),
-            "layer.duplicate" => self.canvas.duplicate_layers(),
+            "layer.duplicate" => self.duplicate(),
             "layer.merge" => self.canvas.merge(Merge::Down),
             "layer.merge-visible" => self.canvas.merge(Merge::Visible),
             "layer.flatten" => self.canvas.merge(Merge::Flatten),
@@ -686,7 +703,8 @@ impl Game {
             "select.deselect" => self.canvas.selecting(SelectKey::Deselect),
             "select.reselect" => self.canvas.selecting(SelectKey::Reselect),
             "select.invert" => self.canvas.selecting(SelectKey::Invert),
-            "select.feather" => self.selected(SelectKey::Feather, ""),
+            // Mod + J with nothing selected duplicates the layers (Z's).
+            "select.copy" if self.canvas.selection().is_none() => self.duplicate(),
             "select.copy" => self.canvas.selecting(SelectKey::Copy),
             "select.cut" if promise => self.cut(),
             "select.cut" => self.selected(SelectKey::Cut, "Cut to a new layer."),
@@ -697,9 +715,9 @@ impl Game {
                 self.selected(SelectKey::Delete, "Cleared what's selected.")
             }
             "select.anti-alias" | "select.contiguous" => self.toggle_finish(id == "select.contiguous"),
-            "shape.place" => self.canvas.key(CanvasKey::Place(Combine::Replace)),
             "mask.add" => self.mask_op(MaskOp::Add),
             "mask.add-hidden" => self.mask_op(MaskOp::AddHidden),
+            "mask.selection" => self.selection_mask(),
             "mask.from-selection" => self.mask_op(MaskOp::FromSelection),
             "mask.invert" => self.mask_op(MaskOp::Invert),
             "mask.apply" => self.mask_op(MaskOp::Apply),
@@ -735,6 +753,61 @@ impl Game {
             "adjust.back-out" => self.back_out(),
             _ => false,
         }
+    }
+
+    /// What the command `id` asks of the window, if it's one that does and
+    /// the round's toolset has it; one that can't says why.
+    pub fn ask(&mut self, id: &str) -> Option<Ask> {
+        if !matches!(id, "layer.hsl" | "select.feather" | "layer.rename")
+            || !has(self.bench.toolset, id)
+            || self.bench.sheet.is_some()
+            || self.canvas.pressing()
+        {
+            return None;
+        }
+        if id == "select.feather" {
+            if self.canvas.selection().is_none() {
+                self.status = "Nothing is selected.".to_owned();
+                return None;
+            }
+            return Some(Ask::Feather(self.canvas.feather));
+        }
+        let Some(current) = self.canvas.piece.current() else {
+            self.status = "Place a picture first.".to_owned();
+            return None;
+        };
+        Some(if id == "layer.hsl" {
+            Ask::Adjust
+        } else {
+            Ask::Rename(self.canvas.piece.doc.layers.len() - 1 - current)
+        })
+    }
+
+    /// The feather sheet's Feather: the selection feathered by `radius`
+    /// canvas pixels, which the sheet offers next time.
+    pub fn feather(&mut self, radius: f32) -> bool {
+        if !has(self.bench.toolset, "select.feather") || !radius.is_finite() {
+            return false;
+        }
+        self.canvas.feather = radius.clamp(1.0, 100.0);
+        self.selected(SelectKey::Feather, "")
+    }
+
+    /// The selected layers copied, each above its own.
+    fn duplicate(&mut self) -> bool {
+        self.said(|game| game.canvas.duplicate_layers(), "", "Place a picture first.")
+    }
+
+    /// The options bar's Mask, while something is selected: with no mask,
+    /// one revealing the selection (Alt: hiding it); a layer that has one
+    /// gets the selection as its mask.
+    fn selection_mask(&mut self) -> bool {
+        let masked = self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some());
+        self.mask_op(match (masked, self.canvas.alt.held()) {
+            (true, _) => MaskOp::FromSelection,
+            (false, false) => MaskOp::Add,
+            (false, true) => MaskOp::AddHidden,
+        })
     }
 
     /// Runs `act` and says how it went.
@@ -794,13 +867,15 @@ impl Game {
             self.canvas.piece.target_mask(true);
             self.hold_brush(if op == MaskOp::AddHidden { 255 } else { 0 });
         }
-        let masked = self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some());
+        let mask = self.canvas.piece.layer().and_then(|layer| layer.mask.as_ref());
         self.status = match (done, op) {
+            (true, MaskOp::Toggle) if mask.is_some_and(|mask| mask.enabled) => "Mask on.",
+            (true, MaskOp::Toggle) => "Mask off: it hides nothing.",
             (true, _) => "",
             (false, _) if self.canvas.piece.layer().is_none() => "Place a picture first.",
             (false, MaskOp::Add | MaskOp::AddHidden) => "This layer has a mask already.",
-            (false, MaskOp::FromSelection) => "Nothing is selected.",
-            (false, _) if !masked => "This layer has no mask.",
+            (false, MaskOp::FromSelection) if self.canvas.selection().is_none() => "Nothing is selected.",
+            (false, _) if mask.is_none() => "This layer has no mask.",
             (false, _) => "",
         }
         .to_owned();
@@ -843,7 +918,7 @@ impl Game {
     /// or the selection; with Alt held it's hidden, the Brush's white in
     /// hand to paint it in (Z's).
     fn new_adjustment(&mut self, kind: &str) -> bool {
-        let Some(effect) = EFFECTS.iter().position(|&each| each == kind).and_then(fresh_effect) else { return false };
+        let Some(effect) = fresh_effect(kind) else { return false };
         let hides = self.canvas.alt.held();
         if !self.canvas.add_adjustment(effect, hides) {
             return false;
@@ -851,7 +926,7 @@ impl Game {
         if hides {
             self.hold_brush(255);
         }
-        self.status = format!("{} layer added.", zyme_canvas::piece::adjustment_name(effect));
+        self.status = format!("{} layer added.", effects::title(effect));
         true
     }
 
@@ -907,8 +982,7 @@ impl Game {
 
     /// Promise's Image command: the picture in hand committed, then the
     /// effect's sheet, previewed on the ground at once.
-    fn open_effect(&mut self, kind: usize) -> bool {
-        let Some(effect) = fresh_effect(kind) else { return false };
+    fn open_effect(&mut self, effect: Effect) -> bool {
         if self.canvas.pressing() || self.bench.sheet.is_some() {
             return false;
         }
@@ -916,7 +990,7 @@ impl Game {
         let Some(ground) = self.canvas.piece.layer() else { return false };
         self.bench.sheet = Some(Sheet { effect, held: ground.pixels().clone() });
         self.preview_effect(effect);
-        self.status = format!("{}: Apply bakes it into the ground.", zyme_canvas::piece::adjustment_name(effect));
+        self.status = format!("{}: Apply bakes it into the ground.", effects::title(effect));
         true
     }
 
@@ -931,7 +1005,7 @@ impl Game {
 
     fn apply_effect(&mut self) -> bool {
         let Some(sheet) = self.bench.sheet.take() else { return false };
-        self.status = format!("{} applied to the ground.", zyme_canvas::piece::adjustment_name(sheet.effect));
+        self.status = format!("{} applied to the ground.", effects::title(sheet.effect));
         true
     }
 
@@ -1037,18 +1111,14 @@ impl Game {
         let canvas = &mut self.canvas;
         match id {
             "opacity" => return !canvas.pressing() && canvas.piece.adjust_opacity(share),
-            "size" => canvas.settings_mut().size = value.clamp(6.0, 300.0),
-            "softness" => canvas.settings_mut().softness = share.clamp(0.0, 1.0),
-            "strength" => canvas.settings_mut().strength = share.clamp(0.05, 1.0),
+            "size" => canvas.settings_mut().size = value.clamp(6.0, zyme_canvas::MAX_SIZE),
+            "softness" => canvas.settings_mut().softness = value.clamp(0.0, 1.0),
+            "hardness" => canvas.settings_mut().softness = 1.0 - value.clamp(0.0, 1.0),
+            "strength" => canvas.settings_mut().strength = value.clamp(0.05, 1.0),
             "radius" => canvas.settings_mut().radius = value.clamp(2.0, 80.0),
             "spacing" => {
                 canvas.settings_mut().spacing = share.clamp(zyme_canvas::MIN_SPACING, zyme_canvas::MAX_SPACING);
             }
-            "flow" => canvas.settings_mut().flow = share.clamp(zyme_canvas::MIN_FLOW, 1.0),
-            "size-jitter" => canvas.settings_mut().dynamics.size_jitter = share.clamp(0.0, 1.0),
-            "scatter" => canvas.settings_mut().dynamics.scatter = share.clamp(0.0, zyme_canvas::MAX_SCATTER),
-            "flow-jitter" => canvas.settings_mut().dynamics.flow_jitter = share.clamp(0.0, 1.0),
-            "feather-by" => canvas.feather = value.clamp(1.0, 100.0),
             "tolerance" => {
                 let tolerance = value.clamp(0.0, 255.0) as u8;
                 match canvas.tool() {
@@ -1069,6 +1139,18 @@ impl Game {
             "magnet-contrast" => canvas.lasso.magnet.contrast = value.clamp(1.0, 100.0) as u8,
             _ => return false,
         }
+        true
+    }
+
+    /// The brush settings panel's flow and dynamics, where the options bar
+    /// has its button.
+    pub fn dynamics(&mut self, set: &Settings) -> bool {
+        if !self.options().iter().any(|part| part.part == Part::Dynamics) {
+            return false;
+        }
+        let settings = self.canvas.settings_mut();
+        settings.flow = set.flow.clamp(zyme_canvas::MIN_FLOW, 1.0);
+        settings.dynamics = set.dynamics;
         true
     }
 
@@ -1101,29 +1183,34 @@ impl Game {
                 continue;
             }
             let active = tool_id(in_hand) == id;
-            let label = format!("{}  {}", name(tool), key(tool));
-            let button = Button::new(id, label).lit(active).hinted(hint(tool));
-            buttons.push(Button { key: key(tool), name: name(tool), ..button });
-        }
-        // Undo and Redo under the tools, where the mode has them.
-        if has(self.bench.toolset, "edit.undo") {
-            buttons.push(Button::new("edit.undo", "Undo"));
-            buttons.push(Button::new("edit.redo", "Redo"));
+            let (name, key) = (name(tool), tools::key(tool));
+            buttons.push(Button {
+                id: id.to_owned(),
+                label: format!("{name}  {key}"),
+                hint: format!("{name} — {key}"),
+                active,
+                key,
+                name,
+            });
         }
         buttons
     }
 
-    /// The options bar, for the tool in hand: Select's kind, mode and
-    /// commands, Shape's shape, the Brush's greys. Promise's open sheet
+    /// The options bar for the tool in hand, in Z's order and words:
+    /// Select's kind and modes, what a brush does to an adjustment layer,
+    /// the Brush's greys, then the tool's settings. Promise's open sheet
     /// has Apply and Cancel, and nothing else.
-    pub fn option_buttons(&self) -> Vec<Button> {
+    pub fn options(&self) -> Vec<Opt> {
         let (toolset, canvas) = (self.bench.toolset, &self.canvas);
         if self.bench.sheet.is_some() {
-            return vec![Button::new("effect.apply", "Apply"), Button::new("effect.cancel", "Cancel")];
+            return vec![
+                Opt::button("effect.apply", "Apply", "Bake it into the ground — Enter"),
+                Opt::button("effect.cancel", "Cancel", "The ground as it was — Esc"),
+            ];
         }
-        let mut buttons = Vec::new();
+        let minimal = toolset == Toolset::Minimal;
         let tool = canvas.tool();
-        let selecting = tool.makes_selection();
+        let mut parts = Vec::new();
         if let Some(member) = self.member() {
             let choices = members(toolset)
                 .iter()
@@ -1134,7 +1221,34 @@ impl Game {
                     active: each == member,
                 })
                 .collect();
-            buttons.push(Button { label: format!("{} ▾", member.name()), choices, ..Button::default() });
+            let hint = "The kind of selection — Q the next, Shift+Q the previous";
+            parts.push(Opt { choices, ..Opt::button("", format!("{} ▾", member.name()), hint) });
+        }
+        if tool.makes_selection() && !minimal {
+            // Quick only adds or subtracts.
+            let quick = tool == Kind::Quick;
+            let hints = [
+                "New selection".to_owned(),
+                "Add to the selection — hold Shift".to_owned(),
+                format!("Subtract from the selection — hold {MOD}"),
+                format!("Intersect with the selection — hold Shift+{MOD}"),
+            ];
+            for (at, (how, hint)) in COMBINES.into_iter().zip(hints).enumerate() {
+                if quick && !matches!(how, Combine::Add | Combine::Subtract) {
+                    continue;
+                }
+                let active = canvas.combine == how || (quick && at == 1 && canvas.combine != Combine::Subtract);
+                parts.push(Opt { id: format!("combine.{at}"), hint, active, ..Opt::new(Part::Combine(at)) });
+            }
+            parts.push(Opt::new(Part::Rule));
+        }
+        if let Some(says) = canvas.effect().and_then(|effect| effects::painting(effect, tool, canvas.greys.fore)) {
+            parts.push(Opt { label: says, ..Opt::new(Part::Says) });
+            parts.push(Opt::new(Part::Rule));
+        }
+        if tool == Kind::Brush {
+            let hint = "Black hides, white reveals — X swaps, Shift + D resets".to_owned();
+            parts.push(Opt { id: "brush.swap".to_owned(), hint, ..Opt::new(Part::Greys) });
         }
         if tool == Kind::Shape {
             let choices = SHAPES
@@ -1147,130 +1261,155 @@ impl Game {
                     active: at == self.bench.shape,
                 })
                 .collect();
-            buttons.push(Button { label: format!("{} ▾", SHAPES[self.bench.shape]), choices, ..Button::default() });
-            if canvas.placed() {
-                buttons.push(Button::new("shape.place", "Select the shape"));
-            }
+            let label = format!("{} ▾", SHAPES[self.bench.shape]);
+            parts.push(Opt { choices, ..Opt::button("", label, "The shape dragged out next") });
         }
-        if selecting && toolset != Toolset::Minimal {
-            for (at, (how, label)) in COMBINES.iter().enumerate() {
-                buttons.push(Button::new(&format!("combine.{at}"), *label).lit(canvas.combine == *how));
+        for dial in self.tool_dials() {
+            let spacing = dial.id == "spacing";
+            let feather = dial.id == "edge";
+            // Contiguous sits before Feather, Anti-alias after it.
+            if feather && tool == Kind::Wand {
+                let button = Opt::button("select.contiguous", "Contiguous", "");
+                parts.push(Opt { active: canvas.wand.contiguous, ..button });
             }
-            if tool != Kind::Shape {
-                let anti_alias = match tool {
+            parts.push(Opt::slider(dial));
+            if spacing {
+                let hint = "Flow, and what varies from dab to dab: size, scatter and flow";
+                parts.push(Opt { part: Part::Dynamics, ..Opt::button("", "Dynamics ▾", hint) });
+            }
+            if feather {
+                let active = match tool {
                     Kind::Marquee => canvas.marquee.finish.anti_alias,
                     Kind::Lasso => canvas.lasso.finish.anti_alias,
                     Kind::Quick => canvas.quick.finish.anti_alias,
                     _ => canvas.wand.finish.anti_alias,
                 };
-                buttons.push(Button::new("select.anti-alias", "Anti-alias").lit(anti_alias));
-            }
-            if tool == Kind::Wand {
-                buttons.push(Button::new("select.contiguous", "Contiguous").lit(canvas.wand.contiguous));
+                parts.push(Opt { active, ..Opt::button("select.anti-alias", "Anti-alias", "") });
             }
         }
-        if tool == Kind::Brush {
-            let fore = if canvas.greys.fore >= 128 { "white: shows" } else { "black: hides" };
-            buttons.push(Button::new("brush.swap", format!("Paints {fore}  X")));
-        }
-        if canvas.selection().is_some() {
-            let commands: &[(&str, &str)] = match toolset {
-                Toolset::Full => &[
-                    ("select.deselect", "Deselect"),
-                    ("select.invert", "Invert"),
-                    ("select.feather", "Feather"),
-                    ("select.delete", "Clear"),
-                    ("select.cut", "Cut to layer"),
-                    ("select.copy", "Copy to layer"),
-                    ("mask.add", "Mask"),
-                ],
-                Toolset::Promise => &[
-                    ("select.deselect", "Deselect"),
-                    ("select.invert", "Invert"),
-                    ("select.feather", "Feather"),
-                    ("select.delete", "Delete"),
-                    ("select.cut", "Cut"),
-                ],
-                Toolset::Minimal => {
-                    &[("select.deselect", "Deselect"), ("select.delete", "Delete"), ("select.cut", "Cut")]
-                }
-            };
-            buttons.extend(commands.iter().map(|(id, label)| Button::new(id, *label)));
-        }
-        buttons
+        parts
     }
 
-    /// The tool in hand's dials: a brush's size, softness and strength
-    /// (Blur's radius; outside Minimal its spacing, flow and the round
-    /// tip's dynamics), and a selection tool's own.
+    /// The bar's line after its settings, Z's: how the tool's press and its
+    /// modifiers work.
+    pub fn option_line(&self) -> String {
+        let (tool, canvas) = (self.canvas.tool(), &self.canvas);
+        if self.bench.sheet.is_some() {
+            String::new()
+        } else if tool == Kind::Move {
+            if self.bench.toolset == Toolset::Full { hints::moving() } else { hints::handles() }
+        } else if tool.makes_selection() {
+            hints::selector(tool, canvas.lasso.trace)
+        } else if canvas.piece.on_mask() {
+            hints::mask(tool, canvas.greys)
+        } else {
+            String::new()
+        }
+    }
+
+    /// What the selection's for, at the bar's right while something is
+    /// selected (Z's).
+    pub fn selection_options(&self) -> Vec<Opt> {
+        if self.canvas.selection().is_none() || self.bench.sheet.is_some() {
+            return Vec::new();
+        }
+        let on_layer = self.canvas.piece.layer().is_some();
+        let masked = self.canvas.piece.layer().is_some_and(|layer| layer.mask.is_some());
+        let deselect = Opt::button("select.deselect", "Deselect", format!("Deselect — {MOD}+D"));
+        let invert = Opt::button("select.invert", "Invert", format!("Invert the selection — {MOD}+Shift+I"));
+        let delete = Opt::button("select.delete", "Delete", "Clear what's selected of the layer — Delete");
+        let mut parts = match self.bench.toolset {
+            Toolset::Full => {
+                let mask = if masked {
+                    "The selection becomes the layer's mask"
+                } else {
+                    "Mask the layer to the selection — Alt+click hides it"
+                };
+                let copy = format!("Copy to a new layer — {MOD}+J");
+                let cut = format!("Cut to a new layer, masked — {MOD}+Shift+J");
+                vec![
+                    deselect,
+                    invert,
+                    Opt::button("mask.selection", "Mask", mask),
+                    Opt::button("select.copy", "Copy up", copy),
+                    Opt::button("select.cut", "Cut up", cut),
+                    delete,
+                ]
+            }
+            Toolset::Promise => {
+                let cut = format!("Cut into hand, the rest committed — {MOD}+X");
+                vec![deselect, invert, Opt::button("select.cut", "Cut", cut), delete]
+            }
+            Toolset::Minimal => {
+                let cut = format!("Cut to a new layer — {MOD}+Shift+J");
+                vec![deselect, Opt::button("select.cut", "Cut up", cut), delete]
+            }
+        };
+        for part in &mut parts {
+            part.enabled = on_layer || matches!(part.id.as_str(), "select.deselect" | "select.invert");
+        }
+        parts
+    }
+
+    /// The tool in hand's dials, Z's: a brush's size, spacing, softness (the
+    /// Brush's hardness) and strength (its opacity), Blur's radius, and a
+    /// selection tool's own. Minimal has size, softness, strength and radius.
     pub fn tool_dials(&self) -> Vec<Dial> {
         if self.bench.sheet.is_some() {
             return Vec::new();
         }
         let (toolset, canvas) = (self.bench.toolset, &self.canvas);
         let (tool, settings) = (canvas.tool(), canvas.settings());
+        let minimal = toolset == Toolset::Minimal;
         let mut dials = Vec::new();
-        let percent = |share: f32| share * 100.0;
         if tool.sized() {
-            dials.push(Dial::new("size", "Size", settings.size, 6.0, 300.0));
+            let size = Dial::new("size", "Size", settings.size, 6.0, zyme_canvas::MAX_SIZE);
+            dials.push(Dial { curve: 2.0, ..size });
+        }
+        if tool.takes_tip() && !minimal {
+            dials.push(Dial::new("spacing", "Spacing", settings.spacing * 100.0, 1.0, 200.0));
         }
         if tool.is_brush() {
-            dials.push(Dial::new("softness", "Softness", percent(settings.softness), 0.0, 100.0));
-            dials.push(Dial::new("strength", "Strength", percent(settings.strength), 5.0, 100.0));
+            let brush = tool == Kind::Brush;
+            dials.push(if brush {
+                Dial::share("hardness", "Hardness", 1.0 - settings.softness, 0.0)
+            } else {
+                Dial::share("softness", "Softness", settings.softness, 0.0)
+            });
+            dials.push(Dial::share("strength", if brush { "Opacity" } else { "Strength" }, settings.strength, 0.05));
             if tool == Kind::Blur {
                 dials.push(Dial::new("radius", "Radius", settings.radius, 2.0, 80.0));
             }
-            if toolset != Toolset::Minimal && tool.takes_tip() {
-                let dynamics = settings.dynamics;
-                dials.push(Dial::new("spacing", "Spacing", percent(settings.spacing), 1.0, 200.0));
-                dials.push(Dial::new("flow", "Flow", percent(settings.flow), 1.0, 100.0));
-                dials.push(Dial::new("size-jitter", "Size jitter", percent(dynamics.size_jitter), 0.0, 100.0));
-                dials.push(Dial::new("scatter", "Scatter", percent(dynamics.scatter), 0.0, 500.0));
-                dials.push(Dial::new("flow-jitter", "Flow jitter", percent(dynamics.flow_jitter), 0.0, 100.0));
-            }
         }
-        if toolset == Toolset::Minimal {
+        if minimal {
             return dials;
-        }
-        let edge = match tool {
-            Kind::Marquee => Some(canvas.marquee.finish.feather),
-            Kind::Lasso => Some(canvas.lasso.finish.feather),
-            Kind::Quick => Some(canvas.quick.finish.feather),
-            Kind::Wand => Some(canvas.wand.finish.feather),
-            _ => None,
-        };
-        match tool {
-            Kind::Quick => {
-                dials.push(Dial::new("tolerance", "Tolerance", f32::from(canvas.quick.tolerance), 0.0, 255.0))
-            }
-            Kind::Wand => dials.push(Dial::new("tolerance", "Tolerance", f32::from(canvas.wand.tolerance), 0.0, 255.0)),
-            _ => {}
         }
         if self.member() == Some(Member::Magnetic) {
             let magnet = canvas.lasso.magnet;
             dials.push(Dial::new("magnet-width", "Width", magnet.width, 1.0, 40.0));
             dials.push(Dial::new("magnet-contrast", "Contrast", f32::from(magnet.contrast), 1.0, 100.0));
         }
-        if let Some(edge) = edge {
-            dials.push(Dial::new("edge", "Edge feather", edge, 0.0, 100.0));
+        let (tolerance, edge) = match tool {
+            Kind::Marquee => (None, canvas.marquee.finish.feather),
+            Kind::Lasso => (None, canvas.lasso.finish.feather),
+            Kind::Quick => (Some(canvas.quick.tolerance), canvas.quick.finish.feather),
+            Kind::Wand => (Some(canvas.wand.tolerance), canvas.wand.finish.feather),
+            _ => return dials,
+        };
+        if let Some(tolerance) = tolerance {
+            dials.push(Dial::new("tolerance", "Tolerance", f32::from(tolerance), 0.0, 255.0));
         }
-        if tool.makes_selection() {
-            dials.push(Dial::new("feather-by", "Feather by", canvas.feather, 1.0, 100.0));
-        }
+        dials.push(Dial::new("edge", "Feather", edge, 0.0, 100.0));
         dials
     }
 
-    /// What the dials under the tool's are for.
+    /// What Promise's strips, or its open sheet's sliders, are for: the
+    /// app's own titles.
     pub fn layer_title(&self) -> String {
         if let Some(sheet) = &self.bench.sheet {
-            return zyme_canvas::piece::adjustment_name(sheet.effect).to_uppercase();
+            return effects::title(sheet.effect).to_uppercase();
         }
-        match (self.bench.toolset, self.canvas.effect()) {
-            (Toolset::Promise, _) if self.in_hand() => "ADJUST THE PICTURE IN HAND".to_owned(),
-            (Toolset::Promise, _) => "ADJUST THE GROUND".to_owned(),
-            (_, Some(effect)) => format!("{} LAYER", zyme_canvas::piece::adjustment_name(effect).to_uppercase()),
-            _ => "ADJUST".to_owned(),
-        }
+        if self.in_hand() { "ADJUST · IN HAND" } else { "ADJUST · THE GROUND" }.to_owned()
     }
 
     /// The current layer's dials: Adjust's five (Promise's are jog strips,
@@ -1286,7 +1425,7 @@ impl Game {
             (Some(effect), _) => effect_dials(effect, ["effect.a", "effect.b", "effect.c"]),
             (None, Toolset::Promise) => ADJUST
                 .iter()
-                .map(|&(id, label, limit)| Dial { id, label, value: 0.0, min: -limit, max: limit, jog: true })
+                .map(|&(id, label, limit)| Dial { jog: true, ..Dial::new(id, label, 0.0, -limit, limit) })
                 .collect(),
             (None, _) => ADJUST
                 .iter()
@@ -1300,184 +1439,250 @@ impl Game {
         dials
     }
 
-    /// The layer list, top first. Promise's toolset has no stack to show:
-    /// its two rows are the picture in hand and the ground.
-    pub fn layer_rows(&self) -> Vec<Row> {
-        let piece = &self.canvas.piece;
-        let current = piece.current();
-        piece
-            .doc
-            .layers
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(at, layer)| Row {
-                name: layer.props.name.clone(),
-                current: Some(at) == current,
-                selected: piece.is_selected(at),
-                visible: layer.props.visible,
-                mask: layer.mask.is_some(),
-                on_mask: Some(at) == current && piece.on_mask(),
-            })
-            .collect()
-    }
-
-    /// The commands under the layer list.
-    pub fn layer_buttons(&self) -> Vec<Button> {
-        let button = |(id, label): &(&str, &str)| Button::new(id, *label);
-        match self.bench.toolset {
-            Toolset::Promise if self.bench.sheet.is_some() => Vec::new(),
-            Toolset::Promise => {
-                let mut buttons: Vec<Button> =
-                    [("hand.commit", "Commit"), ("hand.throw", "Throw away")].iter().map(button).collect();
-                if self.in_hand() {
-                    buttons.push(self.blend_button());
-                }
-                buttons
-            }
-            Toolset::Minimal => {
-                [("layer.up", "Up"), ("layer.down", "Down"), ("layer.delete", "Delete")].iter().map(button).collect()
-            }
-            Toolset::Full => {
-                let mut buttons: Vec<Button> = [("layer.up", "Up"), ("layer.down", "Down"), ("layer.delete", "Delete")]
-                    .iter()
-                    .map(button)
-                    .collect();
-                if self.canvas.piece.layer().is_some() {
-                    buttons.push(self.blend_button());
-                }
-                buttons
-            }
-        }
-    }
-
-    /// The current layer's blend mode, one of the format's five.
-    fn blend_button(&self) -> Button {
-        let blend = self.canvas.piece.layer().map(|layer| layer.props.blend).unwrap_or_default();
-        let choices = BLENDS
-            .iter()
-            .map(|&(each, id, name)| Choice {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                glyph: "",
-                active: each == blend,
-            })
-            .collect();
-        let named = BLENDS.iter().find(|(each, ..)| *each == blend).map_or("Normal", |(_, _, name)| name);
-        Button { label: format!("{named} ▾"), choices, ..Button::default() }
-    }
-
-    /// The menu bar: Z's menus less its files, clipboard and canvas size
-    /// in Full; Promise's Edit, Image and Select; none in Minimal, whose
-    /// commands are all buttons.
+    /// The menu bar: Z's Edit, Image, Layer and Select in Z's order and
+    /// words, less what a round hasn't (`apps/impress.md` §3), in Full;
+    /// what's left of them in Minimal; Promise's own Edit, Image and Select.
     pub fn menus(&self) -> Vec<Menu> {
+        let toolset = self.bench.toolset;
         let piece = &self.canvas.piece;
-        let select = |extra: Vec<Item>| {
-            let mut items = vec![
-                Item::key("select.all", "All", "Mod+A"),
-                Item::key("select.deselect", "Deselect", "Mod+D"),
-                Item::key("select.reselect", "Reselect", "Mod+Shift+D"),
-                Item::key("select.invert", "Invert", "Mod+Shift+I"),
-                Item::key("select.feather", "Feather", "Shift+F6"),
-            ];
-            items.extend(extra);
-            Menu { title: "Select", items }
+        let on_layer = piece.layer().is_some();
+        let selected = self.canvas.selection().is_some();
+        let edit = if toolset == Toolset::Promise {
+            let hand = self.in_hand();
+            vec![
+                Item::new("hand.commit", "Commit to the ground", "Enter", hand),
+                Item::new("hand.throw", "Throw away", if selected { "" } else { "Delete" }, hand),
+                Item::rule(),
+                Item::new("select.cut", "Cut", "Mod+X", selected),
+                Item::new("select.delete", "Clear", "Delete", selected),
+                Item::rule(),
+                Item::new("layer.flip-h", "Flip horizontal", "H", hand),
+                Item::new("layer.flip-v", "Flip vertical", "Shift+H", hand),
+            ]
+        } else {
+            vec![
+                Item::new("edit.undo", "Undo", "Mod+Z", self.canvas.piece.can_undo()),
+                Item::new("edit.redo", "Redo", "Mod+Shift+Z", self.canvas.piece.can_redo()),
+                Item::rule(),
+                Item::new("select.cut", "Cut to new layer", "Mod+Shift+J", selected && on_layer),
+                Item::new("select.copy", "Copy to new layer", "Mod+J", selected && on_layer),
+                Item::new("select.delete", "Clear", "Delete", selected && on_layer),
+            ]
         };
-        match self.bench.toolset {
-            Toolset::Minimal => Vec::new(),
-            Toolset::Promise => vec![
-                Menu {
-                    title: "Edit",
-                    items: vec![
-                        Item::key("hand.commit", "Commit to the ground", "Enter"),
-                        Item::key("hand.throw", "Throw away", "Del"),
+        let image = if toolset == Toolset::Promise {
+            vec![
+                Item::new("effect.blur", "Blur…", "", true),
+                Item::new("effect.noise", "Dust…", "", true),
+                Item::new("effect.hsv", "Hue/Saturation…", "", true),
+            ]
+        } else {
+            let mirror = piece.mirror;
+            let axis = |axis| if mirror.axis == axis { "✓" } else { "" };
+            vec![
+                Item { checked: Some(self.canvas.clip), ..Item::new("image.clip", "Clip to canvas", "C", true) },
+                Item::rule(),
+                Item::sub(
+                    "Mirror",
+                    true,
+                    vec![
+                        Item::new(
+                            "image.mirror",
+                            if mirror.on { "Turn mirror off" } else { "Turn mirror on" },
+                            "Y",
+                            true,
+                        ),
                         Item::rule(),
-                        Item::key("select.cut", "Cut into hand", "Mod+X"),
-                        Item::key("select.delete", "Delete what's selected", "Del"),
+                        Item::new("image.axis.0", "Vertical axis", axis(Axis::Vertical), true),
+                        Item::new("image.axis.1", "Horizontal axis", axis(Axis::Horizontal), true),
+                        Item::new("image.axis.2", "Both axes", axis(Axis::Both), true),
                         Item::rule(),
-                        Item::key("layer.flip-h", "Flip horizontal", "H"),
-                        Item::key("layer.flip-v", "Flip vertical", "Shift+H"),
+                        Item::new("image.mirror-duplicate", "Mirror duplicate", "Shift+Y", on_layer),
                     ],
-                },
-                Menu {
-                    title: "Image",
-                    items: vec![
-                        Item::new("effect.blur", "Blur…"),
-                        Item::new("effect.noise", "Dust…"),
-                        Item::new("effect.hsv", "Hue/Saturation…"),
-                    ],
-                },
-                select(Vec::new()),
-            ],
-            Toolset::Full => vec![
-                Menu {
-                    title: "Edit",
-                    items: vec![
-                        Item::key("edit.undo", "Undo", "Mod+Z"),
-                        Item::key("edit.redo", "Redo", "Mod+Shift+Z"),
-                        Item::rule(),
-                        Item::key("select.cut", "Cut to new layer", "Mod+Shift+J"),
-                        Item::key("select.copy", "Copy to new layer", "Mod+J"),
-                        Item::key("select.delete", "Clear", "Del"),
-                    ],
-                },
-                Menu {
-                    title: "Image",
-                    items: vec![
-                        Item::switch("image.clip", "Clip to canvas", "C", self.canvas.clip),
-                        Item::rule(),
-                        Item::switch("image.mirror", "Mirror", "Y", piece.mirror.on),
-                        Item::switch("image.axis.0", "Mirror vertical", "", piece.mirror.axis == Axis::Vertical),
-                        Item::switch("image.axis.1", "Mirror horizontal", "", piece.mirror.axis == Axis::Horizontal),
-                        Item::switch("image.axis.2", "Mirror both", "", piece.mirror.axis == Axis::Both),
-                        Item::key("image.mirror-duplicate", "Mirror duplicate", "Shift+Y"),
-                    ],
-                },
-                Menu {
-                    title: "Layer",
-                    items: vec![
-                        Item::new("adjustment.blur", "New Blur layer"),
-                        Item::new("adjustment.noise", "New Dust layer"),
-                        Item::new("adjustment.hsv", "New Hue/Saturation layer"),
-                        Item::rule(),
-                        Item::new("layer.duplicate", "Duplicate"),
-                        Item::key("layer.delete", "Delete", "Del"),
-                        Item::new("layer.rasterise", "Rasterise"),
-                        Item::key("layer.flip-h", "Flip horizontal", "H"),
-                        Item::key("layer.flip-v", "Flip vertical", "Shift+H"),
-                        Item::rule(),
-                        Item::key("layer.top", "Bring to front", "Mod+Shift+]"),
-                        Item::key("layer.up", "Bring forward", "Mod+]"),
-                        Item::key("layer.down", "Send backward", "Mod+["),
-                        Item::key("layer.bottom", "Send to back", "Mod+Shift+["),
-                        Item::rule(),
-                        Item::key("layer.merge", "Merge down", "Mod+E"),
-                        Item::key("layer.merge-visible", "Merge visible", "Mod+Shift+E"),
-                        Item::new("layer.flatten", "Flatten image"),
-                    ],
-                },
-                Menu {
-                    title: "Mask",
-                    items: vec![
-                        Item::key("mask.add", "Add mask", "M"),
-                        Item::key("mask.add-hidden", "Add hiding mask", "Shift+M"),
-                        Item::new("mask.from-selection", "Replace with selection"),
-                        Item::key("mask.invert", "Invert", "Mod+I"),
-                        Item::new("mask.load", "Load as selection"),
-                        Item::switch("mask.view", "View mask alone", "\\", piece.viewing_mask()),
-                        Item::rule(),
-                        Item::new("mask.apply", "Apply"),
-                        Item::new("mask.toggle", "Disable or enable"),
-                        Item::new("mask.delete", "Delete"),
-                    ],
-                },
-                select(vec![
-                    Item::rule(),
-                    Item::new("select.all-layers", "All layers"),
-                    Item::new("select.load-layer", "Load layer as selection"),
-                ]),
-            ],
+                ),
+            ]
+        };
+        let select = vec![
+            Item::new("select.all", "All", "Mod+A", true),
+            Item::new("select.all-layers", "All layers", "", on_layer),
+            Item::new("select.deselect", "Deselect", "Mod+D", selected),
+            Item::new("select.reselect", "Reselect", "Mod+Shift+D", true),
+            Item::new("select.invert", "Inverse", "Mod+Shift+I", selected),
+            Item::rule(),
+            Item::new("select.feather", "Feather…", "Shift+F6", selected),
+        ];
+        [
+            Menu { title: "Edit", items: kept(toolset, edit) },
+            Menu { title: "Image", items: kept(toolset, image) },
+            Menu { title: "Layer", items: if toolset == Toolset::Promise { Vec::new() } else { self.layer_items() } },
+            Menu { title: "Select", items: kept(toolset, select) },
+        ]
+        .into_iter()
+        .filter(|menu| !menu.items.is_empty())
+        .collect()
+    }
+
+    /// Rasterise has something to bake: pixels with a mask or an adjustment.
+    fn can_rasterise(&self) -> bool {
+        self.canvas
+            .piece
+            .layer()
+            .is_some_and(|layer| !layer.is_adjustment() && (layer.mask.is_some() || !layer.props.adjust.is_none()))
+    }
+
+    /// The Layer menu, and a layer row's right-click: Z's.
+    pub fn layer_items(&self) -> Vec<Item> {
+        let piece = &self.canvas.piece;
+        let layer = piece.layer();
+        let (on_layer, several) = (layer.is_some(), piece.selected().len() > 1);
+        let pixels = layer.is_some_and(|layer| !layer.is_adjustment());
+        let masked = layer.is_some_and(|layer| layer.mask.is_some());
+        let shown = piece.doc.layers.iter().filter(|layer| layer.props.visible).count();
+        let mut items = vec![
+            Item::sub(
+                "New adjustment layer",
+                true,
+                vec![
+                    Item::new("adjustment.blur", "Blur", "", true),
+                    Item::new("adjustment.noise", "Dust", "", true),
+                    Item::new("adjustment.hsv", "Hue/Saturation/Lightness", "", true),
+                ],
+            ),
+            Item::rule(),
+            Item::new("layer.rename", "Rename layer…", "double-click", on_layer),
+        ];
+        items.extend(self.stack_items());
+        items.extend([
+            Item::rule(),
+            Item::new("mask.add", "Add mask", "M", on_layer && !masked),
+            Item::new("mask.add-hidden", "Add mask, hiding", "Shift+M", on_layer && !masked),
+            Item::sub("Mask", masked, self.mask_items()),
+            Item::rule(),
+            Item::new("layer.hsl", "Hue/Saturation", "Mod+U", on_layer),
+            Item::new("layer.rasterise", "Rasterise", "", self.can_rasterise()),
+            Item::rule(),
+            Item::new("layer.flip-h", "Flip horizontal", "H", pixels),
+            Item::new("layer.flip-v", "Flip vertical", "Shift+H", pixels),
+            Item::sub(
+                "Arrange",
+                piece.doc.layers.len() > 1,
+                vec![
+                    Item::new("layer.top", "Bring to front", "Mod+Shift+]", true),
+                    Item::new("layer.up", "Bring forward", "Mod+]", true),
+                    Item::new("layer.down", "Send backward", "Mod+[", true),
+                    Item::new("layer.bottom", "Send to back", "Mod+Shift+[", true),
+                ],
+            ),
+            Item::rule(),
+            self.merge_item(several),
+            Item::new("layer.merge-visible", "Merge visible", "Mod+Shift+E", shown > 1),
+            Item::new("layer.flatten", "Flatten image", "", !piece.doc.layers.is_empty()),
+        ]);
+        kept(self.bench.toolset, items)
+    }
+
+    /// Duplicate and Delete, named for one layer or several.
+    fn stack_items(&self) -> [Item; 2] {
+        let piece = &self.canvas.piece;
+        let (on_layer, several) = (piece.layer().is_some(), piece.selected().len() > 1);
+        // With a selection their keys are the selection's.
+        let key = |key| if self.canvas.selection().is_some() { "" } else { key };
+        let (duplicate, delete) =
+            if several { ("Duplicate layers", "Delete layers") } else { ("Duplicate layer", "Delete layer") };
+        [
+            Item::new("layer.duplicate", duplicate, key("Mod+J"), on_layer),
+            Item::new("layer.delete", delete, key("Delete"), on_layer),
+        ]
+    }
+
+    fn merge_item(&self, several: bool) -> Item {
+        let piece = &self.canvas.piece;
+        let below = piece.current().and_then(|at| at.checked_sub(1)).is_some_and(|at| !piece.is_adjustment(at));
+        Item::new("layer.merge", if several { "Merge selected" } else { "Merge down" }, "Mod+E", several || below)
+    }
+
+    /// Layer ▸ Mask, and a mask thumbnail's right-click: Z's.
+    pub fn mask_items(&self) -> Vec<Item> {
+        let piece = &self.canvas.piece;
+        let layer = piece.layer();
+        let mask = layer.and_then(|layer| layer.mask.as_ref());
+        let on = mask.is_some();
+        // An adjustment layer always has its mask.
+        let own = on && layer.is_some_and(|layer| !layer.is_adjustment());
+        let selected = self.canvas.selection().is_some();
+        let items = vec![
+            Item::new("mask.invert", "Invert", "Mod+I", on),
+            Item::new("mask.from-selection", "Replace with selection", "", on && selected),
+            Item::new("mask.load", "Load as selection", "Mod+click", on),
+            Item::new("mask.view", if piece.viewing_mask() { "View the piece" } else { "View alone" }, "\\", on),
+            Item::rule(),
+            Item::new("mask.apply", "Apply", "", own),
+            Item::new(
+                "mask.toggle",
+                if mask.is_some_and(|mask| mask.enabled) { "Disable" } else { "Enable" },
+                "Shift+click",
+                on,
+            ),
+            Item::new("mask.delete", "Delete", "", own),
+        ];
+        kept(self.bench.toolset, items)
+    }
+
+    /// A right-click on the canvas: Z's Select and Edit items that apply,
+    /// then the current layer's own; Promise's are its picture in hand's.
+    pub fn canvas_items(&self) -> Vec<Item> {
+        let toolset = self.bench.toolset;
+        let piece = &self.canvas.piece;
+        let on_layer = piece.layer().is_some();
+        let selected = self.canvas.selection().is_some();
+        let mut items = if selected {
+            vec![
+                Item::new("select.deselect", "Deselect", "Mod+D", true),
+                Item::new("select.invert", "Select inverse", "Mod+Shift+I", true),
+                Item::new("select.feather", "Feather…", "Shift+F6", true),
+                Item::rule(),
+            ]
+        } else {
+            vec![
+                Item::new("select.all", "Select all", "Mod+A", true),
+                Item::new("select.reselect", "Reselect", "Mod+Shift+D", true),
+                Item::rule(),
+            ]
+        };
+        if toolset == Toolset::Promise {
+            items.extend(self.menus().into_iter().filter(|menu| menu.title == "Edit").flat_map(|menu| menu.items));
+            return kept(toolset, items);
         }
+        if selected {
+            items.extend([
+                Item::new("select.copy", "Copy to new layer", "Mod+J", on_layer),
+                Item::new("select.cut", "Cut to new layer", "Mod+Shift+J", on_layer),
+                Item::new("select.delete", "Clear", "Delete", on_layer),
+                Item::rule(),
+            ]);
+        }
+        items.extend([
+            Item::new("edit.undo", "Undo", "Mod+Z", self.canvas.piece.can_undo()),
+            Item::new("edit.redo", "Redo", "Mod+Shift+Z", self.canvas.piece.can_redo()),
+        ]);
+        if on_layer {
+            let masked = piece.layer().is_some_and(|layer| layer.mask.is_some());
+            let pixels = piece.layer().is_some_and(|layer| !layer.is_adjustment());
+            let mut mask = vec![
+                Item::new("mask.add", "Add mask", "M", !masked),
+                Item::new("mask.add-hidden", "Add mask, hiding", "Shift+M", !masked),
+                Item::rule(),
+            ];
+            mask.extend(self.mask_items());
+            items.extend([Item::rule(), Item::sub("Mask", true, mask)]);
+            items.extend(self.stack_items());
+            items.extend([
+                Item::new("layer.flip-h", "Flip horizontal", "H", pixels),
+                Item::new("layer.flip-v", "Flip vertical", "Shift+H", pixels),
+                Item::new("layer.rasterise", "Rasterise", "", self.can_rasterise()),
+                self.merge_item(piece.selected().len() > 1),
+            ]);
+        }
+        kept(toolset, items)
     }
 
     /// A click on the row `row` from the top: that layer current (its
@@ -1510,19 +1715,51 @@ impl Game {
         self.bench.toolset == Toolset::Full && !self.canvas.pressing() && self.canvas.piece.toggle_visible(index)
     }
 
-    /// Full's mask chip on a row: that layer's mask is what the brushes
-    /// paint; again, its pixels are.
-    pub fn target_row(&mut self, row: usize) -> bool {
+    /// A row dragged from `from` to `to`, both from the top: that layer, or
+    /// the selected ones with it, moves there. One undo step.
+    pub fn move_row(&mut self, from: usize, to: usize) -> bool {
+        let count = self.canvas.piece.doc.layers.len();
+        let (Some(from), Some(to)) = (count.checked_sub(from + 1), count.checked_sub(to + 1)) else { return false };
+        has(self.bench.toolset, "layer.up") && self.canvas.move_layer(from, to)
+    }
+
+    /// Full's row named `name`. One undo step.
+    pub fn rename_row(&mut self, row: usize, name: &str) -> bool {
         let count = self.canvas.piece.doc.layers.len();
         let Some(index) = count.checked_sub(row + 1) else { return false };
-        if self.bench.toolset != Toolset::Full || self.canvas.stroking() {
+        has(self.bench.toolset, "layer.rename")
+            && !self.canvas.stroking()
+            && self.canvas.piece.rename_layer(index, name)
+    }
+
+    /// A click on a row's thumbnail, its pixels' or its mask's (`mask`), as
+    /// Z's panel takes it ([96]): that's what the brushes paint. With Mod
+    /// (`command`) it loads as the selection; on a mask, Shift disables or
+    /// enables it and Alt views it alone. In Minimal, a click on the row.
+    pub fn thumb(&mut self, row: usize, mask: bool, command: bool) -> bool {
+        if self.bench.toolset != Toolset::Full {
+            return self.pick_row(row, false);
+        }
+        let count = self.canvas.piece.doc.layers.len();
+        let Some(index) = count.checked_sub(row + 1) else { return false };
+        if self.canvas.stroking() {
             return false;
         }
-        let piece = &mut self.canvas.piece;
-        let on = piece.current() == Some(index) && piece.on_mask();
-        piece.choose(index);
-        piece.target_mask(!on);
-        piece.view_mask(false);
+        let (shift, alt) = (self.canvas.shift.held(), self.canvas.alt.held());
+        if command {
+            let how = zyme_canvas::canvas::combining(shift, alt, Combine::Replace);
+            return self.said(|game| game.canvas.load_selection(index, mask, how), "", "Nothing there to select.");
+        }
+        self.canvas.piece.choose(index);
+        if mask && shift {
+            return self.mask_op(MaskOp::Toggle);
+        }
+        self.canvas.piece.target_mask(mask);
+        if mask && alt {
+            self.view_mask();
+        } else {
+            self.canvas.piece.view_mask(false);
+        }
         self.settle();
         true
     }
@@ -1564,6 +1801,7 @@ fn adjusted_within(
 mod tests {
     use super::*;
     use crate::building::Building;
+    use zyme_format::Blend;
     use zyme_impress::deal::Picture;
     use zyme_impress::wire::Blob;
 
@@ -1593,20 +1831,89 @@ mod tests {
         game.canvas.piece.doc.layers.len()
     }
 
-    /// Every command a game's screen offers now: its buttons, their
-    /// choices and its menus' items.
+    /// Every command a game's screen offers now: its tools, its options,
+    /// their choices, and its menus' items, a right-click's too.
     fn offered(game: &Game) -> Vec<String> {
-        let mut all = Vec::new();
-        for button in game.tool_buttons().into_iter().chain(game.option_buttons()).chain(game.layer_buttons()) {
-            all.extend(button.choices.into_iter().map(|choice| choice.id));
-            if !button.id.is_empty() {
-                all.push(button.id);
+        fn of(items: Vec<Item>, all: &mut Vec<String>) {
+            for item in items {
+                all.push(item.id.to_owned());
+                of(item.submenu, all);
+            }
+        }
+        let mut all: Vec<String> = game.tool_buttons().into_iter().map(|button| button.id).collect();
+        for option in game.options().into_iter().chain(game.selection_options()) {
+            all.extend(option.choices.into_iter().map(|choice| choice.id));
+            if option.part != Part::Slider {
+                all.push(option.id);
             }
         }
         for menu in game.menus() {
-            all.extend(menu.items.iter().filter(|item| !item.id.is_empty()).map(|item| item.id.to_owned()));
+            of(menu.items, &mut all);
         }
+        for items in [game.canvas_items(), game.layer_items(), game.mask_items()] {
+            of(items, &mut all);
+        }
+        all.retain(|id| !id.is_empty());
         all
+    }
+
+    /// Full's menus are Z's ([556]): each line's words and key are in Z's
+    /// own menu, in Z's order, so a change to one shows here.
+    #[test]
+    fn full_s_menus_say_what_z_s_do() {
+        fn follow(items: &[Item], z: &str, at: &mut usize) {
+            for item in items.iter().filter(|item| !item.is_rule()) {
+                let label = format!("\"{}\"", item.label);
+                let found = z[*at..].find(&label).unwrap_or_else(|| panic!("Z's menu hasn't {label} here"));
+                *at += found + label.len();
+                let line = z[*at..].split('}').next().unwrap_or_default();
+                let key = item.shortcut.strip_prefix(MOD).unwrap_or(&item.shortcut).replace('\\', "\\\\");
+                assert!(
+                    key.is_empty() || line.contains(&format!("\"{key}\"")),
+                    "{label}'s key is {key}, not Z's {line}"
+                );
+                follow(&item.submenu, z, at);
+            }
+        }
+        let z = include_str!("../../zyme-z/ui/app.slint");
+        let part = |from: &str, to: &str| {
+            let start = z.find(from).unwrap_or_else(|| panic!("no {from}"));
+            &z[start..start + z[start..].find(to).unwrap_or_else(|| panic!("no {to}"))]
+        };
+        let mut game = dealt(Toolset::Full);
+        assert!(game.land(0) && game.land(1) && game.command("mask.add"));
+        let menus = game.menus();
+        assert_eq!(menus.iter().map(|menu| menu.title).collect::<Vec<_>>(), ["Edit", "Image", "Layer", "Select"]);
+        let layer = part("property <[ZMenuItem]> layer-items: [", "property <[ZMenuItem]> edit-items: [");
+        let zs = [
+            part("property <[ZMenuItem]> edit-items: [", "\n    ];"),
+            part("title: \"Image\"", "title: \"Layer\""),
+            layer,
+            part("title: \"Select\",", "\n                },"),
+        ];
+        for (menu, z) in menus.iter().zip(zs) {
+            follow(&menu.items, z, &mut 0);
+        }
+    }
+
+    /// Minimal's menus are Full's lines it has, none with an empty submenu
+    /// or a stray rule.
+    #[test]
+    fn minimal_s_menus_are_full_s_less_what_it_hasn_t() {
+        let mut game = dealt(Toolset::Minimal);
+        assert!(game.land(0) && game.land(1));
+        let menus = game.menus();
+        let said: Vec<(&str, Vec<&str>)> =
+            menus.iter().map(|menu| (menu.title, menu.items.iter().map(|item| item.label).collect())).collect();
+        assert_eq!(
+            said,
+            [
+                ("Edit", vec!["Undo", "Redo", "", "Cut to new layer", "Clear"]),
+                ("Layer", vec!["Delete layer", "", "Hue/Saturation", "", "Arrange"]),
+                ("Select", vec!["All", "Deselect"]),
+            ]
+        );
+        assert!(game.mask_items().is_empty());
     }
 
     /// Every toolset builds its canvas in the round's shape ([508]),
@@ -1656,13 +1963,13 @@ mod tests {
         };
         assert_eq!(
             bar(Toolset::Full),
-            "tool.move tool.blur tool.noise tool.erase tool.smudge tool.warp tool.select tool.shape edit.undo edit.redo"
+            "tool.move tool.blur tool.noise tool.erase tool.smudge tool.warp tool.select tool.shape"
         );
         assert_eq!(
             bar(Toolset::Promise),
             "tool.move tool.blur tool.noise tool.erase tool.smudge tool.warp tool.select tool.shape"
         );
-        assert_eq!(bar(Toolset::Minimal), "tool.move tool.erase tool.blur tool.smudge tool.select edit.undo edit.redo");
+        assert_eq!(bar(Toolset::Minimal), "tool.move tool.erase tool.blur tool.smudge tool.select");
         // The switches of the app each is named for.
         let canvas = |toolset| canvas(toolset, Shape::default());
         let (full, promise, minimal) = (canvas(Toolset::Full), canvas(Toolset::Promise), canvas(Toolset::Minimal));
@@ -1755,6 +2062,8 @@ mod tests {
         let mut minimal = dealt(Toolset::Minimal);
         assert!(minimal.land(0) && minimal.command("tool.blur"));
         assert!(!minimal.dial("spacing", 50.0) && !minimal.dial("opacity", 50.0) && !minimal.dial("tolerance", 9.0));
+        let set = minimal.canvas.settings();
+        assert!(!minimal.dynamics(&set));
         assert!(minimal.dial("size", 80.0) && minimal.dial("radius", 30.0));
         assert_eq!((minimal.canvas.settings().size, minimal.canvas.settings().radius), (80.0, 30.0));
     }
@@ -1845,7 +2154,8 @@ mod tests {
         let ground = |game: &Game| game.canvas.piece.doc.layers[0].pixels().clone();
         assert!(game.command("effect.hsv") && !game.in_hand() && game.bench.sheet.is_some());
         let held = ground(&game);
-        assert_eq!(ids(&game.option_buttons()), ["effect.apply", "effect.cancel"]);
+        let bar: Vec<String> = game.options().into_iter().map(|option| option.id).collect();
+        assert_eq!(bar, ["effect.apply", "effect.cancel"]);
         assert!(!game.command("tool.blur") && !game.land(4), "Apply or Cancel first");
         assert!(game.dial("sheet.a", 120.0));
         assert_ne!(ground(&game), held, "previewed on the ground");
@@ -1868,32 +2178,31 @@ mod tests {
         assert!(game.canvas.piece.on_mask() && game.canvas.tool() == Kind::Brush);
         assert!(ids(&game.tool_buttons()).contains(&"tool.brush"));
         assert!(game.command("brush.swap") && game.canvas.greys.fore == 255);
-        let rows = game.layer_rows();
-        assert!(rows[0].current && rows[0].mask && rows[0].on_mask && !rows[1].mask);
-        // Its row's mask clicked again: the pixels are the target, and the
-        // tool the Brush was taken up from comes back.
-        assert!(game.target_row(0) && !game.canvas.piece.on_mask());
+        let rows = layers::rows(&game.canvas.piece);
+        assert!(rows[0].current && rows[0].has_mask && rows[0].on_mask && !rows[1].has_mask);
+        // Its row's pixels clicked: they're the target, and the tool the Brush was taken up from comes back.
+        assert!(game.thumb(0, false, false) && !game.canvas.piece.on_mask());
         assert_eq!(game.canvas.tool(), Kind::Move);
         assert!(game.command("mask.invert") && game.command("mask.apply"));
         assert!(game.canvas.piece.layer().is_some_and(|layer| layer.mask.is_none()));
         // An adjustment layer, its settings as dials, one undo step each.
         assert!(game.command("adjustment.hsv"));
         assert_eq!(layers(&game), 3);
-        assert_eq!(game.layer_title(), "HUE/SATURATION LAYER");
+        assert_eq!(game.canvas.effect().map(effects::title), Some("Hue/Saturation"));
         assert!(game.dial("effect.a", 90.0) && game.dial_released("effect.a"));
         assert_eq!(game.canvas.effect(), Some(Effect::Hsv { hue: 90.0, saturation: 0.0, lightness: 0.0 }));
         assert!(game.command("edit.undo") && game.command("edit.undo"));
         assert_eq!(layers(&game), 2);
         // The stack: rows picked (with Mod, several), hidden, duplicated,
         // merged, blended.
-        assert!(game.pick_row(1, false) && game.layer_rows()[1].current);
+        assert!(game.pick_row(1, false) && layers::rows(&game.canvas.piece)[1].current);
         assert!(game.pick_row(0, true));
         assert_eq!(game.canvas.piece.selected().len(), 2);
         assert!(game.command("select.all-layers") && game.canvas.piece.selected().len() == 2);
         // The lower layer: the upper one's mask, black, was applied to it.
         assert!(game.pick_row(1, false) && game.command("select.load-layer") && game.canvas.selection().is_some());
         assert!(game.command("select.deselect"));
-        assert!(game.pick_row(0, false) && game.toggle_row(0) && !game.layer_rows()[0].visible);
+        assert!(game.pick_row(0, false) && game.toggle_row(0) && !layers::rows(&game.canvas.piece)[0].visible);
         assert!(game.toggle_row(0) && game.command("layer.duplicate"));
         assert_eq!(layers(&game), 3);
         assert!(game.command("layer.blend.multiply"));
@@ -1911,9 +2220,12 @@ mod tests {
         assert!(game.command("image.axis.2") && game.canvas.piece.mirror.axis == Axis::Both);
         assert!(game.command("image.clip") && !game.canvas.clip);
         assert!(game.command("tool.shape") && game.command("shape.4"));
-        assert!(game.option_buttons()[0].label.starts_with("Star"));
+        assert!(game.options().iter().any(|option| option.label.starts_with("Star")));
         // Every brush has its stroke's spacing, flow and dynamics.
-        assert!(game.command("tool.erase") && game.dial("spacing", 25.0) && game.dial("scatter", 120.0));
+        assert!(game.command("tool.erase") && game.dial("spacing", 25.0));
+        let mut set = game.canvas.settings();
+        set.dynamics.scatter = 1.2;
+        assert!(game.dynamics(&set));
         let settings = game.canvas.settings();
         assert_eq!((settings.spacing, settings.dynamics.scatter), (0.25, 1.2));
     }
