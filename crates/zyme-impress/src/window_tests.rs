@@ -3,9 +3,11 @@
 //! table over loopback, as two machines would be across a room: the lobby
 //! ([278]) and a round's building ([279]).
 
+use std::cell::RefCell;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Model};
@@ -442,6 +444,127 @@ fn a_round_is_built_from_the_deal_and_handed_in_on_the_host_s_clock() {
         assert_eq!(kept.len(), 1, "{who}'s picture kept once");
         let picture = image::open(&kept[0]).expect("a png");
         assert_eq!((picture.width(), picture.height()), (2000, 1500));
+    }
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
+}
+
+/// The canvas view as a player's pointer has it: a drag from `from` to `to`
+/// in canvas pixels, through the window's own callbacks.
+fn drag(app: &App, from: (f32, f32), to: (f32, f32)) {
+    press_and_move(app, from, to);
+    app.global::<CanvasState>().invoke_released();
+}
+
+fn press_and_move(app: &App, from: (f32, f32), to: (f32, f32)) {
+    let state = app.global::<CanvasState>();
+    let (x, y, zoom) = (state.get_origin_x(), state.get_origin_y(), state.get_zoom());
+    let on_screen = |at: (f32, f32)| (x + at.0 * zoom, y + at.1 * zoom);
+    let (from, to) = (on_screen(from), on_screen(to));
+    state.invoke_pressed(from.0, from.1, false);
+    state.invoke_moved(to.0, to.1);
+    // The frame the move asked for.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+}
+
+/// Gwarp taken up and the lattice's node `node` dragged from where the
+/// window shows it, as a player does: what's wrong, or nothing if the
+/// current picture was bent.
+fn gwarp(app: &App, shared: &Rc<RefCell<Game>>, node: usize) -> Result<(), String> {
+    app.invoke_command("tool.warp".into());
+    let current = |game: &Game| game.canvas.piece.layer().expect("a picture").pixels().clone();
+    let before = current(&shared.borrow());
+    let nodes = app.global::<CanvasState>().get_nodes();
+    let Some(at) = nodes.row_data(node) else { return Err(format!("{} nodes shown", nodes.row_count())) };
+    drag(app, (at.x, at.y), (at.x + 60.0, at.y + 45.0));
+    if current(&shared.borrow()) == before { Err("the drag did nothing".to_owned()) } else { Ok(()) }
+}
+
+/// Every Gwarp drag bends the picture ([554]): the lattice is shown where
+/// the canvas has it, so a press on a node the player sees takes it. Full
+/// and Promise; Minimal has no Gwarp.
+#[test]
+fn a_gwarp_drag_on_a_node_shown_always_bends_the_picture() {
+    let (one, two) = (scratch("gwarp-host"), scratch("gwarp-joiner"));
+    let app = window();
+    for toolset in [Toolset::Full, Toolset::Promise] {
+        let mut ann = named(&one, "ann");
+        let mut bo = named(&two, "bo");
+        pictures(&one.join("Zyme"), 6);
+        ann.set_toolset(toolset);
+        table_of_two(&mut ann, &mut bo);
+        ann.start();
+        until(&mut [&mut ann, &mut bo], "both building", |g| g.iter().all(|game| game.can_build()));
+        let shared = Rc::new(RefCell::new(ann));
+        window::wire(&app, &shared);
+        app.global::<CanvasState>().invoke_view_resized(1000.0, 700.0);
+        window::show(&app, &shared.borrow());
+
+        let bounds = || shared.borrow().canvas.piece.layer_rect();
+        let centre = || {
+            let rect = bounds();
+            ((rect.x0 + rect.x1) as f32 / 2.0, (rect.y0 + rect.y1) as f32 / 2.0)
+        };
+        let move_it = |by: (f32, f32)| {
+            app.invoke_command("tool.move".into());
+            let (x, y) = centre();
+            drag(&app, (x, y), (x + by.0, y + by.1));
+        };
+        // What a player does before taking Gwarp up.
+        let befores: [(&str, &dyn Fn()); 9] = [
+            ("placed", &|| app.invoke_place(0)),
+            ("warped already", &|| ()),
+            ("moved", &|| move_it((150.0, 90.0))),
+            ("scaled", &|| {
+                app.invoke_command("tool.move".into());
+                let rect = bounds();
+                let corner = (rect.x1 as f32, rect.y1 as f32);
+                drag(&app, corner, (corner.0 - 120.0, corner.1 - 70.0));
+            }),
+            ("turned", &|| {
+                app.invoke_command("tool.move".into());
+                let rect = bounds();
+                let outside = (rect.x1 as f32 + 40.0, rect.y1 as f32 + 40.0);
+                drag(&app, outside, (outside.0 - 90.0, outside.1 + 60.0));
+            }),
+            ("selected", &|| {
+                app.invoke_command("select.kind.rectangle".into());
+                let (x, y) = centre();
+                drag(&app, (x - 60.0, y - 40.0), (x + 60.0, y + 40.0));
+            }),
+            ("flipped", &|| app.invoke_command("layer.flip-h".into())),
+            ("under another", &|| {
+                app.invoke_place(1);
+                move_it((-200.0, 60.0));
+            }),
+            ("the other picked", &|| app.invoke_pick_layer(1, false)),
+        ];
+        let mut wrong = Vec::new();
+        for (what, before) in befores {
+            let was = (layers(&shared.borrow()) > 0).then(&bounds);
+            before();
+            if ["moved", "scaled", "turned"].contains(&what) {
+                assert_ne!(was, Some(bounds()), "{toolset:?}: not {what}");
+            }
+            // Twice, the second on the lattice the first left.
+            for (time, node) in [("first", 0), ("second", 0), ("third", 15)] {
+                if let Err(why) = gwarp(&app, &shared, node) {
+                    wrong.push(format!("{what}, {time}: {why}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+
+        // A tick of the clock while a node is held leaves the drag be.
+        let at = app.global::<CanvasState>().get_nodes().row_data(5).expect("a node");
+        let before = shared.borrow().canvas.piece.layer().expect("a picture").pixels().clone();
+        press_and_move(&app, (at.x, at.y), (at.x + 30.0, at.y));
+        shared.borrow_mut().poll();
+        window::show(&app, &shared.borrow());
+        assert!(shared.borrow().canvas.warping(), "the tick ended the drag");
+        app.global::<CanvasState>().invoke_released();
+        assert!(*shared.borrow().canvas.piece.layer().expect("a picture").pixels() != before);
+        shared.borrow_mut().leave();
     }
     let _ = fs::remove_dir_all(&one);
     let _ = fs::remove_dir_all(&two);
