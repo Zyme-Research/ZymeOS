@@ -285,12 +285,13 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
     }
 
     /// The current layer's bounds, where its handles are, while a Move tool
-    /// is in hand: no other tool shows them or takes a press on them.
+    /// is in hand: no other tool shows them or takes a press on them. None
+    /// while the app has them off (`handles`).
     pub fn grips(&self) -> Option<Rect> {
         // A group's are around all of its layers ([102]).
         let rect = self.piece.group_rect();
         // Put away by a click off every layer, they're none ([129]).
-        let shown = self.tool.kind() == Kind::Move && !self.handles_hidden;
+        let shown = self.handles && self.tool.kind() == Kind::Move && !self.handles_hidden;
         (shown && self.piece.layer().is_some() && !rect.is_empty()).then_some(rect)
     }
 

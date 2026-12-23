@@ -106,6 +106,8 @@ pub fn canvas(toolset: Toolset, shape: Shape) -> Canvas<Kind> {
             // With a selection the brushes reach only inside it; Move's
             // turn and distort follow the picture in hand (`Game::press`).
             canvas.confined = true;
+            // Nothing in hand yet, and the ground is never moved.
+            canvas.handles = false;
             canvas.piece.doc.layers.push(Layer::new(GROUND, RgbaImage::new(width, height)));
             canvas.piece.choose(0);
         }
@@ -526,14 +528,16 @@ impl Game {
 
     /// After anything that can change what the tools act on. With no mask
     /// targeted the Brush has nothing to paint: the tool it was taken up
-    /// from comes back (Z's). Promise's Move turns and distorts only while
-    /// a picture is in hand.
+    /// from comes back (Z's). Promise's Move turns and distorts, and its
+    /// handles and Gwarp's lattice show, only while a picture is in hand:
+    /// over the ground they'd do nothing and never go ([555]).
     pub fn settle(&mut self) {
         if self.canvas.tool() == Kind::Brush && !self.canvas.piece.on_mask() {
             self.canvas.choose_tool(self.bench.brush_from);
         }
         if self.bench.toolset == Toolset::Promise {
             self.canvas.transforms = self.in_hand();
+            self.canvas.handles = self.in_hand();
         }
     }
 

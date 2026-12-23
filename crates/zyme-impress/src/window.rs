@@ -496,13 +496,17 @@ fn show_folders(app: &App, game: &Game) {
 
 type Shared = Rc<RefCell<Game>>;
 
-/// Wires a callback with nothing to say that changes the game, then shows it.
+/// Wires a callback with nothing to say that changes the game, then shows it,
+/// the canvas too where it was shut (Done, or leaving the table).
 fn on(app: &App, shared: &Shared, act: fn(&mut Game)) -> impl Fn() + 'static {
     let (weak, shared) = (app.as_weak(), Rc::clone(shared));
     move || {
         let Some(app) = weak.upgrade() else { return };
         let Ok(mut game) = shared.try_borrow_mut() else { return };
         act(&mut game);
+        if game.take_fresh() {
+            show_canvas(&app, &mut game);
+        }
         show(&app, &game);
     }
 }
@@ -569,9 +573,12 @@ fn wire_building(app: &App, shared: &Shared) {
         state.on_released(move || {
             let Some(app) = weak.upgrade() else { return };
             let Ok(mut game) = shared.try_borrow_mut() else { return };
-            // A press ends even if the clock ran out under it.
+            // A press ends even if the clock ran out under it; the canvas
+            // is then shut, and stays as it was left.
             game.canvas.pointer_up();
-            game.settle();
+            if game.can_build() {
+                game.settle();
+            }
             show_canvas(&app, &mut game);
             show(&app, &game);
         });
@@ -763,6 +770,22 @@ pub fn wire(app: &App, shared: &Shared) {
     }
 }
 
+/// What the table said since the last tick, with the canvas and the picture
+/// on show drawn afresh where it changed them. True if anything changed: the
+/// rest is `show`'s.
+pub fn poll(app: &App, game: &mut Game) -> bool {
+    let changed = game.poll();
+    // A deal clears the canvas, and the round's end shuts it: drawn afresh.
+    if game.take_fresh() {
+        show_canvas(app, game);
+    }
+    // A picture came to show: up full-window, once.
+    if game.take_shown_fresh() {
+        show_shown_picture(app, game);
+    }
+    changed
+}
+
 /// Opens the window and runs it until it's closed.
 pub fn run() -> Result<(), slint::PlatformError> {
     zyme_app::init(env!("CARGO_PKG_NAME"))?;
@@ -790,15 +813,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let Some(app) = weak.upgrade() else { return };
             let Ok(mut game) = shared.try_borrow_mut() else { return };
             ticks = ticks.wrapping_add(1);
-            let mut changed = game.poll();
-            // A deal clears the canvas: drawn afresh, fitted.
-            if game.take_fresh() {
-                show_canvas(&app, &mut game);
-            }
-            // A picture came to show: up full-window, once.
-            if game.take_shown_fresh() {
-                show_shown_picture(&app, &game);
-            }
+            let mut changed = poll(&app, &mut game);
             if game.screen() == game::Screen::Showing {
                 show_left(&app, &game);
             }
