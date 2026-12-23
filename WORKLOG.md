@@ -12,6 +12,17 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [554] #40 — Impress: Gwarp works only some of the time (2026-12-23)
+What: Impress didn't show Gwarp's lattice until a drag had already hit one of its nodes, and then left it where that drag ended while the picture moved. Gwarp takes only a press on a node, so most drags missed. The lattice now shows as soon as Gwarp is in hand and follows the picture, as in Z and Promise.
+Where: burn/2026-12-22-displays-impress via PR #66
+Choices:
+- The fix is in Impress (`show_canvas` calls the shared `show_lattice`, which Z and Promise already call and Impress never did); `zyme-canvas` is unchanged, so their Gwarp is too.
+- A drag that starts away from every node still does nothing, as in Z.
+- The test works the window's own callbacks and presses where the window shows a node, in Full and Promise (Minimal has no Gwarp): placed, warped, moved, scaled, turned, selected, flipped, under another picture, another picked, and a clock tick mid-drag.
+- The same call also clears a lattice or frame left on the canvas when the tool changes, which overlaps #41; #41 isn't otherwise touched or checked.
+- `zyme-impress` 0.11.1 to 0.11.2.
+Files: crates/zyme-impress/src/window.rs, crates/zyme-impress/src/window_tests.rs, crates/zyme-impress/Cargo.toml, Cargo.lock, apps/impress.md, components.md
+
 ## [553] #39 — Files: right-click in an empty folder opens the folder menu (2026-12-23)
 What: A folder emptied while scrolled down (files trashed or moved) kept its scroll past the end, so its empty space took no right-click; the listing now comes back into view. A folder already empty when opened was not reproduced as failing, so the issue stays open for a check in a booted session.
 Where: burn/2026-12-22-displays-impress via PR #64
