@@ -7004,7 +7004,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-app"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "arboard",
  "cpp",
@@ -7057,7 +7057,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-canvas"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "fastrand",
  "image",
@@ -7100,7 +7100,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-files"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "dirs",
  "fastrand",
@@ -7209,7 +7209,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-impress"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "fastrand",
  "i-slint-backend-testing",
@@ -7241,7 +7241,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-lite"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "dirs",
  "fancy-regex",
@@ -7378,7 +7378,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-session"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "zyme-filing",
  "zyme-io",
@@ -7408,7 +7408,7 @@ dependencies = [
 
 [[package]]
 name = "zyme-shell"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "chrono",
  "dirs",

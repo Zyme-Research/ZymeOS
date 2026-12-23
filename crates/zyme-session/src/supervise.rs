@@ -50,8 +50,8 @@ const CLEAN_SIGNALS: [(i32, &str); 4] = [(1, "SIGHUP"), (2, "SIGINT"), (13, "SIG
 
 /// Names for the signals a crash usually is, for the log.
 #[cfg(unix)]
-const CRASH_SIGNALS: [(i32, &str); 6] =
-    [(4, "SIGILL"), (5, "SIGTRAP"), (6, "SIGABRT"), (7, "SIGBUS"), (9, "SIGKILL"), (11, "SIGSEGV")];
+const CRASH_SIGNALS: [(i32, &str); 7] =
+    [(4, "SIGILL"), (5, "SIGTRAP"), (6, "SIGABRT"), (7, "SIGBUS"), (8, "SIGFPE"), (9, "SIGKILL"), (11, "SIGSEGV")];
 
 /// Reads an exit status as clean or a crash.
 pub fn classify(status: ExitStatus) -> Exit {

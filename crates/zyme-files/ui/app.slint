@@ -1131,6 +1131,11 @@ component Pane inherits Rectangle {
     property <length> band-y1;
     property <length> band-vy;
     property <length> content-total: ceil(root.state.total / root.per-line) * root.pitch + 2 * root.lead;
+    // A listing that shrinks under a scrolled view (files trashed or moved)
+    // comes back into it: left past the end, its empty space is out of
+    // reach, so it takes no right-click.
+    property <length> scroll-range: max(0px, root.content-total - root.view-height);
+    changed scroll-range => { root.scroll = max(root.scroll, -root.scroll-range); }
 
     // What's on screen, as the library works it out: whole lines, by place
     // among all the items.
@@ -1234,8 +1239,7 @@ component Pane inherits Rectangle {
         triggered => {
             let over = root.band-vy < 0 ? -root.band-vy : root.band-vy - root.view-height;
             let step = clamp(over * 0.3, 2px, 32px);
-            let range = max(0px, root.content-total - root.view-height);
-            root.scroll = clamp(root.scroll + (root.band-vy < 0 ? step : -step), -range, 0px);
+            root.scroll = clamp(root.scroll + (root.band-vy < 0 ? step : -step), -root.scroll-range, 0px);
             root.band-y1 = root.band-vy - root.scroll;
             root.report-band();
         }

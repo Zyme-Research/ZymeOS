@@ -248,10 +248,33 @@ enum Surfaces {
     Panels {
         placer: panels::Panels,
         wallpaper: WallpaperPanel,
+        /// The wallpaper on every other display ([552]).
+        backdrops: RefCell<Vec<Backdrop>>,
         bar: BarPanel,
         taskbar: TaskbarPanel,
         menu: MenuPanel,
     },
+}
+
+/// The wallpaper on one display other than the main one ([552]), for as long
+/// as that display is present and isn't the main one.
+#[cfg(target_os = "linux")]
+struct Backdrop {
+    /// Never used twice ([`wallpaper::Elsewhere::id`]).
+    id: u64,
+    output: panels::Output,
+    panel: BackdropPanel,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Backdrop {
+    /// A shown Slint window keeps itself alive, so it's hidden first; its
+    /// surface goes with it.
+    fn drop(&mut self) {
+        if let Err(err) = self.panel.hide() {
+            eprintln!("zyme-shell: could not take the wallpaper off a display: {err}");
+        }
+    }
 }
 
 impl Surfaces {
@@ -281,7 +304,7 @@ impl Surfaces {
         placer.place(menu.window(), Spec::menu());
         // Power off and Restart are the session's alone (`power.rs`).
         menu.global::<ShellState>().set_power_shown(true);
-        let surfaces = Self::Panels { placer, wallpaper, bar, taskbar, menu };
+        let surfaces = Self::Panels { placer, wallpaper, backdrops: RefCell::default(), bar, taskbar, menu };
         surfaces.place_bars();
         Ok(surfaces)
     }
@@ -307,6 +330,78 @@ impl Surfaces {
             Self::Window(_) => {}
             #[cfg(target_os = "linux")]
             Self::Panels { placer, .. } => placer.set_primary(primary),
+        }
+    }
+
+    /// Gives each display but the main one a wallpaper of its own, and drops
+    /// those of displays that went or became the main one ([552]). A new one
+    /// starts as the colour, until its picture is fitted.
+    fn match_displays(&self) {
+        #[cfg(target_os = "linux")]
+        if let Self::Panels { placer, wallpaper, backdrops, .. } = self {
+            let outputs = placer.elsewhere();
+            let mut backdrops = backdrops.borrow_mut();
+            backdrops.retain(|backdrop| outputs.contains(&backdrop.output));
+            for output in outputs {
+                if backdrops.iter().any(|backdrop| backdrop.output == output) {
+                    continue;
+                }
+                let panel = match BackdropPanel::new() {
+                    Ok(panel) => panel,
+                    Err(err) => {
+                        eprintln!("zyme-shell: no wallpaper on a display: {err}");
+                        continue;
+                    }
+                };
+                panel.set_colour(wallpaper.global::<ShellState>().get_wallpaper_colour());
+                placer.place_on(panel.window(), panels::Spec::backdrop(), &output);
+                // Kept either way: it's tried again when the outputs change.
+                if let Err(err) = panel.show() {
+                    eprintln!("zyme-shell: no wallpaper on a display: {err}");
+                }
+                backdrops.push(Backdrop { id: next_backdrop(), output, panel });
+            }
+        }
+    }
+
+    /// The displays other than the main one, as their wallpapers have them.
+    fn elsewhere(&self) -> Vec<wallpaper::Elsewhere> {
+        match self {
+            Self::Window(_) => Vec::new(),
+            #[cfg(target_os = "linux")]
+            Self::Panels { backdrops, .. } => {
+                let measure = |backdrop: &Backdrop| {
+                    let size = backdrop.panel.window().size();
+                    wallpaper::Elsewhere { id: backdrop.id, size: (size.width, size.height) }
+                };
+                backdrops.borrow().iter().map(measure).collect()
+            }
+        }
+    }
+
+    /// Draws the background on the displays other than the main one: `on`
+    /// gives the picture and the colour for a size, or none to leave it.
+    fn show_elsewhere(&self, on: impl Fn((u32, u32)) -> Option<(Image, slint::Color)>) {
+        match self {
+            Self::Window(_) => {}
+            #[cfg(target_os = "linux")]
+            Self::Panels { backdrops, .. } => {
+                for Backdrop { panel, .. } in backdrops.borrow().iter() {
+                    let size = panel.window().size();
+                    if let Some((picture, colour)) = on((size.width, size.height)) {
+                        panel.set_picture(picture);
+                        panel.set_colour(colour);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `hook` hears that a display came, changed or went.
+    #[cfg(target_os = "linux")]
+    fn on_displays(&self, hook: impl Fn() + 'static) {
+        if let Self::Panels { placer, .. } = self {
+            placer.on_outputs(hook);
         }
     }
 
@@ -1099,6 +1194,7 @@ impl Shell {
     fn follow_wallpaper(&self) {
         let size = self.surfaces.screen_size();
         self.wallpaper.borrow_mut().measure(self.surfaces.strips());
+        self.wallpaper.borrow_mut().measure_elsewhere(self.surfaces.elsewhere());
         let polled = self.wallpaper.borrow_mut().poll(size);
         let pins = self.wallpaper.borrow().pins();
         if self.bar.borrow_mut().set_pins(pins) {
@@ -1136,6 +1232,8 @@ impl Shell {
         // present, else on the first output present.
         let primary = self.wallpaper.borrow().primary();
         self.surfaces.set_primary(primary.as_deref());
+        // And the wallpaper alone on each of the others ([552]).
+        self.surfaces.match_displays();
         let bars = self.wallpaper.borrow().bars();
         if self.bars.replace(Some(bars)) != Some(bars) {
             self.surfaces.each(|state| state.set_bars_opacity(f32::from(bars) / 100.0));
@@ -1167,10 +1265,19 @@ impl Shell {
                 Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_raw(), width, height))
             }
         };
-        let (picture, ground) = match &shown.painted {
+        let drawn = |painted: &wallpaper::Painted| match painted {
             wallpaper::Painted::Colour(rgb) => (Image::default(), colour(*rgb)),
             wallpaper::Painted::Picture { pixels, colour: rgb } => (image(pixels), colour(*rgb)),
         };
+        let (picture, ground) = drawn(&shown.painted);
+        // The other displays ([552]): one image for each size, shared by
+        // those that show the same.
+        let elsewhere: Vec<_> = shown.elsewhere.iter().map(|(_, painted)| (painted, drawn(painted))).collect();
+        self.surfaces.show_elsewhere(|size| {
+            let painted = shown.on(size)?;
+            let own = elsewhere.iter().find(|(at, _)| std::ptr::eq(*at, painted));
+            Some(own.map_or_else(|| (picture.clone(), ground), |(_, drawn)| drawn.clone()))
+        });
         // The bars' frost ([304]), or none: each bar draws its ground alone.
         let (bar, taskbar) =
             shown.frost.as_ref().map(|frost| (image(&frost.top), image(&frost.bottom))).unwrap_or_default();
@@ -1333,6 +1440,13 @@ impl Shell {
             });
         });
     }
+}
+
+/// A number for a new backdrop, never given twice.
+#[cfg(target_os = "linux")]
+fn next_backdrop() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Slint counts in `i32`; a negative index matches no icon.
@@ -1509,6 +1623,10 @@ fn main() -> Result<(), PlatformError> {
     {
         let dropping = Rc::downgrade(&shell);
         shell.surfaces.take_drops(move |drag| with(&dropping, |shell| shell.drag_from_outside(drag)));
+        // A display that comes or goes has its wallpaper at once, not on the
+        // next tick ([552]).
+        let changing = Rc::downgrade(&shell);
+        shell.surfaces.on_displays(move || with(&changing, Shell::follow_wallpaper));
     }
 
     let receiving = Rc::downgrade(&shell);

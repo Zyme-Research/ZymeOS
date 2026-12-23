@@ -4421,6 +4421,20 @@ fn a_double_click_picks_the_layer_under_it() {
     assert_eq!(studio.piece.current(), Some(4));
 }
 
+/// An app with the handles off ([555], `Canvas::handles`) has none to show,
+/// with Move or Warp, and has them back as it turns them on.
+#[test]
+fn an_app_can_have_no_handles_or_lattice_shown() {
+    let mut studio = picking();
+    for (tool, has) in [(Kind::Move, "handles"), (Kind::Warp, "a lattice")] {
+        studio.tool = tool;
+        studio.handles = false;
+        assert!(studio.grips().is_none() && studio.nodes().is_empty() && studio.guides().is_empty(), "{tool:?}");
+        studio.handles = true;
+        assert!(studio.grips().is_some() || !studio.nodes().is_empty(), "{tool:?} has {has} again");
+    }
+}
+
 /// A click where no layer shows hides the handles, the layer staying
 /// current; a click on a layer that isn't current doesn't (the first
 /// of a double-click). A press on the current layer's pixels doesn't

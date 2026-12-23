@@ -11,18 +11,19 @@
 // - `building` ([279], [290]): the round's five minutes on Z's canvas
 //   (`@zyme/canvas.slint`'s `CanvasView`, filled by `canvas_glue!`), with
 //   the tools of the round's toolset: Full, Promise or Minimal, the host's
-//   choice, named beside the round. Along its top the round, the toolset,
-//   the menu bar (`@zyme`'s `ZMenuBar`, Full's and Promise's), the theme,
-//   the host's clock (the alarm hue in the last 30 s) and Done; under it
-//   the options bar for the tool in hand; Z's places for the rest: the
-//   tools at the left, at the right the tool's dials, the current layer's
-//   (Adjust, an adjustment layer's settings, opacity) and LAYERS, and
-//   under the canvas the strip of the five pictures dealt, each placed
-//   with a click. Which tools, buttons, dials and menus there are is
-//   Rust's to say (`src/bench.rs`), by the round's toolset: this file
-//   draws whatever lists it's given, so a mode's screen has that mode's
-//   tools and no others. Handed in, the canvas is shut under "Waiting for
-//   the others" and who is still working.
+//   choice, named beside the round. The screen is Z's ([556]), from the
+//   parts Z is made of (`@zyme/workspace.slint`): the menu bar in the top
+//   bar, the options bar, the tools at the left, and at the right ADJUST,
+//   the current layer's blend and opacity and LAYERS (Promise's toolset has
+//   Promise's right side instead: the strips and the picture in hand). The
+//   round's own bar sits over the options bar: the round, the toolset, the
+//   theme, the host's clock (the alarm hue in the last 30 s) and Done; under
+//   the canvas the strip of the five pictures dealt, each placed with a
+//   click. Which tools, options and menus there are is Rust's to say
+//   (`src/bench.rs`), by the round's toolset: this file draws whatever
+//   lists it's given, so a mode's screen has that mode's tools and no
+//   others. Handed in, the canvas is shut under "Waiting for the others"
+//   and who is still working.
 //
 // - `showing` ([280]): each picture full-window, in the host's one order and
 //   without a name, its place and time left along the top, and under it
@@ -44,7 +45,10 @@
 import { Theme, AppWindow, CustomTheme, ZSide, ZSidePanel } from "@zyme/theme.slint";
 // So Rust can set the theme's ground before the window shows (`zyme_app::theme`).
 export { Theme }
-import { ZButton, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenuBar, ZMenuBarMenu, ZScrollBar, ZSlider, ZToolKey } from "@zyme/controls.slint";
+import { ZBrush, ZBrushSettings, ZButton, ZCombineButton, ZFeatherSheet, ZField, ZFlyout, ZFlyoutItem, ZJogStrip, ZMenu, ZMenuBar, ZMenuBarMenu, ZMenuItem, ZScrollBar, ZSlider, ZToolKey } from "@zyme/controls.slint";
+// Z's panels, shared with it ([556]).
+import { LayerRow, ZAdjust, ZBarSlider, ZBlend, ZGreys, ZHoverName, ZLayers } from "@zyme/workspace.slint";
+export { LayerRow, ZBrush }
 import { ZPicture } from "@zyme/theme.slint";
 // The canvas on screen, shared with Z and Promise; Rust fills `CanvasState`
 // through `zyme_canvas::canvas_glue!`.
@@ -76,35 +80,44 @@ export struct PictureTile {
     readable: bool,
 }
 
-// A layer on the canvas, top first: the current one, one selected beside
-// it, whether it shows, and whether it has a mask and the brushes paint it.
-export struct LayerRow {
-    name: string,
-    current: bool,
-    selected: bool,
-    visible: bool,
-    mask: bool,
-    on-mask: bool,
-}
-
-// A button of the building ([290]): a command by its id, or with
-// `choices` a list of them, dropped from it (`@zyme`'s `ZFlyout`). `hint`
-// is what the status line says while the pointer is on it: a tool's name
-// and key ("Gwarp — G", [473]); empty for none.
+// A tool on the bar: the command that takes it up, its name, its key letter
+// (which picks its Plain icon) and its hover name ("Gwarp — G", [473]).
 export struct ButtonRow {
     id: string,
     label: string,
     hint: string,
     active: bool,
-    choices: [ZFlyoutItem],
-    // A tool's key letter, which picks its Plain icon, and its name; empty
-    // for Undo, Redo and every other button.
     key: string,
     name: string,
 }
 
-// A dial of the building: a setting by its id, a whole number from `low`
-// to `high`. A `jog` is Promise's strip (`@zyme`'s `ZJogStrip`): no value,
+// What a part of the options bar is (`bench::Part`).
+export enum OptionPart { button, combine, greys, slider, dynamics, says, rule }
+
+// A part of the options bar: a button for a command by its id, or with
+// `choices` a list of them dropped from it (`@zyme`'s `ZFlyout`); one of
+// Select's modes (`how`); the Brush's greys; a slider, its value from `low`
+// to `high` (`whole` numbers or not, `curve` as `ZSlider`'s); the brush
+// settings panel's button; a line of text; a rule. `hint` is its hover
+// name, empty for none.
+export struct OptionRow {
+    part: OptionPart,
+    id: string,
+    label: string,
+    hint: string,
+    active: bool,
+    enabled: bool,
+    choices: [ZFlyoutItem],
+    how: int,
+    value: float,
+    low: float,
+    high: float,
+    whole: bool,
+    curve: float,
+}
+
+// A dial of Promise's right side: a setting by its id, a whole number from
+// `low` to `high`. A `jog` is Promise's strip (`@zyme`'s `ZJogStrip`): no value,
 // only a push of up to `high` either way.
 export struct DialRow {
     id: string,
@@ -185,7 +198,8 @@ component DialSlider inherits ZSlider {
     origin: root.spec.low < 0 ? 0 : root.spec.low;
     integer: true;
     label-width: 72px;
-    value-width: 34px;
+    value-width: 36px;
+    height: 26px;
     value: root.spec.value;
     changed spec => { self.value = root.spec.value; }
     // On the custom theme's right side panel ([486]).
@@ -193,28 +207,22 @@ component DialSlider inherits ZSlider {
     muted: CustomTheme.side-right-muted;
 }
 
-// A small switch on a layer's row: its eye, or its mask.
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <bool> lit;
-    callback clicked();
+// A slider of the options bar, taking its row's value again as DialSlider
+// does.
+component OptionSlider inherits ZBarSlider {
+    in property <OptionRow> spec;
+    label: root.spec.label;
+    minimum: root.spec.low;
+    maximum: root.spec.high;
+    curve: root.spec.curve;
+    integer: root.spec.whole;
+    value: root.spec.value;
+    changed spec => { self.value = root.spec.value; }
+}
 
-    width: 38px;
-    height: 20px;
-    y: 4px;
-    border-width: Theme.hairline;
-    border-color: root.lit || chip-touch.has-hover ? Theme.ink : Theme.line;
-    background: root.lit ? Theme.wash : Theme.ground;
-    Text {
-        text: root.text;
-        font-size: Theme.text-xs;
-        color: root.lit ? Theme.ink : Theme.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    chip-touch := TouchArea {
-        clicked => { root.clicked(); }
-    }
+component VRule inherits Rectangle {
+    width: Theme.hairline;
+    background: Theme.line;
 }
 
 // The host's choice of toolset ([290]), of the canvas's shape ([508]) or of
@@ -486,8 +494,8 @@ export component App inherits AppWindow {
     }
     title: "Impress";
     // Room for the building: the tools, the canvas and the right panel.
-    preferred-width: 1040px;
-    preferred-height: 720px;
+    preferred-width: 1280px;
+    preferred-height: 880px;
     // Every screen on the custom theme's app ground; while building, the
     // tools on its left side panel and the dials and layers on its right
     // one. The settings sheet stays solid, as Z's does ([486]).
@@ -495,9 +503,21 @@ export component App inherits AppWindow {
 
     in property <Screen> screen: Screen.opening;
     in property <string> status;
-    // The hint of the tool button under the pointer, said in the status
-    // line's place while it's there ([472]).
-    property <string> hover-hint;
+    // The hover name ([121], Z's): the control under the pointer and its key,
+    // at a point in the window. Under Tight bevel the status rail repeats it.
+    property <string> hover-name;
+    property <length> hover-x;
+    property <length> hover-y;
+    rail-hint: root.hover-name;
+    function hover(on: bool, name: string, x: length, y: length) {
+        if on && name != "" {
+            root.hover-name = name;
+            root.hover-x = x;
+            root.hover-y = y;
+        } else if root.hover-name == name {
+            root.hover-name = "";
+        }
+    }
     // The player's name, as kept.
     in property <string> name;
     // Why the opening screen was come back to, or a name refused.
@@ -569,26 +589,91 @@ export component App inherits AppWindow {
     // and whether it saves the winner on every machine.
     in property <string> round-keep;
     in property <bool> winner-saved: true;
-    // What the round's toolset has, as Rust lists it (`src/bench.rs`):
-    // the tool bar, the options bar for the tool in hand, the tool's
-    // dials, the current layer's under their title, the buttons under
-    // LAYERS, and the menu bar (none in Minimal), remade when
-    // `menus-stamp` says they changed.
+    // What the round's toolset has, as Rust lists it (`src/bench.rs`): the
+    // tool bar; the tool in hand's name, its options and its line; the
+    // selection's buttons, while something is selected; the menu bar, and
+    // the menus a right-click opens on the canvas, a layer's row and a
+    // mask's thumbnail, remade when `menus-stamp` says they changed.
     in property <[ButtonRow]> tool-buttons;
-    in property <[ButtonRow]> option-buttons;
-    in property <[DialRow]> tool-dials;
+    in property <string> tool-name;
+    in property <[OptionRow]> option-rows;
+    in property <string> option-line;
+    in property <[OptionRow]> selection-rows;
+    in property <[ZMenuBarMenu]> menus;
+    in property <[ZMenuItem]> canvas-items;
+    in property <[ZMenuItem]> layer-items;
+    in property <[ZMenuItem]> mask-items;
+    in property <int> menus-stamp: -1;
+    in property <string> mod-name: "Ctrl";
+    // The mask Brush's greys.
+    in property <color> fore-grey: black;
+    in property <color> back-grey: white;
+    // The toolset has a stack of layers (Full and Minimal), and its rows
+    // their eyes, masks, names to type over and blend modes (Full).
+    in property <bool> stack;
+    in property <bool> layer-chips;
+    in property <bool> mirror-on;
+    in-out property <int> drag-row: -1;
+    in-out property <int> drag-to: -1;
+    in-out property <int> renaming: -1;
+    // A row's drag carries only the app's mark, so it stays in the window:
+    // nothing leaves a round by hand.
+    in property <data-transfer> layer-drag-data;
+    // ADJUST's values, as `ZAdjust` has them.
+    in property <bool> has-layer;
+    in property <bool> several;
+    in-out property <float> adjust-hue;
+    in-out property <float> adjust-saturation;
+    in-out property <float> adjust-lightness;
+    in-out property <float> adjust-brightness;
+    in-out property <float> adjust-contrast;
+    in property <int> effect-kind: -1;
+    in property <string> effect-title;
+    in-out property <float> effect-a;
+    in-out property <float> effect-b;
+    in-out property <float> effect-c;
+    out property <bool> adjust-focused: adjust.has-focus;
+    // The current layer's blend mode, an index into the five, and its
+    // opacity, 0–100; -1 where the toolset hasn't them, or there's no layer
+    // (in Promise's, no picture in hand).
+    in property <int> blend: -1;
+    in-out property <float> layer-opacity: 100;
+    // Promise's right side: its strips, or its open sheet's sliders, and
+    // the picture in hand's name.
     in property <string> layer-title;
     in property <[DialRow]> layer-dials;
-    in property <[ButtonRow]> layer-buttons;
-    in property <[ZMenuBarMenu]> menus;
-    in property <int> menus-stamp: -1;
-    // The rows have an eye and a mask to click (Full).
-    in property <bool> layer-chips;
+    in property <bool> in-hand;
+    in property <string> hand-name;
+    // Select ▸ Feather…'s sheet and its radius; the brush settings panel.
+    in-out property <bool> feather-open;
+    in-out property <float> feather: 10;
+    // The options bar has its Dynamics button (`OptionPart.dynamics`).
+    in property <bool> has-dynamics;
+    property <bool> dynamics-open;
+    property <length> dynamics-x;
+    property <length> dynamics-y;
+    // The menu bar's open menu, or -1 (for the tests).
+    out property <int> open-menu: menubar.open-menu;
     // The choices dropped from a button.
     property <[ZFlyoutItem]> choice-items;
     // The canvas takes presses: the clock is running and the picture isn't
     // in yet.
     in property <bool> can-build;
+    // Shut, by Done or the clock: what was open over the canvas goes.
+    changed can-build => {
+        if !root.can-build {
+            root.feather-open = false;
+            root.dynamics-open = false;
+            root.renaming = -1;
+            root.drag-row = -1;
+            root.drag-to = -1;
+            root.hover-name = "";
+            choices.close();
+            canvas-menu.close();
+            layer-menu.close();
+            mask-menu.close();
+        }
+    }
     in property <bool> handed-in;
     // Who is still making their picture, as a line ("ann, bo").
     in property <string> working;
@@ -648,20 +733,42 @@ export component App inherits AppWindow {
     callback choose-keep(int);
     // The building: a key-down for the dispatcher, a picture placed from
     // the strip, a command by its id (a tool, a button, a menu item), a
-    // dial moved and let go, a layer's row clicked (with Mod), its eye and
-    // its mask, Done.
+    // dial moved and let go, Done.
     callback dispatch(KeyPress) -> bool;
     callback place(int);
     callback command(string);
     callback dial(string, float);
     callback dial-released(string);
+    callback hand-in();
+    // LAYERS, as `ZLayers` reports it: a row clicked (with Mod), its eye, a
+    // thumbnail (the mask's or not, with Mod), a row dragged to another,
+    // named, or its `adj` badge double-clicked.
     callback pick-layer(int, bool);
     callback toggle-layer(int);
-    callback target-layer(int);
-    callback hand-in();
+    callback thumb-chosen(int, bool, bool);
+    callback layer-moved(int, int);
+    callback layer-renamed(int, string);
+    callback adjust-badge(int);
+    // ADJUST's values moved, and let go; a blend mode chosen; the brush
+    // settings panel's moved; the feather sheet's Feather.
+    callback adjust-changed();
+    callback adjust-released();
+    callback blend-chosen(int);
+    callback brush-changed();
+    callback feather-accepted();
+    public function focus-adjust() {
+        adjust.focus();
+    }
+    // F10: the menu bar opened from the keyboard, its first menu first.
+    public function open-menus() {
+        root.hover-name = "";
+        menubar.open-by-keys(0);
+    }
 
-    // A button pressed: its command, or its choices dropped under it.
-    function press-button(row: ButtonRow, x: length, y: length) {
+    // A part of the options bar pressed: its command, or its choices
+    // dropped under it.
+    function press-option(row: OptionRow, x: length, y: length) {
+        root.hover-name = "";
         if row.choices.length > 0 {
             root.choice-items = row.choices;
             choices.open(x, y);
@@ -702,9 +809,20 @@ export component App inherits AppWindow {
             Label {
                 text: "IMPRESS";
             }
+            Rectangle { width: 8px; }
+            // Room for the building's menu bar's titles, where Z has them
+            // (`menubar`, last in the window so its menus draw over
+            // everything).
+            VerticalLayout {
+                alignment: center;
+                menu-slot := Rectangle {
+                    width: root.screen == Screen.building ? menubar.bar-width : 0;
+                    height: menubar.bar-height;
+                }
+            }
             Rectangle { }
             Text {
-                text: root.hover-hint != "" && root.screen == Screen.building ? root.hover-hint : root.status;
+                text: root.status;
                 font-size: Theme.text-sm;
                 color: CustomTheme.app-ground-muted;
                 vertical-alignment: center;
@@ -1582,7 +1700,7 @@ export component App inherits AppWindow {
                     }
 
                     VerticalLayout {
-                        // The round, its toolset, the menu bar's room, the
+                        // The round's own bar: the round, its toolset, the
                         // theme, the host's clock and Done.
                         HorizontalLayout {
                             height: 44px;
@@ -1603,25 +1721,17 @@ export component App inherits AppWindow {
                             Label {
                                 text: root.round-keep;
                             }
-                            // Room for the menu bar's titles (`menubar`,
-                            // last in the window so its menus draw over
-                            // everything).
-                            VerticalLayout {
-                                alignment: center;
-                                menu-slot := Rectangle {
-                                    width: root.menus.length > 0 ? menubar.bar-width : 0;
-                                    height: menubar.bar-height;
-                                }
-                            }
-                            Text {
+                            theme-line := Text {
                                 text: root.theme == "" ? "" : "“" + root.theme + "”";
                                 font-size: Theme.text-md;
                                 color: CustomTheme.app-ground-ink;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
+                                // Read at the window's least width too.
+                                min-width: 160px;
                             }
-                            Text {
+                            clock-line := Text {
                                 text: root.clock;
                                 font-family: Theme.mono;
                                 font-size: Theme.text-md;
@@ -1630,7 +1740,7 @@ export component App inherits AppWindow {
                             }
                             VerticalLayout {
                                 alignment: center;
-                                ZButton {
+                                done-button := ZButton {
                                     text: root.handed-in ? "Handed in" : "Done";
                                     enabled: root.can-build;
                                     clicked => { root.hand-in(); }
@@ -1639,32 +1749,123 @@ export component App inherits AppWindow {
                         }
                         HRule { }
 
-                        // The options bar: what the tool in hand, and the
-                        // selection, can be asked to do. It scrolls
-                        // sideways rather than widen the window, when a
-                        // selection tool's options and the selection's
-                        // commands are both on it.
-                        Flickable {
-                            height: 38px;
-                            // The wheel scrolls it; a drag is a button's.
-                            interactive: false;
-                            content-width: max(self.width, options.preferred-width);
-                            content-height: self.height;
-                            options := HorizontalLayout {
-                                height: parent.height;
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 6px;
-                                alignment: start;
-                                for button in root.option-buttons: VerticalLayout {
-                                    alignment: center;
-                                    ZButton {
-                                        text: button.label;
-                                        active: button.active;
-                                        enabled: root.can-build;
-                                        clicked => {
-                                            root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
+                        // The options bar, Z's: the tool in hand's name, its
+                        // settings and its line, and at the right what the
+                        // selection's for. Each half scrolls sideways rather
+                        // than widen the window.
+                        HorizontalLayout {
+                            height: 40px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            Label {
+                                min-width: self.preferred-width;
+                                horizontal-stretch: 0;
+                                text: root.tool-name.to-uppercase();
+                            }
+                            tool-options := Flickable {
+                                // Room for a setting or two beside the
+                                // selection's buttons at the least width.
+                                min-width: 200px;
+                                horizontal-stretch: 1;
+                                // The wheel scrolls it; a drag is a slider's.
+                                interactive: false;
+                                content-width: max(self.width, option-row.min-width);
+                                content-height: self.height;
+                                option-row := HorizontalLayout {
+                                    // From the left, however much there is:
+                                    // unset, the row would be centred.
+                                    x: 0;
+                                    width: tool-options.content-width;
+                                    height: parent.height;
+                                    padding-top: 5px;
+                                    padding-bottom: 5px;
+                                    spacing: 8px;
+                                    for option in root.option-rows: HorizontalLayout {
+                                        if option.part == OptionPart.button: ZButton {
+                                            text: option.label;
+                                            active: option.active;
+                                            enabled: root.can-build && option.enabled;
+                                            clicked => { root.press-option(option, self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+                                            changed hovered => { root.hover(self.hovered, option.hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                                         }
+                                        if option.part == OptionPart.combine: ZCombineButton {
+                                            how: option.how;
+                                            active: option.active;
+                                            clicked => { root.press-option(option, 0, 0); }
+                                            changed hovered => { root.hover(self.hovered, option.hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                        if option.part == OptionPart.greys: ZGreys {
+                                            fore: root.fore-grey;
+                                            back: root.back-grey;
+                                            clicked => { root.press-option(option, 0, 0); }
+                                            changed hovered => { root.hover(self.hovered, option.hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                        if option.part == OptionPart.slider: OptionSlider {
+                                            spec: option;
+                                            changed(value) => { root.dial(option.id, value); }
+                                            released => { root.dial-released(option.id); keys.focus(); }
+                                        }
+                                        if option.part == OptionPart.dynamics: ZButton {
+                                            text: option.label;
+                                            active: root.dynamics-open;
+                                            enabled: root.can-build;
+                                            clicked => {
+                                                root.dynamics-x = self.absolute-position.x;
+                                                root.dynamics-y = self.absolute-position.y + self.height + 4px;
+                                                root.dynamics-open = !root.dynamics-open;
+                                                root.hover-name = "";
+                                                keys.focus();
+                                            }
+                                            changed hovered => { root.hover(self.hovered, option.hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                        if option.part == OptionPart.says: Text {
+                                            text: option.label;
+                                            font-size: Theme.text-sm;
+                                            color: CustomTheme.app-ground-ink;
+                                            vertical-alignment: center;
+                                            min-width: self.preferred-width;
+                                        }
+                                        if option.part == OptionPart.rule: VRule { }
+                                    }
+                                    // How the tool's press and its modifiers
+                                    // work, cut short where the row runs out;
+                                    // whole on hover.
+                                    line := Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0;
+                                        text: root.option-line;
+                                        font-size: Theme.text-xs;
+                                        color: CustomTheme.app-ground-muted;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        TouchArea {
+                                            changed has-hover => { root.hover(self.has-hover, line.text, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.selection-rows.length > 0: selection-options := Flickable {
+                                interactive: false;
+                                min-width: 0;
+                                horizontal-stretch: 0;
+                                preferred-width: selection-row.preferred-width;
+                                content-width: max(self.width, selection-row.min-width);
+                                content-height: self.height;
+                                selection-row := HorizontalLayout {
+                                    x: 0;
+                                    width: selection-options.content-width;
+                                    height: parent.height;
+                                    padding-top: 5px;
+                                    padding-bottom: 5px;
+                                    spacing: 4px;
+                                    VRule { }
+                                    Rectangle { width: 4px; }
+                                    for option in root.selection-rows: ZButton {
+                                        text: option.label;
+                                        enabled: root.can-build && option.enabled;
+                                        clicked => { root.press-option(option, 0, 0); }
+                                        changed hovered => { root.hover(self.hovered, option.hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                                     }
                                 }
                             }
@@ -1674,58 +1875,28 @@ export component App inherits AppWindow {
                         HorizontalLayout {
                             vertical-stretch: 1;
 
-                            // The tools, at the left as Z's bar is.
+                            // The tools, Z's bar.
                             // On the custom theme's left side panel ([486]).
                             ZSidePanel {
                                 side: ZSide.left;
-                                width: 112px;
+                                width: Theme.bevel ? 40px : 72px;
                                 VerticalLayout {
-                                    padding: 12px;
-                                    spacing: 6px;
+                                    padding: 8px;
+                                    spacing: Theme.bevel ? 3px : 4px;
                                     alignment: start;
-
-                                    Label {
-                                        text: "TOOLS";
-                                        color: CustomTheme.side-left-muted;
-                                    }
-                                    // A tool as Z draws it (`ZToolKey`):
-                                    // its Plain icon over its name under
-                                    // Original, a tool key under Tight
-                                    // bevel; Undo and Redo as buttons.
-                                    for button in root.tool-buttons: VerticalLayout {
-                                        if button.key != "": ZToolKey {
-                                            key: button.key;
-                                            name: button.name;
-                                            active: button.active;
-                                            accessible-label: button.name;
-                                            clicked => {
-                                                if root.can-build {
-                                                    root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
-                                                }
+                                    for button in root.tool-buttons: ZToolKey {
+                                        key: button.key;
+                                        name: button.name;
+                                        active: button.active;
+                                        // Named apart from the menu bar's.
+                                        accessible-label: button.name == "Select" ? "Select tool" : button.name;
+                                        clicked => {
+                                            if root.can-build {
+                                                root.command(button.id);
                                             }
-                                            changed hovered => {
-                                                if self.hovered {
-                                                    root.hover-hint = button.hint;
-                                                } else if root.hover-hint == button.hint {
-                                                    root.hover-hint = "";
-                                                }
-                                            }
+                                            keys.focus();
                                         }
-                                        if button.key == "": ZButton {
-                                            text: button.label;
-                                            active: button.active;
-                                            enabled: root.can-build;
-                                            clicked => {
-                                                root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
-                                            }
-                                            changed hovered => {
-                                                if self.hovered {
-                                                    root.hover-hint = button.hint;
-                                                } else if root.hover-hint == button.hint {
-                                                    root.hover-hint = "";
-                                                }
-                                            }
-                                        }
+                                        changed hovered => { root.hover(self.hovered, button.hint, self.absolute-position.x + self.width + 6px, self.absolute-position.y + (self.height - 24px) / 2); }
                                     }
                                 }
                             }
@@ -1747,6 +1918,12 @@ export component App inherits AppWindow {
                                     CanvasView {
                                         width: parent.width;
                                         height: parent.height;
+                                        context-menu(x, y) => {
+                                            if root.can-build {
+                                                root.hover-name = "";
+                                                canvas-menu.open(x, y);
+                                            }
+                                        }
                                     }
                                     if root.handed-in: Rectangle {
                                         width: parent.width;
@@ -1814,37 +1991,47 @@ export component App inherits AppWindow {
                                 width: Theme.hairline;
                                 background: Theme.line;
                             }
-                            // The right side, as Z's panel is: the tool's
-                            // dials, the current layer's, then LAYERS, top
-                            // first. It scrolls when the window is short.
+                            // The right side, Z's: ADJUST, the current
+                            // layer's blend and opacity, and LAYERS down to
+                            // the bottom. Promise's toolset has Promise's:
+                            // its strips and the picture in hand.
                             // On the custom theme's right side panel ([486]).
                             ZSidePanel {
                                 side: ZSide.right;
-                                width: 264px;
-                                Flickable {
-                                    content-width: self.width;
-                                    content-height: side.preferred-height;
-                                    // The wheel scrolls it; a drag is a dial's.
-                                    interactive: false;
-                                    side := VerticalLayout {
-                                        width: parent.width;
-                                        padding: 12px;
-                                        spacing: 6px;
-                                        alignment: start;
+                                width: 280px;
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+                                    alignment: start;
 
-                                        if root.tool-dials.length > 0: SideLabel {
-                                            text: "TOOL";
-                                        }
-                                        for dial in root.tool-dials: DialSlider {
-                                            spec: dial;
-                                            changed(value) => { root.dial(dial.id, value); }
-                                            released => { root.dial-released(dial.id); keys.focus(); }
-                                        }
-                                        if root.layer-dials.length > 0: SideLabel {
-                                            text: root.layer-title;
-                                        }
+                                    // Always here, so Mod + U can give it the
+                                    // keys; of no height in Promise's.
+                                    adjust := ZAdjust {
+                                        visible: root.stack;
+                                        height: root.stack ? self.preferred-height : 0;
+                                        enabled: root.stack && root.has-layer && root.can-build;
+                                        several: root.several;
+                                        hue <=> root.adjust-hue;
+                                        saturation <=> root.adjust-saturation;
+                                        lightness <=> root.adjust-lightness;
+                                        brightness <=> root.adjust-brightness;
+                                        contrast <=> root.adjust-contrast;
+                                        effect-kind: root.effect-kind;
+                                        effect-title: root.effect-title;
+                                        effect-a <=> root.effect-a;
+                                        effect-b <=> root.effect-b;
+                                        effect-c <=> root.effect-c;
+                                        changed => { root.adjust-changed(); }
+                                        released => { root.adjust-released(); }
+                                        done => { keys.focus(); }
+                                    }
+                                    if !root.stack: SideLabel {
+                                        text: root.layer-title;
+                                    }
+                                    if !root.stack: HRule { }
+                                    if !root.stack: VerticalLayout {
                                         for dial in root.layer-dials: Rectangle {
-                                            height: Theme.control;
+                                            height: 26px;
                                             if !dial.jog: DialSlider {
                                                 width: parent.width;
                                                 spec: dial;
@@ -1853,75 +2040,91 @@ export component App inherits AppWindow {
                                             }
                                             if dial.jog: ZJogStrip {
                                                 width: parent.width;
+                                                height: 26px;
                                                 label: dial.label;
                                                 limit: dial.high;
                                                 label-width: 72px;
-                                                value-width: 34px;
+                                                value-width: 36px;
                                                 pushed(value) => { root.dial(dial.id, value); }
                                                 released => { root.dial-released(dial.id); keys.focus(); }
                                             }
                                         }
+                                    }
+                                    if !root.stack: Rectangle { height: 6px; }
+                                    if !root.stack: SideLabel {
+                                        text: "IN HAND";
+                                    }
+                                    if !root.stack: HRule { }
+                                    if !root.stack && !root.in-hand: SideHint {
+                                        text: "Nothing in hand: the brushes work the ground. Click a picture below to take it in hand.";
+                                    }
+                                    if !root.stack && root.in-hand: Text {
+                                        text: root.hand-name;
+                                        color: CustomTheme.side-right-ink;
+                                        overflow: elide;
+                                    }
 
-                                        SideLabel {
-                                            text: "LAYERS";
+                                    if root.blend >= 0: ZBlend {
+                                        blend: root.blend;
+                                        adjustment: root.effect-kind >= 0;
+                                        opacity-value <=> root.layer-opacity;
+                                        blend-chosen(index) => { root.blend-chosen(index); }
+                                        opacity-changed(value) => { root.dial("opacity", value); }
+                                        opacity-released => { root.dial-released("opacity"); }
+                                        done => { keys.focus(); }
+                                    }
+                                    if !root.stack && root.in-hand: HorizontalLayout {
+                                        spacing: 4px;
+                                        ZButton {
+                                            text: "Commit";
+                                            horizontal-stretch: 1;
+                                            enabled: root.can-build;
+                                            clicked => { root.command("hand.commit"); keys.focus(); }
+                                            changed hovered => { root.hover(self.hovered, "Commit to the ground — Enter", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                                         }
-                                        HRule { }
-                                        if root.layers.length == 0: SideHint {
-                                            text: "Click a picture below to place it.";
-                                        }
-                                        for layer[index] in root.layers: Rectangle {
-                                            height: 28px;
-                                            background: layer.current || layer.selected || (row-touch.has-hover && root.can-build) ? Theme.wash : transparent;
-                                            border-width: layer.current ? Theme.hairline : 0;
-                                            border-color: CustomTheme.side-right-ink;
-                                            HorizontalLayout {
-                                                padding-left: 8px;
-                                                padding-right: root.layer-chips ? 88px : 8px;
-                                                Text {
-                                                    text: layer.name;
-                                                    font-size: Theme.text-sm;
-                                                    color: layer.visible ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
-                                                    vertical-alignment: center;
-                                                    overflow: elide;
-                                                }
-                                            }
-                                            row-touch := TouchArea {
-                                                enabled: root.can-build;
-                                                pointer-event(event) => {
-                                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                                                        root.pick-layer(index, event.modifiers.control);
-                                                        keys.focus();
-                                                    }
-                                                }
-                                            }
-                                            if root.layer-chips && layer.mask: Chip {
-                                                x: parent.width - 2 * self.width - 8px;
-                                                text: "mask";
-                                                lit: layer.on-mask;
-                                                clicked => { root.target-layer(index); keys.focus(); }
-                                            }
-                                            if root.layer-chips: Chip {
-                                                x: parent.width - self.width - 4px;
-                                                text: layer.visible ? "on" : "off";
-                                                lit: layer.visible;
-                                                clicked => { root.toggle-layer(index); keys.focus(); }
-                                            }
-                                        }
-                                        Rectangle { height: 6px; }
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            alignment: start;
-                                            for button in root.layer-buttons: ZButton {
-                                                text: button.label;
-                                                active: button.active;
-                                                enabled: root.can-build;
-                                                clicked => {
-                                                    root.press-button(button, self.absolute-position.x, self.absolute-position.y + self.height);
-                                                }
-                                            }
+                                        ZButton {
+                                            text: "Throw away";
+                                            horizontal-stretch: 1;
+                                            enabled: root.can-build;
+                                            clicked => { root.command("hand.throw"); keys.focus(); }
+                                            changed hovered => { root.hover(self.hovered, "Throw the picture in hand away — Delete", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
                                         }
                                     }
+
+                                    if root.stack: Rectangle { height: 4px; }
+                                    if root.stack: SideLabel {
+                                        text: "LAYERS";
+                                    }
+                                    if root.stack: HRule { }
+                                    if root.stack: ZLayers {
+                                        layers: root.layers;
+                                        mirror-on: root.mirror-on;
+                                        empty: "Click a picture below to place it.";
+                                        row-hint: root.layer-chips
+                                            ? root.mod-name + "+click or Shift+click to select several; double-click to rename; drag to move them in the stack; right-click for the Layer menu"
+                                            : "Drag to move it in the stack; right-click for the Layer menu";
+                                        eyes: root.layer-chips;
+                                        renames: root.layer-chips;
+                                        blends: root.layer-chips;
+                                        drag-row <=> root.drag-row;
+                                        drag-to <=> root.drag-to;
+                                        renaming <=> root.renaming;
+                                        drag-data: root.layer-drag-data;
+                                        chosen(row, command) => { root.pick-layer(row, command); }
+                                        visibility-toggled(row) => { root.toggle-layer(row); }
+                                        thumb-chosen(row, mask, command) => { root.thumb-chosen(row, mask, command); }
+                                        moved(from, to) => { root.layer-moved(from, to); }
+                                        renamed(row, name) => { root.layer-renamed(row, name); }
+                                        adjust-badge(row) => { root.adjust-badge(row); }
+                                        menu(x, y) => { root.hover-name = ""; layer-menu.open(x, y); }
+                                        mask-menu(x, y) => { root.hover-name = ""; mask-menu.open(x, y); }
+                                        hover(on, name, x, y) => { root.hover(on, name, x, y); }
+                                        quiet => { root.hover-name = ""; }
+                                        done => { keys.focus(); }
+                                    }
                                 }
+                                // Shut once the picture is in.
+                                if !root.can-build: TouchArea { }
                             }
                         }
                     }
@@ -2094,8 +2297,35 @@ export component App inherits AppWindow {
         }
     }
 
+    // The brush settings panel ([286], Z's): flow and what varies from dab
+    // to dab, dropped from the options bar's Dynamics. A round's brushes are
+    // round, so the angles are greyed.
+    if root.dynamics-open && root.has-dynamics: ZBrushSettings {
+        menu-x: root.dynamics-x - root.frame-width;
+        menu-y: root.dynamics-y - root.bar-height;
+        closed => { root.dynamics-open = false; keys.focus(); }
+        changed => { root.brush-changed(); }
+        hover(on, name, x, y) => { root.hover(on, name, x, y); }
+    }
+
+    // The hover name, over everything but the menus and the sheet.
+    if root.hover-name != "" && root.screen == Screen.building: ZHoverName {
+        text: root.hover-name;
+        at-x: root.hover-x;
+        at-y: root.hover-y - root.bar-height;
+        within: root.width;
+    }
+
+    // The feather sheet (Select ▸ Feather…, Shift + F6), modal: Enter
+    // feathers, Esc cancels.
+    if root.feather-open: ZFeatherSheet {
+        radius <=> root.feather;
+        feather => { root.feather-accepted(); root.feather-open = false; keys.focus(); }
+        cancel => { root.feather-open = false; keys.focus(); }
+    }
+
     // A button's choices, dropped under it (Select's kinds, Shape's
-    // shapes, the blend modes).
+    // shapes).
     choices := ZFlyout {
         x: 0;
         y: 0;
@@ -2106,19 +2336,49 @@ export component App inherits AppWindow {
         chosen(id) => { root.command(id); }
     }
 
-    // The building's menu bar (Full's and Promise's), an overlay whose
-    // titles sit in the room the building's top bar keeps (`menu-slot`).
+    // The right-click menus: the canvas's, a layer row's and a mask
+    // thumbnail's.
+    canvas-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.canvas-items;
+        closed => { keys.focus(); }
+        chosen(id) => { root.command(id); }
+    }
+    layer-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.layer-items;
+        closed => { keys.focus(); }
+        chosen(id) => { root.command(id); }
+    }
+    mask-menu := ZMenu {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        items: root.mask-items;
+        closed => { keys.focus(); }
+        chosen(id) => { root.command(id); }
+    }
+
+    // The building's menu bar, an overlay whose titles sit in the room the
+    // top bar keeps (`menu-slot`).
     menubar := ZMenuBar {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
-        visible: root.screen == Screen.building && root.menus.length > 0 && root.can-build;
+        visible: root.screen == Screen.building && root.can-build;
         bar-x: menu-slot.absolute-position.x;
         bar-y: menu-slot.absolute-position.y;
         menus: root.menus;
         closed => { keys.focus(); }
-        chosen(id) => { root.command(id); keys.focus(); }
+        chosen(id) => { root.command(id); }
     }
 
     // The settings panel, under the top bar at the right. A press inside it
