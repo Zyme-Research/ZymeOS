@@ -12,6 +12,19 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [575] #73 — Records: the release of 28 December 2026 (2026-12-28)
+
+What: The records say what is live since the signed release and the new ISO of 28 December, and what is left of #59 and #37.
+
+Where: fix/575-release-records
+
+Choices:
+- #59 and #37 stay open: no installed machine has taken an update from the new address yet, and the crash line on the console wasn't confirmed.
+- The 17 packages that changed without a new version are listed where the release steps are, so they are bumped before the next release.
+- Putting the ISO on GitHub is now a step of the release, with the reason the 17 December release must stay.
+
+Files: `core/distro.md`, `core/going-public.md`, `components.md`
+
 ## [574] #71 — cargo-deny advisories: a dependency has a RustSec advisory (2026-12-28)
 
 What: `zbus` goes from 5.19.0 to 5.19.1, which fixes RUSTSEC-2026-0724: a message with an unknown header field could cut a program off from D-Bus. It comes in through Slint's winit backend and its accessibility crates.
