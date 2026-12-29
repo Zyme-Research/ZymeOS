@@ -1,6 +1,6 @@
 [package]
 name = "zyme-session"
-version = "0.26.0"
+version = "0.27.0"
 description = "ZymeOS session: Wayfire manages the windows, zyme-shell draws the desktop"
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,14 @@ authors.workspace = true
 
 [lints]
 workspace = true
+
+# Preloaded into Wayfire so a crash of it leaves a core dump ([551]); the
+# session's own code is the program, `src/main.rs`.
+[lib]
+name = "zyme_coredump"
+path = "src/coredump.rs"
+crate-type = ["cdylib"]
+doctest = false
 
 [dependencies]
 # Where ~/Zyme is, made at login so Files and the apps find it.
@@ -42,12 +50,14 @@ depends = "$auto, wayfire, zyme-shell, procps, fonts-inter, udisks2, ntfs-3g, po
 section = "x11"
 assets = [
     ["target/release/zyme-session", "usr/bin/", "755"],
+    ["target/release/libzyme_coredump.so", "usr/lib/zyme-session/", "644"],
     ["zyme-screenshot", "usr/bin/", "755"],
     ["wayfire.ini", "usr/share/zyme-session/", "644"],
     ["zyme.desktop", "usr/share/wayland-sessions/", "644"],
     ["zyme-session.sh", "etc/profile.d/", "644"],
     ["zyme-mimeapps.list", "etc/xdg/", "644"],
     ["50-zyme-drives.rules", "usr/share/polkit-1/rules.d/", "644"],
+    ["docs/session/*", "usr/share/zyme/docs/session/", "644"],
     ["docs/screenshots/*", "usr/share/zyme/docs/screenshots/", "644"],
 ]
 conf-files = ["/etc/profile.d/zyme-session.sh", "/etc/xdg/zyme-mimeapps.list"]

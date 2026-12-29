@@ -12,6 +12,88 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [556] #42 — Impress: the workspace rebuilt on Z's Layers panel, toolbar, masks, adjustments and undo (2026-12-23)
+
+What: Impress's composing screen is now laid out as Z's and built from Z's own parts: LAYERS, ADJUST, blend and opacity, the tool bar, options bar, menus and right-click menus. Full has all of it, Minimal the same panels with what it has, and Promise's toolset the Promise app's right side.
+
+Where: burn/2026-12-22-displays-impress via PR #68
+
+Choices:
+- Z's window can't be linked, so what both apps need moved out of it: the panels to `@zyme/workspace.slint`, the tools' names, lines, effect settings, thumbnails and rows to `zyme-canvas`. Z looks and behaves as before.
+- The menus are the one list written again in Impress, because a toolset takes lines out of them. A test reads Z's `app.slint` and fails when Full's words, keys or order differ.
+- Minimal has a menu bar now, and undo, redo and the layer order are in the menus and on keys, as in Z, instead of buttons.
+- The menu bar moved to the top bar, so the theme has room beside the clock and Done at the minimum width (802 px).
+- Left out: files and the clipboard, a layer dragged out as a PNG, brush tips, the shape library, Deeper, Cut out subject, Canvas size, the tool bar's arrangement, the Keys sheet and a tool's link to its documentation.
+
+Files: `crates/zyme-app/ui/workspace.slint`, `crates/zyme-canvas/src/{tools,hints,effects,thumb,layers,glue}.rs`, `crates/zyme-z/{src,ui}`, `crates/zyme-impress/{src,ui,docs}`, `apps/impress.md`, `apps/z.md`, `components.md`
+
+## [571] #59 — Move the repository to a Zyme Research organization (2026-12-23)
+
+What: The packages' `Source:` lines, Zyme Lite's model downloads, the export notes and the records name `Zyme-Research/ZymeOS` as the project's home. The records also say that machines installed with keyring 0.2.0 can't update since the transfer. The issue stays open for the author's steps: a signed release with `zyme-archive-keyring` 0.2.1, a way back for the machines already installed, a new ISO, the DNS CNAME, the links on the website and blog, and an installed machine seen updating from the new address.
+
+Where: burn/2026-12-22-displays-impress via PR #69
+
+Choices:
+- `zyme-branding`, `zyme-splash`, `zyme-tools` and `zyme-installer` go up a patch version: `core/distro.md` says a `build/meta` package bumps whenever its contents change, and theirs were already published. `zyme-desktop` 0.24.0 and `zyme-archive-keyring` 0.2.1 are above what is published, so they stay.
+- `zyme-lite` is 0.6.1: 0.6.0 is published, and installed machines only take the new download address under a higher version. The old address still redirects.
+- `core/distro.md` no longer says the first apt address redirects to the new one; it ends in a 404. What restores those machines is listed there as outstanding.
+- Dated decisions keep `stewratt/ZymeOS` as written, with a line on where it lives now. The README needed no change: its links are relative.
+
+Files: `build/meta/*/usr/share/doc/*/copyright`, four `DEBIAN/control`, `crates/zyme-lite/src/models.rs`, `crates/zyme-lite/Cargo.toml`, `Cargo.lock`, `blendbench/tools/onnx_release/NOTES.md`, `CONTEXT.md`, `core/distro.md`, `core/going-public.md`, `components.md`
+
+## [555] #41 — Impress: selection and transform frames with handles stay on screen (2026-12-23)
+What: Every frame, handle, outline and lattice now goes when its gesture ends, the tool or the picture changes, or the round leaves composing. [554] had already fixed the frames left behind while composing in Full and Minimal; still failing were Promise's toolset, which framed the whole canvas with handles whenever nothing was in hand, and every toolset once the picture was handed in, the time was up or the table was left.
+Where: burn/2026-12-22-displays-impress via PR #67
+Choices:
+- The clearing at the round's end is in Impress (`Game::shut`) and acts on the canvas, not only on what the window shows, because a frame a late move asked for would draw the handles again. The shared canvas gains one switch, `Canvas::handles`, on for every other app; `zyme-canvas` keeps its version.
+- A finished selection's ants stay when the tool or the picture changes, as in Z: Cut, Delete and Promise's brushes work inside it. They go on Deselect and when the round leaves composing.
+- Move's handles and Gwarp's lattice stay on the current picture while their tool is in hand, as in Z; in Promise's toolset only over a picture in hand. The Promise app itself still shows them over its ground and isn't changed.
+- The window's tick is now a function (`window::poll`), so the tests run the same steps as the window; they cover all three toolsets, and check that a hand-in is the layers alone.
+- [554]'s Gwarp test asked for a selection by an id that doesn't exist, so its "selected" case selected nothing; corrected. `zyme-impress` 0.11.2 to 0.11.3.
+Files: crates/zyme-impress/src/{game,bench,window,window_tests}.rs, crates/zyme-canvas/src/canvas.rs, crates/zyme-canvas/src/canvas/{poses,tests}.rs, crates/zyme-impress/Cargo.toml, Cargo.lock, apps/impress.md, components.md
+
+## [554] #40 — Impress: Gwarp works only some of the time (2026-12-23)
+What: Impress didn't show Gwarp's lattice until a drag had already hit one of its nodes, and then left it where that drag ended while the picture moved. Gwarp takes only a press on a node, so most drags missed. The lattice now shows as soon as Gwarp is in hand and follows the picture, as in Z and Promise.
+Where: burn/2026-12-22-displays-impress via PR #66
+Choices:
+- The fix is in Impress (`show_canvas` calls the shared `show_lattice`, which Z and Promise already call and Impress never did); `zyme-canvas` is unchanged, so their Gwarp is too.
+- A drag that starts away from every node still does nothing, as in Z.
+- The test works the window's own callbacks and presses where the window shows a node, in Full and Promise (Minimal has no Gwarp): placed, warped, moved, scaled, turned, selected, flipped, under another picture, another picked, and a clock tick mid-drag.
+- The same call also clears a lattice or frame left on the canvas when the tool changes, which overlaps #41; #41 isn't otherwise touched or checked.
+- `zyme-impress` 0.11.1 to 0.11.2.
+Files: crates/zyme-impress/src/window.rs, crates/zyme-impress/src/window_tests.rs, crates/zyme-impress/Cargo.toml, Cargo.lock, apps/impress.md, components.md
+
+## [553] #39 — Files: right-click in an empty folder opens the folder menu (2026-12-23)
+What: A folder emptied while scrolled down (files trashed or moved) kept its scroll past the end, so its empty space took no right-click; the listing now comes back into view. A folder already empty when opened was not reproduced as failing, so the issue stays open for a check in a booted session.
+Where: burn/2026-12-22-displays-impress via PR #64
+Choices:
+- The pane's scroll is clamped when the listing's scroll range shrinks, rather than moving the TouchArea or changing the "Empty." text: the text doesn't block clicks, the stale scroll does.
+- The clamp is in the pane, so it covers list and grid, and folders that shrink without emptying.
+- `zyme-files` 0.39.0 to 0.39.1.
+Files: crates/zyme-files/ui/app.slint, crates/zyme-files/src/tests.rs, crates/zyme-files/Cargo.toml, Cargo.lock, apps/files.md, components.md
+
+## [552] #38 — Displays: the wallpaper on every display, the logo on the main one (2026-12-23)
+What: In the session every connected display shows the background Settings ▸ Background sets, each picture fitted to its own size; the logo, the icons and the bars stay on the main one. A display connected or disconnected gains or loses its wallpaper at once, and a change in Settings reaches all of them.
+Where: burn/2026-12-22-displays-impress via PR #65
+Choices:
+- One layer surface per other display, drawn by Slint like every other piece of the shell, made and dropped as displays come and go; it takes no keyboard, menu or drops.
+- One request to the wallpaper's thread covers every display: the picture is decoded once and fitted once for each different size, and a display of the main one's size shares its picture unless the logo is Glass.
+- The bars' frost is cut from the main display's wallpaper only, as the bars are only there.
+- Two guards for displays that go: a display that has gone is never given a new surface, and a scale that arrives before a new surface's first configure is kept rather than drawn at. Neither is shown to be the cause of the two-display crashes.
+- Checked in headless sway with virtual outputs; not yet under Wayfire or on real displays, so the issue stays open for that.
+Files: crates/zyme-shell/src/{panels,wallpaper,main,ui_tests}.rs, crates/zyme-shell/ui/{wallpaper,panels,desktop}.slint, crates/zyme-shell/Cargo.toml, Cargo.lock, core/shell.md, components.md
+
+## [551] #37 — Session: the last 5 session logs survive a crash, with how Wayfire ended and a core dump (2026-12-23)
+What: The last five logins' logs are kept (`session.log`, `.1` to `.4`), each starting with the time, versions and displays and ending with how Wayfire ended. After a crash the next login says so in one line on the console, and a core dump is left for `coredumpctl`. Tested with stand-ins for Wayfire and the console; the check in the VM is still to do.
+Where: burn/2026-12-22-displays-impress via PR #63
+Choices:
+- Wayfire 0.9.0 catches SIGSEGV, SIGFPE and SIGABRT, prints a backtrace and exits with code 255, so it would leave no core and no signal. `zyme-session` preloads a small library of its own into Wayfire alone that lets the signal through after the backtrace. The alternative was packaging our own Wayfire.
+- The hook runs `zyme-session --ended STATUS` rather than writing the log itself, so what counts as a crash is the same rule as for the shell ([197]). The shell's own crashes already get a line in the log; nothing is added there.
+- The console line stays for 3 seconds, or Wayfire would cover it at once.
+- The header's displays are the connected ones with the mode and scale the Wayfire config asks for, since Wayfire isn't running yet.
+- A session cut off with no last line (a power cut) is noted in its log only: it can't be told from a Power off that stopped the login shell first.
+Files: crates/zyme-session/{src/log.rs, src/coredump.rs, src/main.rs, src/supervise.rs, zyme-session.sh, tests/hook.rs, docs/session/index.md, Cargo.toml}, build/meta/zyme-desktop/DEBIAN/control, core/distro.md, components.md, Cargo.lock
+
 ## [572] #60 — The release repository at apt.zymeresearch.com (2026-12-18)
 What: The Pages site serves on the custom domain `apt.zymeresearch.com` with HTTPS enforced, so the release repository is at `https://apt.zymeresearch.com/apt`; the old `stewratt.github.io/ZymeOS/apt` address redirects there. `zyme-archive-keyring` 0.2.1 names the new address, and `zbuild publish` writes the `CNAME` file. Closes #60.
 Where: fix/572-apt-domain

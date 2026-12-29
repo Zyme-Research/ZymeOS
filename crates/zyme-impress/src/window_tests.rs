@@ -3,9 +3,11 @@
 //! table over loopback, as two machines would be across a room: the lobby
 //! ([278]) and a round's building ([279]).
 
+use std::cell::RefCell;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Model};
@@ -447,6 +449,862 @@ fn a_round_is_built_from_the_deal_and_handed_in_on_the_host_s_clock() {
     let _ = fs::remove_dir_all(&two);
 }
 
+/// The canvas view as a player's pointer has it: a drag from `from` to `to`
+/// in canvas pixels, through the window's own callbacks.
+fn drag(app: &App, from: (f32, f32), to: (f32, f32)) {
+    press_and_move(app, from, to);
+    app.global::<CanvasState>().invoke_released();
+}
+
+fn press_and_move(app: &App, from: (f32, f32), to: (f32, f32)) {
+    press_and_move_with(app, from, to, false);
+}
+
+/// `press_and_move`, with Ctrl/Cmd held at the press or not (`control`).
+fn press_and_move_with(app: &App, from: (f32, f32), to: (f32, f32), control: bool) {
+    let state = app.global::<CanvasState>();
+    let (x, y, zoom) = (state.get_origin_x(), state.get_origin_y(), state.get_zoom());
+    let on_screen = |at: (f32, f32)| (x + at.0 * zoom, y + at.1 * zoom);
+    let (from, to) = (on_screen(from), on_screen(to));
+    state.invoke_pressed(from.0, from.1, control);
+    state.invoke_moved(to.0, to.1);
+    // The frame the move asked for.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+}
+
+/// The pointer, still down, on to `to` in canvas pixels.
+fn move_to(app: &App, to: (f32, f32)) {
+    let state = app.global::<CanvasState>();
+    let (x, y, zoom) = (state.get_origin_x(), state.get_origin_y(), state.get_zoom());
+    state.invoke_moved(x + to.0 * zoom, y + to.1 * zoom);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+}
+
+/// Gwarp taken up and the lattice's node `node` dragged from where the
+/// window shows it, as a player does: what's wrong, or nothing if the
+/// current picture was bent.
+fn gwarp(app: &App, shared: &Rc<RefCell<Game>>, node: usize) -> Result<(), String> {
+    app.invoke_command("tool.warp".into());
+    let current = |game: &Game| game.canvas.piece.layer().expect("a picture").pixels().clone();
+    let before = current(&shared.borrow());
+    let nodes = app.global::<CanvasState>().get_nodes();
+    let Some(at) = nodes.row_data(node) else { return Err(format!("{} nodes shown", nodes.row_count())) };
+    drag(app, (at.x, at.y), (at.x + 60.0, at.y + 45.0));
+    if current(&shared.borrow()) == before { Err("the drag did nothing".to_owned()) } else { Ok(()) }
+}
+
+/// Every Gwarp drag bends the picture ([554]): the lattice is shown where
+/// the canvas has it, so a press on a node the player sees takes it. Full
+/// and Promise; Minimal has no Gwarp.
+#[test]
+fn a_gwarp_drag_on_a_node_shown_always_bends_the_picture() {
+    let (one, two) = (scratch("gwarp-host"), scratch("gwarp-joiner"));
+    let app = window();
+    for toolset in [Toolset::Full, Toolset::Promise] {
+        let mut ann = named(&one, "ann");
+        let mut bo = named(&two, "bo");
+        pictures(&one.join("Zyme"), 6);
+        ann.set_toolset(toolset);
+        table_of_two(&mut ann, &mut bo);
+        ann.start();
+        until(&mut [&mut ann, &mut bo], "both building", |g| g.iter().all(|game| game.can_build()));
+        let shared = Rc::new(RefCell::new(ann));
+        window::wire(&app, &shared);
+        app.global::<CanvasState>().invoke_view_resized(1000.0, 700.0);
+        window::show(&app, &shared.borrow());
+
+        let bounds = || shared.borrow().canvas.piece.layer_rect();
+        let centre = || {
+            let rect = bounds();
+            ((rect.x0 + rect.x1) as f32 / 2.0, (rect.y0 + rect.y1) as f32 / 2.0)
+        };
+        let move_it = |by: (f32, f32)| {
+            app.invoke_command("tool.move".into());
+            let (x, y) = centre();
+            drag(&app, (x, y), (x + by.0, y + by.1));
+        };
+        // What a player does before taking Gwarp up.
+        let befores: [(&str, &dyn Fn()); 9] = [
+            ("placed", &|| app.invoke_place(0)),
+            ("warped already", &|| ()),
+            ("moved", &|| move_it((150.0, 90.0))),
+            ("scaled", &|| {
+                app.invoke_command("tool.move".into());
+                let rect = bounds();
+                let corner = (rect.x1 as f32, rect.y1 as f32);
+                drag(&app, corner, (corner.0 - 120.0, corner.1 - 70.0));
+            }),
+            ("turned", &|| {
+                app.invoke_command("tool.move".into());
+                let rect = bounds();
+                let outside = (rect.x1 as f32 + 40.0, rect.y1 as f32 + 40.0);
+                drag(&app, outside, (outside.0 - 90.0, outside.1 + 60.0));
+            }),
+            ("selected", &|| {
+                app.invoke_command("select.kind.marquee".into());
+                let (x, y) = centre();
+                drag(&app, (x - 60.0, y - 40.0), (x + 60.0, y + 40.0));
+            }),
+            ("flipped", &|| app.invoke_command("layer.flip-h".into())),
+            ("under another", &|| {
+                app.invoke_place(1);
+                move_it((-200.0, 60.0));
+            }),
+            ("the other picked", &|| app.invoke_pick_layer(1, false)),
+        ];
+        let mut wrong = Vec::new();
+        for (what, before) in befores {
+            let was = (layers(&shared.borrow()) > 0).then(&bounds);
+            before();
+            if ["moved", "scaled", "turned"].contains(&what) {
+                assert_ne!(was, Some(bounds()), "{toolset:?}: not {what}");
+            }
+            // Twice, the second on the lattice the first left.
+            for (time, node) in [("first", 0), ("second", 0), ("third", 15)] {
+                if let Err(why) = gwarp(&app, &shared, node) {
+                    wrong.push(format!("{what}, {time}: {why}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+
+        // A tick of the clock while a node is held leaves the drag be.
+        let at = app.global::<CanvasState>().get_nodes().row_data(5).expect("a node");
+        let before = shared.borrow().canvas.piece.layer().expect("a picture").pixels().clone();
+        press_and_move(&app, (at.x, at.y), (at.x + 30.0, at.y));
+        shared.borrow_mut().poll();
+        window::show(&app, &shared.borrow());
+        assert!(shared.borrow().canvas.warping(), "the tick ended the drag");
+        app.global::<CanvasState>().invoke_released();
+        assert!(*shared.borrow().canvas.piece.layer().expect("a picture").pixels() != before);
+        shared.borrow_mut().leave();
+    }
+    let _ = fs::remove_dir_all(&one);
+    let _ = fs::remove_dir_all(&two);
+}
+
+/// A two-player round under way, the host's worked through the window's own
+/// callbacks and ticks.
+struct Played {
+    app: App,
+    ann: Rc<RefCell<Game>>,
+    bo: Game,
+    dirs: [PathBuf; 2],
+}
+
+impl Played {
+    fn new(app: App, name: &str, toolset: Toolset, compose: Duration) -> Played {
+        let dirs = [scratch(&format!("{name}-host")), scratch(&format!("{name}-joiner"))];
+        let mut ann = named(&dirs[0], "ann");
+        let mut bo = named(&dirs[1], "bo");
+        pictures(&dirs[0].join("Zyme"), 10);
+        ann.set_toolset(toolset);
+        table_timed(&mut ann, &mut bo, Timing { compose, collect: Duration::from_secs(5), show: SHOWN });
+        let ann = Rc::new(RefCell::new(ann));
+        window::wire(&app, &ann);
+        app.global::<CanvasState>().invoke_view_resized(1000.0, 700.0);
+        let mut played = Played { app, ann, bo, dirs };
+        played.start();
+        played
+    }
+
+    /// The host's Start, or Next round, to everyone building.
+    fn start(&mut self) {
+        self.app.invoke_start_round();
+        self.until("both building", |ann, bo| ann.can_build() && bo.can_build());
+    }
+
+    /// Ticks both machines, the host's window as it ticks itself.
+    fn until(&mut self, what: &str, done: impl Fn(&Game, &Game) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            {
+                let mut ann = self.ann.borrow_mut();
+                if window::poll(&self.app, &mut ann) {
+                    window::show(&self.app, &ann);
+                }
+            }
+            self.bo.poll();
+            if done(&self.ann.borrow(), &self.bo) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never: {what}");
+    }
+
+    fn command(&self, id: &str) {
+        self.app.invoke_command(id.into());
+    }
+
+    fn key(&self, key: slint::platform::Key) {
+        self.app.invoke_dispatch(KeyPress { text: key.into(), ..KeyPress::default() });
+    }
+
+    /// The current picture's bounds on the canvas.
+    fn bounds(&self) -> zyme_canvas::rect::Rect {
+        self.ann.borrow().canvas.piece.layer_rect()
+    }
+
+    /// One picture alone on the canvas, nothing selected, Move in hand.
+    fn afresh(&self) {
+        self.command("select.deselect");
+        self.command("tool.move");
+        if self.ann.borrow().bench.toolset == Toolset::Promise {
+            self.command("hand.throw");
+        } else {
+            while layers(&self.ann.borrow()) > 0 {
+                self.command("layer.delete");
+            }
+        }
+        self.app.invoke_place(0);
+        assert!(self.app.global::<CanvasState>().get_grips(), "a picture placed has Move's handles");
+    }
+
+    /// Begins `gesture` and leaves the pointer down (a polygon's on its third corner).
+    fn hold(&self, gesture: &str) {
+        let rect = self.bounds();
+        let (x0, y0, x1, y1) = (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
+        let centre = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let by = |at: (f32, f32), dx: f32, dy: f32| (at.0 + dx, at.1 + dy);
+        let kind = |id: &str| self.command(&format!("select.kind.{id}"));
+        match gesture {
+            "move" => press_and_move(&self.app, centre, by(centre, 120.0, 80.0)),
+            "scale" => press_and_move(&self.app, (x1, y1), (x1 - 120.0, y1 - 70.0)),
+            "turn" => {
+                // Just outside the corner, past its handle, on the screen.
+                let off = 18.0 / self.app.global::<CanvasState>().get_zoom();
+                press_and_move(&self.app, (x1 + off, y1 + off), (x1 - 90.0, y1 + off + 90.0));
+            }
+            "distort" => press_and_move_with(&self.app, (x1, y1), (x1 + 70.0, y1 + 40.0), true),
+            "gwarp" => {
+                self.command("tool.warp");
+                press_and_move(&self.app, (x0, y0), (x0 + 70.0, y0 + 50.0));
+            }
+            "shape" => {
+                self.command("tool.shape");
+                press_and_move(&self.app, centre, by(centre, 200.0, 150.0));
+            }
+            "polygon" => {
+                kind("polygon");
+                drag(&self.app, centre, centre);
+                drag(&self.app, by(centre, 200.0, 0.0), by(centre, 200.0, 0.0));
+                press_and_move(&self.app, by(centre, 200.0, 90.0), by(centre, 200.0, 150.0));
+            }
+            "lasso" => {
+                kind("lasso");
+                press_and_move(&self.app, centre, by(centre, 200.0, 0.0));
+                move_to(&self.app, by(centre, 200.0, 150.0));
+            }
+            select => {
+                kind(select);
+                press_and_move(&self.app, centre, by(centre, 200.0, 150.0));
+            }
+        }
+        let ann = self.ann.borrow();
+        let canvas = &ann.canvas;
+        let under_way = match gesture {
+            "move" => canvas.doing() == "move",
+            "scale" => canvas.scaling().is_some(),
+            "turn" => canvas.turning(),
+            "distort" => canvas.posing() && !canvas.turning(),
+            "gwarp" => canvas.warping(),
+            "shape" => canvas.placing(),
+            "quick" => canvas.stroking() && canvas.selection().is_some(),
+            _ => canvas.stroking() && canvas.outlining(),
+        };
+        assert!(under_way, "{gesture} isn't under way: {}", canvas.doing());
+    }
+
+    /// The handles, frame or lattice shown that aren't the current
+    /// picture's as it is now.
+    fn astray(&self) -> Vec<String> {
+        let state = self.app.global::<CanvasState>();
+        let ann = self.ann.borrow();
+        let (at, rect) = (state.get_bounds(), ann.canvas.piece.layer_rect());
+        let around = (at.x0, at.y0, at.x1, at.y1) == (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
+        let nodes: Vec<(f32, f32)> = state.get_nodes().iter().map(|node| (node.x, node.y)).collect();
+        let own = nodes == ann.canvas.nodes() && state.get_guides() == ann.canvas.guides().as_str();
+        if (around || !state.get_grips()) && own { Vec::new() } else { frames(&self.app) }
+    }
+
+    fn release(&self) {
+        self.app.global::<CanvasState>().invoke_released();
+        // Any frame a move had asked for.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    }
+}
+
+impl Drop for Played {
+    fn drop(&mut self) {
+        for dir in &self.dirs {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// How long each picture is shown in a `Played` round.
+const SHOWN: Duration = Duration::from_millis(300);
+
+/// The gestures that draw a frame, handles, a mesh or an outline, in the
+/// toolsets that have them.
+fn gestures(toolset: Toolset) -> Vec<&'static str> {
+    let mut gestures = vec!["move", "scale", "turn", "distort", "marquee", "ellipse", "lasso"];
+    if toolset != Toolset::Minimal {
+        gestures.extend(["polygon", "quick", "gwarp", "shape"]);
+    }
+    gestures
+}
+
+/// Everything the window draws over the picture, by name and place.
+fn overlays(app: &App) -> Vec<String> {
+    let state = app.global::<CanvasState>();
+    let mut shown = Vec::new();
+    if state.get_grips() {
+        let at = state.get_bounds();
+        shown.push(format!("handles {} {} {} {}", at.x0, at.y0, at.x1, at.y1));
+    }
+    let nodes: Vec<String> = state.get_nodes().iter().map(|node| format!("{:.0} {:.0}", node.x, node.y)).collect();
+    if !nodes.is_empty() {
+        shown.push(format!("nodes {}", nodes.join(", ")));
+    }
+    for (what, path) in [
+        ("mesh or frame", state.get_guides()),
+        ("ants", state.get_ants_even()),
+        ("ants", state.get_ants_odd()),
+        ("outline", state.get_outline_even()),
+        ("outline", state.get_outline_odd()),
+    ] {
+        if !path.is_empty() {
+            shown.push(format!("{what} {path}"));
+        }
+    }
+    for (what, on) in [
+        ("mirror's guide", state.get_mirror_vertical() || state.get_mirror_horizontal()),
+        ("a handle held", state.get_scaling() >= 0),
+        ("a turn held", state.get_turning()),
+        ("a brush's size held", state.get_resizing()),
+    ] {
+        if on {
+            shown.push(what.to_owned());
+        }
+    }
+    shown
+}
+
+/// `overlays` without the ants of a finished selection, which stay with any
+/// tool until it's deselected.
+fn frames(app: &App) -> Vec<String> {
+    overlays(app).into_iter().filter(|shown| !shown.starts_with("ants")).collect()
+}
+
+/// While composing ([555]): a gesture's frame, handles, mesh or outline go
+/// when it ends, is cancelled, the tool changes or the picture changes.
+fn no_frame_is_left_while_composing(toolset: Toolset) {
+    use slint::platform::Key;
+    let played = Played::new(window(), &format!("frames-{}", toolset.name()), toolset, Duration::from_secs(600));
+    let app = &played.app;
+    let mut wrong = Vec::new();
+    let mut check = |case: String, left: Vec<String>| {
+        if !left.is_empty() {
+            wrong.push(format!("{case}: {left:?}"));
+        }
+    };
+    // What's shown that `then` isn't: a frame where the picture isn't.
+    let unlike = |now: Vec<String>, then: &[String]| if now == then { Vec::new() } else { now };
+    for gesture in gestures(toolset) {
+        let moves = matches!(gesture, "move" | "scale" | "turn" | "distort");
+        // The tool changed under the pointer, let go, and changed again.
+        played.afresh();
+        played.hold(gesture);
+        played.command("tool.erase");
+        played.release();
+        played.command("tool.erase");
+        check(format!("{gesture}, the tool changed"), frames(app));
+        played.command("select.deselect");
+        check(format!("{gesture}, deselected"), overlays(app));
+
+        // Esc under the pointer: what was there before the press.
+        played.afresh();
+        if gesture == "gwarp" {
+            played.command("tool.warp");
+        }
+        let before = frames(app);
+        played.hold(gesture);
+        played.key(Key::Escape);
+        played.release();
+        if gesture == "gwarp" {
+            // A warp that has bent the picture isn't backed out of: it lands.
+            check(format!("{gesture}, Esc"), played.astray());
+        } else if moves {
+            check(format!("{gesture}, Esc"), unlike(frames(app), &before));
+        } else {
+            check(format!("{gesture}, Esc"), overlays(app));
+        }
+
+        // Let go: a selection's outline goes, or is closed by Enter.
+        if !moves && gesture != "gwarp" {
+            played.afresh();
+            played.hold(gesture);
+            played.release();
+            if matches!(gesture, "polygon" | "shape") {
+                assert!(!frames(app).is_empty(), "{gesture} waits for Enter");
+                played.key(Key::Return);
+            }
+            check(format!("{gesture}, done"), frames(app));
+            assert!(app.global::<CanvasState>().get_selected(), "{gesture} selected nothing");
+        }
+
+        // Another picture taken up: only its own frame shows, as a fresh
+        // one's does.
+        if moves || gesture == "gwarp" {
+            let tool = if moves { "tool.move" } else { "tool.warp" };
+            played.afresh();
+            played.command(tool);
+            let fresh = frames(app);
+            played.hold(gesture);
+            played.release();
+            app.invoke_place(0);
+            played.command(tool);
+            check(format!("{gesture}, another placed"), unlike(frames(app), &fresh));
+            if toolset != Toolset::Promise {
+                let first = {
+                    app.invoke_pick_layer(1, false);
+                    frames(app)
+                };
+                app.invoke_pick_layer(0, false);
+                check(format!("{gesture}, another picked"), unlike(frames(app), &fresh));
+                app.invoke_pick_layer(1, false);
+                check(format!("{gesture}, picked again"), unlike(frames(app), &first));
+                // The picture back from a delete (its pose or its warp isn't
+                // kept through one: the frame is its bounds again).
+                played.command("layer.delete");
+                played.command("edit.undo");
+                app.invoke_pick_layer(1, false);
+                check(format!("{gesture}, deleted and undone"), played.astray());
+            }
+            // The picture gone.
+            if toolset == Toolset::Promise {
+                played.command("hand.commit");
+                check(format!("{gesture}, committed"), overlays(app));
+                app.invoke_place(0);
+                played.command("hand.throw");
+                check(format!("{gesture}, thrown away"), overlays(app));
+            } else {
+                played.command("layer.delete");
+                played.command("layer.delete");
+                check(format!("{gesture}, every picture deleted"), overlays(app));
+            }
+        }
+        if (moves || gesture == "gwarp") && toolset != Toolset::Promise {
+            played.afresh();
+            played.command(if moves { "tool.move" } else { "tool.warp" });
+            let fresh = frames(app);
+            played.hold(gesture);
+            played.release();
+            check(format!("{gesture}, let go"), played.astray());
+            played.command("edit.undo");
+            check(format!("{gesture}, undone"), unlike(frames(app), &fresh));
+            played.command("edit.redo");
+            check(format!("{gesture}, redone"), played.astray());
+        }
+    }
+    assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_full() {
+    no_frame_is_left_while_composing(Toolset::Full);
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_minimal() {
+    no_frame_is_left_while_composing(Toolset::Minimal);
+}
+
+#[test]
+fn no_frame_is_left_while_composing_with_promise() {
+    no_frame_is_left_while_composing(Toolset::Promise);
+}
+
+/// Once the round leaves composing ([555]), by Done, the host's time's up
+/// or leaving the table, with any gesture still under the pointer: nothing
+/// is drawn over the picture, then or after the pointer's late moves, its
+/// release and the view resized; nor through the showing and the results,
+/// nor on the next round's canvas. What's handed in is the picture alone.
+fn no_frame_outlasts_composing(toolset: Toolset) {
+    let mut wrong = Vec::new();
+    let mut check = |case: String, app: &App| {
+        let left = overlays(app);
+        if !left.is_empty() {
+            wrong.push(format!("{case}: {left:?}"));
+        }
+    };
+    let late = |played: &Played| {
+        let state = played.app.global::<CanvasState>();
+        state.invoke_moved(300.0, 300.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+        played.release();
+        state.invoke_view_resized(900.0, 640.0);
+        state.invoke_view_resized(1000.0, 700.0);
+    };
+    let name = format!("over-{}", toolset.name());
+    let mut played = Played::new(window(), &name, toolset, Duration::from_secs(600));
+    for gesture in gestures(toolset) {
+        // Something selected too, and Full's Mirror on.
+        played.afresh();
+        played.command("select.all");
+        played.command("image.mirror");
+        played.hold(gesture);
+        let before = own_pictures(&played.dirs[0]);
+        // A move whose frame is still to come as Done is pressed.
+        played.app.global::<CanvasState>().invoke_moved(420.0, 380.0);
+        played.app.invoke_hand_in();
+        assert!(played.ann.borrow().handed_in());
+        check(format!("{gesture}, Done"), &played.app);
+        late(&played);
+        check(format!("{gesture}, after Done"), &played.app);
+        let handed = zyme_format::flatten(&played.ann.borrow().canvas.piece.doc);
+        // What's kept is what's sent, byte for byte.
+        let kept: Vec<_> = own_pictures(&played.dirs[0]).into_iter().filter(|path| !before.contains(path)).collect();
+        assert_eq!(kept.len(), 1, "{gesture}: one picture kept");
+        let sent = image::open(&kept[0]).expect("a png").into_rgba8();
+        assert!(sent == handed, "{gesture}: what was handed in isn't the picture alone");
+        played.bo.done();
+        played.until("the showing", |ann, _| ann.screen() == game::Screen::Showing);
+        check(format!("{gesture}, the showing"), &played.app);
+        played.until("the results", |ann, _| ann.screen() == game::Screen::Results);
+        check(format!("{gesture}, the results"), &played.app);
+        played.start();
+        check(format!("{gesture}, the next round"), &played.app);
+    }
+    // Leaving the table mid-gesture.
+    played.afresh();
+    played.hold("scale");
+    played.app.invoke_leave();
+    {
+        let mut ann = played.ann.borrow_mut();
+        window::poll(&played.app, &mut ann);
+    }
+    check("left the table".to_owned(), &played.app);
+    late(&played);
+    check("after leaving the table".to_owned(), &played.app);
+    drop(played);
+
+    // The host's clock runs out on a gesture; one of each kind of overlay.
+    let cut_off: &[&str] =
+        if toolset == Toolset::Minimal { &["turn", "lasso"] } else { &["gwarp", "shape", "polygon"] };
+    for gesture in cut_off {
+        let mut played =
+            Played::new(App::new().expect("window"), &format!("{name}-clock"), toolset, Duration::from_secs(3));
+        played.afresh();
+        played.hold(gesture);
+        played.until("time's up", |ann, _| ann.handed_in());
+        check(format!("{gesture}, time's up"), &played.app);
+        late(&played);
+        check(format!("{gesture}, after time's up"), &played.app);
+    }
+    assert!(wrong.is_empty(), "{toolset:?}: {wrong:#?}");
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_full() {
+    no_frame_outlasts_composing(Toolset::Full);
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_minimal() {
+    no_frame_outlasts_composing(Toolset::Minimal);
+}
+
+#[test]
+fn no_frame_outlasts_composing_with_promise() {
+    no_frame_outlasts_composing(Toolset::Promise);
+}
+
+/// The element labelled `label` that shows, in the middle.
+fn labelled(app: &App, label: &str) -> slint::LogicalPosition {
+    let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(app, label)
+        .find(|element| element.size().width > 0.0)
+        .unwrap_or_else(|| panic!("{label} shows"));
+    let (at, size) = (found.absolute_position(), found.size());
+    slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+}
+
+/// LAYERS' rows on screen, top first: where each is, and its size.
+fn rows(app: &App) -> Vec<(slint::LogicalPosition, slint::LogicalSize)> {
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, "ZLayers::row-touch")
+        .map(|row| (row.absolute_position(), row.size()))
+        .collect()
+}
+
+/// A row carried to another by the pointer.
+fn carry(app: &App, from: usize, to: usize) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let on = |row: usize| {
+        let (at, size) = rows(app)[row];
+        slint::LogicalPosition::new(at.x + 120.0, at.y + size.height / 2.0)
+    };
+    let (start, end) = (on(from), on(to));
+    let send = |event| app.window().dispatch_event(event);
+    send(WindowEvent::PointerMoved { position: start });
+    send(WindowEvent::PointerPressed { position: start, button: PointerEventButton::Left });
+    for step in 1..=10 {
+        let position = slint::LogicalPosition::new(start.x, start.y + (end.y - start.y) * step as f32 / 10.0);
+        send(WindowEvent::PointerMoved { position });
+    }
+    send(WindowEvent::PointerReleased { position: end, button: PointerEventButton::Left });
+}
+
+impl Played {
+    /// Mod and a letter, with Shift or not.
+    fn with_mod(&self, letter: &str, shift: bool) {
+        // The canvas keeps Shift itself, from its own key events.
+        self.ann.borrow_mut().canvas.shift.set(shift);
+        self.app.invoke_dispatch(KeyPress { text: letter.into(), command: true, shift, ..KeyPress::default() });
+        self.ann.borrow_mut().canvas.shift.set(false);
+    }
+
+    /// The layers' names, bottom first.
+    fn stack(&self) -> Vec<String> {
+        self.ann.borrow().canvas.piece.doc.layers.iter().map(|layer| layer.props.name.clone()).collect()
+    }
+
+    /// `ask` of the current layer.
+    fn current<T>(&self, ask: impl Fn(&zyme_format::Layer) -> T) -> T {
+        ask(self.ann.borrow().canvas.piece.layer().expect("a layer"))
+    }
+}
+
+/// LAYERS is Z's panel ([556]), worked by the pointer: a row carried up the
+/// stack, an eye, a blend mode and the opacity, each one step for Ctrl+Z and
+/// Ctrl+Shift+Z.
+#[test]
+fn full_s_layers_panel_reorders_hides_blends_and_fades() {
+    let played = Played::new(window(), "layers-full", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    for at in 0..3 {
+        app.invoke_place(at);
+    }
+    let before = played.stack();
+    assert_eq!((before.len(), rows(app).len()), (3, 3));
+    // The bottom layer's row, the last, to the top.
+    carry(app, 2, 0);
+    let after = [before[1].clone(), before[2].clone(), before[0].clone()];
+    assert_eq!(played.stack(), after);
+    assert_eq!(app.get_drag_row(), -1);
+    played.with_mod("z", false);
+    assert_eq!(played.stack(), before);
+    played.with_mod("z", true);
+    assert_eq!(played.stack(), after);
+    // The top row's eye.
+    let shown = || played.ann.borrow().canvas.piece.doc.layers[2].props.visible;
+    let (at, size) = rows(app)[0];
+    click(app, at.x + 14.0, at.y + size.height / 2.0);
+    assert!(!shown());
+    played.with_mod("z", false);
+    assert!(shown());
+    // Its blend mode, M for Multiply, and its opacity.
+    click(app, at.x + 120.0, at.y + size.height / 2.0);
+    let multiply = labelled(app, "M");
+    click(app, multiply.x, multiply.y);
+    let blend = || played.current(|layer| layer.props.blend);
+    assert_eq!(blend(), zyme_format::Blend::Multiply);
+    assert_eq!(app.get_blend(), 1);
+    let slider = i_slint_backend_testing::ElementHandle::find_by_element_type_name(app, "ZBlend").next();
+    let blending = slider.expect("the blend and the opacity");
+    let (at, size) = (blending.absolute_position(), blending.size());
+    click(app, at.x + size.width / 2.0, at.y + size.height - 12.0);
+    let opacity = || played.current(|layer| layer.props.opacity);
+    let faded = opacity();
+    assert!(faded > 0.2 && faded < 0.8, "{faded}");
+    played.with_mod("z", false);
+    assert_eq!((opacity(), blend()), (1.0, zyme_format::Blend::Multiply));
+    played.with_mod("z", false);
+    assert_eq!(blend(), zyme_format::Blend::Normal);
+    played.with_mod("z", true);
+    played.with_mod("z", true);
+    assert_eq!((opacity(), blend()), (faded, zyme_format::Blend::Multiply));
+}
+
+/// Minimal has the same panel with what it has: the rows, carried, and no
+/// eyes, blend or opacity.
+#[test]
+fn minimal_s_layers_panel_reorders_and_no_more() {
+    let played = Played::new(window(), "layers-minimal", Toolset::Minimal, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    app.invoke_place(0);
+    app.invoke_place(1);
+    let before = played.stack();
+    carry(app, 1, 0);
+    assert_eq!(played.stack(), [before[1].clone(), before[0].clone()]);
+    played.with_mod("z", false);
+    assert_eq!(played.stack(), before);
+    assert_eq!(app.get_blend(), -1, "no blend or opacity");
+    let (at, size) = rows(app)[0];
+    click(app, at.x + 14.0, at.y + size.height / 2.0);
+    app.invoke_toggle_layer(0);
+    app.invoke_layer_renamed(0, "renamed".into());
+    app.invoke_blend_chosen(1);
+    assert!(played.current(|layer| layer.props.visible && layer.props.blend == zyme_format::Blend::Normal));
+    assert_eq!(played.stack(), before);
+}
+
+/// A mask added with M, painted with the Brush as in Z, and each taken back
+/// and put again with Ctrl+Z and Ctrl+Shift+Z.
+#[test]
+fn a_mask_is_painted_and_undone() {
+    let played = Played::new(window(), "mask", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.invoke_place(0);
+    let mask = || played.current(|layer| layer.mask.as_ref().map(|mask| mask.pixels().clone()));
+    app.invoke_dispatch(KeyPress { text: "m".into(), ..KeyPress::default() });
+    let blank = mask().expect("a mask");
+    assert_eq!(app.get_tool_name(), "Brush");
+    assert!(app.get_layers().row_data(0).is_some_and(|row| row.has_mask && row.on_mask));
+    let rect = played.bounds();
+    let centre = ((rect.x0 + rect.x1) as f32 / 2.0, (rect.y0 + rect.y1) as f32 / 2.0);
+    let pixels = played.current(|layer| layer.pixels().clone());
+    drag(app, centre, (centre.0 + 150.0, centre.1));
+    let painted = mask().expect("a mask");
+    assert!(painted != blank, "the stroke is in the mask");
+    assert!(played.current(|layer| *layer.pixels() == pixels), "and not in the picture");
+    played.with_mod("z", false);
+    assert!(mask() == Some(blank));
+    played.with_mod("z", false);
+    assert!(mask().is_none());
+    played.with_mod("z", true);
+    played.with_mod("z", true);
+    assert!(mask() == Some(painted));
+}
+
+/// ADJUST's sliders, in the toolsets with Z's panel: a drag is live and one
+/// undo step, and an adjustment layer's settings are the same section's.
+#[test]
+fn an_adjustment_is_applied_and_undone() {
+    let mut played = Played::new(window(), "adjust", Toolset::Full, Duration::from_secs(300));
+    let hue = |played: &Played| played.current(|layer| layer.props.adjust.hue);
+    let push = |played: &Played, value: f32| {
+        played.app.set_adjust_hue(value);
+        played.app.invoke_adjust_changed();
+    };
+    played.app.invoke_place(0);
+    push(&played, 30.0);
+    push(&played, 60.0);
+    assert_eq!(hue(&played), 60.0);
+    played.app.invoke_adjust_released();
+    played.with_mod("z", false);
+    assert_eq!((hue(&played), played.app.get_adjust_hue()), (0.0, 0.0));
+    played.with_mod("z", true);
+    assert_eq!((hue(&played), played.app.get_adjust_hue()), (60.0, 60.0));
+    // A Hue/Saturation layer over it.
+    played.command("adjustment.hsv");
+    assert_eq!(played.app.get_effect_title(), "Hue/Saturation");
+    played.app.set_effect_a(-40.0);
+    played.app.invoke_adjust_changed();
+    played.app.invoke_adjust_released();
+    let set = |played: &Played| played.ann.borrow().canvas.effect();
+    let hsv = |hue| Some(zyme_format::Effect::Hsv { hue, saturation: 0.0, lightness: 0.0 });
+    assert_eq!(set(&played), hsv(-40.0));
+    played.with_mod("z", false);
+    assert_eq!(set(&played), hsv(0.0));
+    // Handed in, neither the panel nor a key changes anything.
+    played.app.invoke_hand_in();
+    played.until("handed in", |ann, _| !ann.can_build());
+    let app = &played.app;
+    app.set_effect_a(90.0);
+    app.invoke_adjust_changed();
+    app.invoke_layer_moved(0, 1);
+    app.invoke_toggle_layer(0);
+    app.invoke_thumb_chosen(0, true, false);
+    played.with_mod("z", false);
+    assert_eq!((set(&played), layers(&played.ann.borrow())), (hsv(0.0), 2));
+    assert!(played.ann.borrow().canvas.piece.doc.layers.iter().all(|layer| layer.props.visible));
+}
+
+/// What a command asks of the window: Ctrl+U gives ADJUST the keys, Rename
+/// opens the row's name, Feather… its sheet; and F10 opens the menus.
+#[test]
+fn the_menus_open_z_s_sheets() {
+    let played = Played::new(window(), "asks", Toolset::Full, Duration::from_secs(300));
+    let app = &played.app;
+    app.window().set_size(slint::LogicalSize::new(1280.0, 880.0));
+    app.invoke_place(0);
+    played.with_mod("u", false);
+    assert!(app.get_adjust_focused());
+    played.command("layer.rename");
+    assert_eq!(app.get_renaming(), 0);
+    app.set_renaming(-1);
+    app.invoke_layer_renamed(0, "sky".into());
+    assert_eq!(played.stack(), ["sky"]);
+    played.command("select.feather");
+    assert!(!app.get_feather_open(), "nothing is selected");
+    played.command("select.all");
+    played.command("select.feather");
+    assert!(app.get_feather_open());
+    app.set_feather(20.0);
+    app.invoke_feather_accepted();
+    assert_eq!(played.ann.borrow().canvas.feather, 20.0);
+    app.set_feather_open(false);
+    played.key(slint::platform::Key::F10);
+    assert_eq!(app.get_open_menu(), 0);
+}
+
+/// At the window's least width, in both looks, the theme
+/// has room to be read, the tool's options are in reach, and the clock and Done are whole and on screen.
+fn the_round_s_bar_shows_at_the_minimum_size(toolset: Toolset) {
+    use i_slint_backend_testing::ElementHandle;
+    use zyme_app::look::{self, Look};
+    let played = Played::new(window(), &format!("least-{toolset:?}"), toolset, Duration::from_secs(300));
+    let app = &played.app;
+    app.invoke_place(0);
+    for each in [Look::Original, Look::TightBevel] {
+        look::show(app, each);
+        // The longest state of the bar and the options.
+        for id in ["tool.move", "select.kind.quick", "select.kind.lasso", "select.all"] {
+            played.command(id);
+            let least = zyme_app::testing::minimum_size(app);
+            app.window().set_size(least);
+            assert!(least.width <= 1000.0, "{toolset:?} {each:?} {id}: {least:?}");
+            for (id, room) in [
+                ("App::theme-line", 160.0),
+                ("App::tool-options", 200.0),
+                ("App::clock-line", 30.0),
+                ("App::done-button", 40.0),
+            ] {
+                let shown = ElementHandle::find_by_element_id(app, id).next().expect("on the bars");
+                let (at, size) = (shown.absolute_position(), shown.size());
+                assert!(size.width >= room, "{toolset:?} {each:?}: {id} is {} wide", size.width);
+                assert!(at.x >= 0.0 && at.x + size.width <= least.width, "{toolset:?} {each:?}: {id} is off");
+            }
+            // The options begin where the bar does, not past its edge.
+            let left = |id: &str| {
+                ElementHandle::find_by_element_id(app, id).next().expect("on the options bar").absolute_position().x
+            };
+            assert!((left("App::option-row") - left("App::tool-options")).abs() < 0.5, "{toolset:?} {each:?}");
+            whole(app, if each == Look::Original { "Done" } else { "DONE" }, "the round's bar");
+        }
+    }
+    look::show(app, Look::Original);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_full() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Full);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_promise() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Promise);
+}
+
+#[test]
+fn the_round_s_bar_shows_at_the_minimum_size_with_minimal() {
+    the_round_s_bar_shows_at_the_minimum_size(Toolset::Minimal);
+}
+
 /// What a game shows of the picture on show: its round, its place and its
 /// bytes as the host sent them.
 fn on_show(game: &Game) -> Option<(u32, u32, Vec<u8>)> {
@@ -528,7 +1386,12 @@ fn build_and_hand_in(games: &mut [&mut Game]) {
 /// A host and a joiner seated at one table over loopback.
 fn table_of_two(ann: &mut Game, bo: &mut Game) {
     let long = Duration::from_secs(60);
-    host_for(ann, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+    table_timed(ann, bo, Timing { compose: long, collect: Duration::from_secs(5), show: long });
+}
+
+/// `table_of_two`, with a clock of its own.
+fn table_timed(ann: &mut Game, bo: &mut Game, timing: Timing) {
+    host_for(ann, timing);
     until(&mut [&mut *ann], "the host seated", |g| g[0].seated.is_some());
     let address = ann.seated.as_ref().and_then(|s| s.host.as_ref()).map(|h| h.local()).expect("a host");
     bo.join_address(&address.to_string());
@@ -784,9 +1647,9 @@ fn the_host_picks_the_toolset_and_every_machine_builds_with_it() {
     // tool bar and menus its menu bar have, and whether it takes Full's
     // Add mask, Promise's Image ▸ Blur… and undo.
     let rounds = [
-        (Toolset::Full, "FULL TOOLS", 10, 5, [true, false, true]),
+        (Toolset::Full, "FULL TOOLS", 8, 4, [true, false, true]),
         (Toolset::Promise, "PROMISE TOOLS", 8, 3, [false, true, false]),
-        (Toolset::Minimal, "MINIMAL TOOLS", 7, 0, [false, false, true]),
+        (Toolset::Minimal, "MINIMAL TOOLS", 5, 3, [false, false, true]),
     ];
     for (round, (toolset, says, tools, menus, takes)) in (1u32..).zip(rounds) {
         ann.set_toolset(toolset);
@@ -1224,10 +2087,15 @@ fn nothing_is_cut_off_at_the_minimum_size_on_any_screen() {
         fits(&app, &format!("{toolset:?}: two pictures placed"));
         let tools: Vec<ButtonRow> = app.get_tool_buttons().iter().collect();
         for tool in tools {
-            let mut ids: Vec<String> = tool.choices.iter().map(|choice| choice.id.to_string()).collect();
-            if ids.is_empty() {
-                ids.push(tool.id.to_string());
-            }
+            game.command(&tool.id);
+            window::show(&app, game);
+            fits(&app, &format!("{toolset:?}: {}", tool.id));
+            // The choices of the options that drop a list.
+            let ids: Vec<String> = app
+                .get_option_rows()
+                .iter()
+                .flat_map(|option| option.choices.iter().map(|choice| choice.id.to_string()).collect::<Vec<_>>())
+                .collect();
             for id in ids {
                 game.command(&id);
                 window::show(&app, game);
@@ -1511,6 +2379,34 @@ fn every_screen_rendered() {
         }
         window::show_canvas(&app, &mut shared.borrow_mut());
         shot(&format!("{}-building-{slug}-placed", 11 + (round - 1) * 2));
+        // With more going on, then at the window's least size.
+        for id in ["mask.add", "tool.blur", "adjustment.hsv", "select.kind.magnetic", "select.all"] {
+            shared.borrow_mut().command(id);
+        }
+        window::show(&app, &shared.borrow());
+        window::show_canvas(&app, &mut shared.borrow_mut());
+        shot(&format!("{}-building-{slug}-busy", 11 + (round - 1) * 2));
+        if toolset == Toolset::Full {
+            // What opens over it: a menu, a row's name on hover, Dynamics.
+            let layer = labelled(&app, "Layer");
+            click(&app, layer.x, layer.y);
+            shot("11-building-full-menu");
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: slint::platform::Key::Escape.into() });
+            app.invoke_command("tool.erase".into());
+            app.invoke_command("select.deselect".into());
+            shot("11-building-full-erase");
+            let dynamics = labelled(&app, "Dynamics ▾");
+            click(&app, dynamics.x, dynamics.y);
+            let (row, _) = self::rows(&app)[1];
+            let position = slint::LogicalPosition::new(row.x + 120.0, row.y + 10.0);
+            app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+            shot("11-building-full-dynamics");
+            click(&app, 500.0, 600.0);
+        }
+        app.window().set_size(zyme_app::testing::minimum_size(&app));
+        shot(&format!("{}-building-{slug}-least", 11 + (round - 1) * 2));
+        app.window().set_size(LogicalSize::new(1280.0, 800.0));
         {
             let mut ann = shared.borrow_mut();
             ann.done();

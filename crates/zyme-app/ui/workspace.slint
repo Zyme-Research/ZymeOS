@@ -1,0 +1,986 @@
+// The panels and bar parts of the canvas apps' workspace: Z's LAYERS, ADJUST
+// and blend and opacity, its options bar's slider and swatches, and its
+// hover name. Moved from Z ([556]) so Impress's composing screen is Z's own
+// and can't drift from it. They draw what they're given and report what was
+// asked; what a layer is, and what may be done to it, is the app's Rust.
+// Apps import them as "@zyme/workspace.slint".
+import { Theme, CustomTheme, ZPicture } from "theme.slint";
+import { ZButton, ZScrollBar, ZSlider } from "controls.slint";
+
+component HRule inherits Rectangle {
+    height: Theme.hairline;
+    background: Theme.line;
+}
+
+// Top first. `thumb` is the layer's pixels; `mask-thumb` its mask, if it
+// has one (`has-mask`), enabled or not (`mask-on`), and targeted
+// (`on-mask`) while the brushes paint it. `selected` with the current
+// layer ([102]); `visible`, its eye.
+export struct LayerRow {
+    name: string,
+    blend: string,
+    current: bool,
+    selected: bool,
+    visible: bool,
+    thumb: image,
+    has-mask: bool,
+    mask-thumb: image,
+    mask-on: bool,
+    on-mask: bool,
+    // Linked as a mirror twin ([89]).
+    twin: bool,
+    // Has a hue, saturation or lightness ([122]).
+    adjusted: bool,
+    // An adjustment layer's kind ([140]): 0 Blur, 1 Noise, 2
+    // Hue/Saturation; -1 for a layer of pixels. Its row shows the kind's
+    // glyph where the pixels would be, then its mask (`mask-thumb`, as
+    // `thumb` too, the picture a drag carries).
+    adjustment: int,
+}
+
+// An adjustment layer's glyph ([140]), where a layer's pixels would show:
+// Blur a ring fading inward, Noise a scatter of grains, Hue/Saturation a
+// disc half filled. A click chooses the layer, as the pixels' thumbnail
+// does.
+component AdjustmentGlyph inherits Rectangle {
+    in property <int> kind;
+    callback clicked(bool);
+    callback menu(length, length);
+
+    width: 28px;
+    height: 28px;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    if root.kind == 0: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 1 0 10 18 A 8 8 0 1 0 10 2 Z M 10 6 A 4 4 0 1 0 10 14 A 4 4 0 1 0 10 6 Z";
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+    if root.kind == 0: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 9 A 1 1 0 1 0 10 11 A 1 1 0 1 0 10 9 Z";
+        fill: Theme.ink;
+    }
+    if root.kind == 1: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 3 3 h 2 v 2 h -2 Z M 11 2 h 2 v 2 h -2 Z M 15 7 h 2 v 2 h -2 Z M 7 8 h 2 v 2 h -2 Z M 2 12 h 2 v 2 h -2 Z M 12 12 h 2 v 2 h -2 Z M 6 15 h 2 v 2 h -2 Z M 16 15 h 2 v 2 h -2 Z";
+        fill: Theme.ink;
+    }
+    if root.kind == 2: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 1 0 10 18 A 8 8 0 1 0 10 2 Z";
+        stroke: Theme.ink;
+        stroke-width: 1px;
+    }
+    if root.kind == 2: Path {
+        x: 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: "M 10 2 A 8 8 0 0 0 10 18 Z";
+        fill: Theme.ink;
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked(event.modifiers.control);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+// A layer row's thumbnail: the picture fitted in a square, a hairline
+// round it, the ink's when it's what the brushes paint.
+component Thumb inherits Rectangle {
+    in property <image> source;
+    in property <bool> targeted;
+    in property <bool> off;
+    // A press, with Mod held or not (Shift and Alt are the canvas's, in
+    // Rust), and a right-click at its point in the window.
+    callback clicked(bool);
+    callback menu(length, length);
+
+    width: 28px;
+    height: 28px;
+    border-width: Theme.hairline;
+    border-color: root.targeted ? Theme.ink : Theme.line;
+    ZPicture {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: root.source;
+        image-opacity: root.off ? 0.3 : 1;
+    }
+    // A switched-off mask is crossed out.
+    if root.off: Path {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        commands: "M 0 0 L 24 24 M 24 0 L 0 24";
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.alarm;
+        stroke-width: 1.5px;
+    }
+    TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.clicked(event.modifiers.control);
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
+// LAYERS' rows ([85], [101], [102], [117]), top first: each its eye, its
+// pixels' thumbnail (or an adjustment layer's glyph), its mask's, its name
+// and its badges. A click chooses a row, a drag moves it, a double-click
+// types over its name, a right-click asks for the layer's menu (`menu`, or
+// `mask-menu` on a mask's thumbnail, at a point in the window).
+// The rows scroll when the stack is longer than the
+// panel has room for: the panel stops at its minimum
+// size and nothing is cut off (`core/app-feel.md`
+// §3.15). The first row is the least it keeps. A
+// press and drag never scrolls them ([483]): on a
+// row it's the layer's drag, so the list scrolls
+// only by the wheel or touchpad, by the bar at its
+// right edge while there's more than shows, or by
+// holding a carried layer near its top or bottom.
+export component ZLayers inherits Rectangle {
+    in property <[LayerRow]> layers;
+    // Mirror is on: a twin's badge in ink.
+    in property <bool> mirror-on;
+    // What it says with no layer, and a row's hover hint.
+    in property <string> empty;
+    in property <string> row-hint;
+    // What an app whose layers have less leaves out: the eyes, renaming,
+    // and the blend mode's name.
+    in property <bool> eyes: true;
+    in property <bool> renames: true;
+    in property <bool> blends: true;
+    // The row being dragged, or -1 (Rust sets it back to -1 when Esc
+    // cancels the drag), and the row it would land on, while it's over one.
+    in-out property <int> drag-row: -1;
+    in-out property <int> drag-to: -1;
+    // The row whose name is being typed over, or -1.
+    in-out property <int> renaming: -1;
+    // What a row's drag carries: a mark of the app's own keeps it in the
+    // window (`zyme_canvas::drag::mark`), files let it leave.
+    in property <data-transfer> drag-data;
+    // A row clicked, with Mod held or not.
+    callback chosen(int, bool);
+    callback visibility-toggled(int);
+    // A thumbnail clicked: the pixels' (false) or the mask's (true), with
+    // Mod held or not.
+    callback thumb-chosen(int, bool, bool);
+    // A row dragged from one place to another.
+    callback moved(int, int);
+    // A row's press, let go with no drag; its drag begun, and ended, carried
+    // out of the app (true) or not.
+    callback pressed(int);
+    callback released();
+    callback drag-began();
+    callback drag-ended(bool);
+    callback renamed(int, string);
+    callback adjust-badge(int);
+    callback menu(length, length);
+    callback mask-menu(length, length);
+    callback hover(bool, string, length, length);
+    // The hover name goes, as a drag or a rename starts.
+    callback quiet();
+    // The keys go back to the canvas.
+    callback done();
+
+    function rename-done(row: int, name: string) {
+        if root.renaming == row {
+            root.renaming = -1;
+            root.renamed(row, name);
+            root.done();
+        }
+    }
+
+    vertical-stretch: 1;
+    min-height: 46px;
+    // As tall as the stack, as the bare Flickable was,
+    // until the panel runs out of room.
+    preferred-height: layers-list.preferred-height;
+    property <bool> scrolls: layers-flick.content-height > root.height + 1px;
+    // The carried layer's pointer, in the frame's own
+    // coordinates, as the row under it last saw it.
+    property <length> drag-y;
+    // How far into the edge zone (one row's pitch)
+    // the pointer is, 0–1, toward the top (negative)
+    // or the bottom (positive); 0 outside it.
+    property <float> edge: !self.scrolls || root.drag-row < 0 || root.drag-to < 0 ? 0
+        : self.drag-y < 46px ? -min(1, (46px - self.drag-y) / 46px)
+        : self.drag-y > self.height - 46px ? min(1, (self.drag-y - self.height + 46px) / 46px)
+        : 0;
+    // Auto-scroll while a layer is held near an edge,
+    // faster the closer it is (2–20px a frame, on a
+    // square curve), the landing row following the
+    // pointer though it hasn't moved, so a layer
+    // reaches any place in one drag.
+    Timer {
+        interval: 16ms;
+        running: root.edge != 0;
+        triggered => {
+            let step = (2px + 18px * root.edge * root.edge) * (root.edge < 0 ? -1 : 1);
+            layers-flick.content-y = max(root.height - layers-flick.content-height, min(0px, layers-flick.content-y - step));
+            root.drag-to = max(0, min(root.layers.length - 1, floor((root.drag-y - layers-flick.content-y + 5px) / 46px)));
+        }
+    }
+    layers-flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        interactive: false;
+        layers-list := VerticalLayout {
+            spacing: 10px;
+            if root.layers.length == 0: Text {
+                text: root.empty;
+                font-size: Theme.text-sm;
+                color: CustomTheme.side-right-muted;
+                wrap: word-wrap;
+            }
+            // A row dragged past Slint's drag threshold (8px, as
+            // Files' rows) is a drag of the layer ([117]): let go
+            // on a row of the list it moves there, a line in the
+            // gap showing where it lands as it's carried over the
+            // rows ([101]), and let go outside Z (Files, the
+            // desktop) it lands there as a PNG. Esc cancels it.
+            // A drag doesn't scroll the list ([483]); held
+            // near its top or bottom, the list scrolls.
+            for layer[index] in root.layers: Rectangle {
+                property <length> pitch: 36px + 10px;
+                property <bool> dragged-here: root.drag-row == index;
+                height: 36px;
+                border-width: Theme.hairline;
+                // The current layer outlined in ink, every selected one washed ([102]).
+                border-color: layer.current ? CustomTheme.side-right-ink : row-touch.has-hover && root.drag-row < 0 ? Theme.line : transparent;
+                background: layer.selected ? Theme.wash : transparent;
+                opacity: self.dragged-here || (root.drag-row >= 0 && layer.selected && root.layers[root.drag-row].selected) ? 0.5 : 1;
+                // The press asks Rust what the drag would carry
+                // (`layer-pressed`): the layer's PNG, or with a
+                // selected row every selected layer's, as files,
+                // so on the Qt backend it leaves the window; the
+                // row's thumbnail under the pointer meanwhile.
+                DragArea {
+                    data: root.drag-data;
+                    drag-image: layer.thumb;
+                    drag-image-offset-x: layer.thumb.width / 2;
+                    drag-image-offset-y: layer.thumb.height / 2;
+                    // The receiver's choice: Files and the desktop
+                    // move what comes in from another program.
+                    allow-copy: true;
+                    allow-move: true;
+                    changed dragging => {
+                        if self.dragging {
+                            root.drag-row = index;
+                            root.drag-to = -1;
+                            root.quiet();
+                            root.drag-began();
+                        }
+                    }
+                    drag-finished(action) => {
+                        root.drag-row = -1;
+                        root.drag-to = -1;
+                        root.drag-ended(action != DragAction.none);
+                        root.done();
+                    }
+                    // Under the thumbnails, which take their own clicks.
+                    row-touch := TouchArea {
+                        // Mod was held at the press.
+                        property <bool> command;
+                        pointer-event(event) => {
+                            // A right-click opens the Layer items, on
+                            // this layer: chosen first unless selected.
+                            if event.button == PointerEventButton.right && event.kind == PointerEventKind.down && root.drag-row < 0 {
+                                if !layer.selected {
+                                    root.chosen(index, false);
+                                }
+                                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                return;
+                            }
+                            if event.button != PointerEventButton.left {
+                                return;
+                            }
+                            if event.kind == PointerEventKind.down {
+                                self.command = event.modifiers.control;
+                                root.pressed(index);
+                            } else if event.kind == PointerEventKind.up {
+                                // No drag: what the press offered goes.
+                                root.released();
+                            }
+                        }
+                        // A drag takes the pointer from it, so a
+                        // click is a press let go with no drag.
+                        clicked => {
+                            root.chosen(index, self.command);
+                            root.done();
+                        }
+                        // A double-click types over its name ([140]).
+                        double-clicked => {
+                            if !root.renames {
+                                return;
+                            }
+                            root.quiet();
+                            root.renaming = index;
+                        }
+                        changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, root.row-hint, self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                    }
+                }
+                // Where the dragged row lands: an ink rule in the gap
+                // above this row (moving up) or below it (moving down).
+                if root.drag-row >= 0 && root.drag-to == index && root.drag-to != root.drag-row: Rectangle {
+                    x: 0;
+                    y: root.drag-to < root.drag-row ? -(parent.pitch - parent.height + Theme.rule) / 2 : parent.height + (parent.pitch - parent.height - Theme.rule) / 2;
+                    width: parent.width;
+                    height: Theme.rule;
+                    background: CustomTheme.side-right-ink;
+                }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    // The eye: open while the layer shows, a faint
+                    // ring while it's hidden.
+                    if root.eyes: Rectangle {
+                        width: 20px;
+                        eye-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.visibility-toggled(index); root.done(); }
+                            changed has-hover => { root.hover(self.has-hover, layer.visible ? "Hide the layer (and the selected ones with it)" : "Show the layer (and the selected ones with it)", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                        Path {
+                            x: 2px;
+                            y: (parent.height - self.height) / 2;
+                            width: 16px;
+                            height: 16px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: layer.visible ? "M 1 8 Q 8 1 15 8 Q 8 15 1 8 Z M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z" : "M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8 Z";
+                            stroke: layer.visible ? CustomTheme.side-right-ink : eye-touch.has-hover ? CustomTheme.side-right-muted : Theme.line;
+                            stroke-width: 1px;
+                        }
+                    }
+                    // An adjustment layer's glyph, where the pixels
+                    // would be ([140]).
+                    if layer.adjustment >= 0: VerticalLayout {
+                        alignment: center;
+                        AdjustmentGlyph {
+                            kind: layer.adjustment;
+                            clicked(command) => { root.thumb-chosen(index, false, command); root.done(); }
+                            menu(x, y) => {
+                                if !layer.selected {
+                                    root.chosen(index, false);
+                                }
+                                root.menu(x, y);
+                            }
+                        }
+                    }
+                    if layer.adjustment < 0: VerticalLayout {
+                        alignment: center;
+                        Thumb {
+                            source: layer.thumb;
+                            targeted: layer.current && !layer.on-mask;
+                            clicked(command) => { root.thumb-chosen(index, false, command); root.done(); }
+                            menu(x, y) => {
+                                if !layer.selected {
+                                    root.chosen(index, false);
+                                }
+                                root.menu(x, y);
+                            }
+                        }
+                    }
+                    // The mask's: a click targets it ([96]), and a
+                    // right-click opens Layer ▸ Mask's items.
+                    if layer.has-mask: VerticalLayout {
+                        alignment: center;
+                        Thumb {
+                            source: layer.mask-thumb;
+                            targeted: layer.on-mask;
+                            off: !layer.mask-on;
+                            clicked(command) => { root.thumb-chosen(index, true, command); root.done(); }
+                            menu(x, y) => {
+                                if !layer.current {
+                                    root.chosen(index, false);
+                                }
+                                root.mask-menu(x, y);
+                            }
+                        }
+                    }
+                    Rectangle { width: 4px; }
+                    if root.renaming != index: Text {
+                        text: layer.name;
+                        color: layer.visible ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    // Its name typed over ([140]): Enter or a click
+                    // elsewhere renames it, Esc leaves it.
+                    if root.renaming == index: FocusScope {
+                        key-pressed(event) => {
+                            if event.text == Key.Escape {
+                                root.renaming = -1;
+                                root.done();
+                                return accept;
+                            }
+                            reject
+                        }
+                        Rectangle {
+                            border-width: Theme.hairline;
+                            border-color: Theme.ink;
+                            background: Theme.ground;
+                            rename-input := TextInput {
+                                x: 4px;
+                                width: parent.width - 8px;
+                                text: layer.name;
+                                single-line: true;
+                                vertical-alignment: center;
+                                color: Theme.ink;
+                                selection-background-color: Theme.ink;
+                                selection-foreground-color: Theme.ground;
+                                init => {
+                                    self.focus();
+                                    self.select-all();
+                                }
+                                accepted => { root.rename-done(index, self.text); }
+                                changed has-focus => {
+                                    if !self.has-focus {
+                                        root.rename-done(index, self.text);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if layer.twin: Text {
+                        text: "twin";
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: root.mirror-on ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                        vertical-alignment: center;
+                    }
+                    // Adjusted ([122], [131]): a double-click makes
+                    // it current and focuses ADJUST. A single click
+                    // does nothing, so the selection stays.
+                    if layer.adjusted: Rectangle {
+                        width: badge-text.preferred-width + 8px;
+                        border-width: Theme.hairline;
+                        border-color: badge-touch.has-hover ? CustomTheme.side-right-ink : Theme.line;
+                        badge-text := Text {
+                            text: "adj";
+                            font-family: Theme.mono;
+                            font-size: Theme.text-xs;
+                            color: layer.visible ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        badge-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            double-clicked => { root.adjust-badge(index); }
+                            changed has-hover => { root.hover(self.has-hover && root.drag-row < 0, "Adjusted: double-click to show it in Adjust", self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+                        }
+                    }
+                    if root.blends: Text {
+                        text: layer.blend;
+                        font-family: Theme.mono;
+                        font-size: Theme.text-xs;
+                        color: CustomTheme.side-right-muted;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                    }
+                }
+                // A row being dragged, carried over this row: the
+                // line shows it would land here, and let go it
+                // does. Over the row and half the gap either side,
+                // so there's no gap a release falls through. Only
+                // Z's own row drag ([101]); what lands here comes
+                // back out of Z as nothing (`none`), so its files
+                // go.
+                DropArea {
+                    y: -(parent.pitch - parent.height) / 2;
+                    height: parent.pitch;
+                    enabled: root.drag-row >= 0;
+                    can-drop(event) => {
+                        root.drag-to = index;
+                        root.drag-y = self.absolute-position.y + event.position.y - root.absolute-position.y;
+                        return DragAction.move;
+                    }
+                    changed has-drag => {
+                        if !self.has-drag && root.drag-to == index {
+                            root.drag-to = -1;
+                        }
+                    }
+                    dropped(event) => {
+                        let from = root.drag-row;
+                        root.drag-row = -1;
+                        root.drag-to = -1;
+                        if from != index {
+                            root.moved(from, index);
+                        }
+                        return DragAction.none;
+                    }
+                }
+            }
+        }
+    }
+    // Over the rows' 8px right padding, as the start
+    // menu's bar is ([352]): the list keeps its width
+    // whether it scrolls or not.
+    if root.scrolls: layers-bar := ZScrollBar {
+        x: parent.width - self.width;
+        height: parent.height;
+        content-y <=> layers-flick.content-y;
+        content-height: layers-flick.content-height;
+        ink: CustomTheme.side-right-ink;
+        muted: CustomTheme.side-right-muted;
+    }
+}
+
+// One slider of the Adjust section ([131]): centred on 0, from −limit to
+// limit, whole numbers; a double-click asks for 0 (`reset`). `marked` is
+// the slider the keys move while the section has them.
+component AdjustSlider inherits Rectangle {
+    in property <string> label;
+    in-out property <float> value;
+    in property <float> limit: 100;
+    // The low end and the centre ([140]): an adjustment layer's Radius,
+    // Amount and Size run from 0 or 1, not from −limit.
+    in property <float> low: -root.limit;
+    in property <float> origin: 0;
+    in property <bool> marked;
+    callback changed();
+    callback released();
+    callback reset();
+
+    height: 26px;
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: Theme.rule;
+        height: 14px;
+        background: root.marked ? CustomTheme.side-right-ink : transparent;
+    }
+    ZSlider {
+        x: 8px;
+        width: parent.width - 8px;
+        height: parent.height;
+        label: root.label;
+        value <=> root.value;
+        minimum: root.low;
+        maximum: root.limit;
+        origin: root.origin;
+        integer: true;
+        label-width: 72px;
+        value-width: 36px;
+        // It's on Z's right panel ([482]).
+        ink: CustomTheme.side-right-ink;
+        muted: CustomTheme.side-right-muted;
+        changed => { root.changed(); }
+        released => { root.released(); }
+        double-clicked => { root.reset(); }
+    }
+}
+
+// ADJUST ([122], [131], [140]): the current layer's hue (−180–180°),
+// saturation, lightness, brightness and contrast (−100–100), whole numbers,
+// or an adjustment layer's own settings (`effect-kind`, `LayerRow`'s
+// `adjustment`), up to three in Rust's `zyme_canvas::effects::values` order.
+// Greyed without a layer (`enabled`). Focused (`focus()`, Mod+U), Up and
+// Down pick a slider, Left and Right nudge it (Shift by 10), each nudge one
+// step; Esc gives the keys back (`done`). Other keys go on to the window's.
+// `changed` as a value moves, `released` as it's let go: one undo step.
+export component ZAdjust inherits FocusScope {
+    in-out property <float> hue;
+    in-out property <float> saturation;
+    in-out property <float> lightness;
+    in-out property <float> brightness;
+    in-out property <float> contrast;
+    in property <int> effect-kind: -1;
+    in property <string> effect-title;
+    in-out property <float> effect-a;
+    in-out property <float> effect-b;
+    in-out property <float> effect-c;
+    // More than one layer is selected: it says whose values they are.
+    in property <bool> several;
+    // Which slider the keys move.
+    in-out property <int> marked-row;
+    // How many sliders the section has, for the keys.
+    property <int> slider-count: root.effect-kind < 0 ? 5 : root.effect-kind + 1;
+    changed effect-kind => { root.marked-row = 0; }
+    callback changed();
+    callback released();
+    callback done();
+
+    // One of the five back to 0 (`which` 0–4), or all five (-1): one step.
+    function reset(which: int) {
+        if root.effect-kind >= 0 {
+            // An adjustment layer's: each back to where it changes nothing.
+            if which < 0 || which == 0 { root.effect-a = 0; }
+            if which < 0 || which == 1 { root.effect-b = root.effect-kind == 1 ? 1 : 0; }
+            if which < 0 || which == 2 { root.effect-c = 0; }
+            root.changed();
+            root.released();
+            return;
+        }
+        if which < 0 || which == 0 { root.hue = 0; }
+        if which < 0 || which == 1 { root.saturation = 0; }
+        if which < 0 || which == 2 { root.lightness = 0; }
+        if which < 0 || which == 3 { root.brightness = 0; }
+        if which < 0 || which == 4 { root.contrast = 0; }
+        root.changed();
+        root.released();
+    }
+    // The focused slider moved by `by`, clamped to its range: one step.
+    function nudge(by: float) {
+        if root.effect-kind == 0 {
+            if root.marked-row == 0 { root.effect-a = clamp(root.effect-a + by, 0, 200); }
+        } else if root.effect-kind == 1 {
+            if root.marked-row == 0 { root.effect-a = clamp(root.effect-a + by, 0, 100); }
+            if root.marked-row == 1 { root.effect-b = clamp(root.effect-b + by, 1, 32); }
+        } else if root.effect-kind == 2 {
+            if root.marked-row == 0 { root.effect-a = clamp(root.effect-a + by, -180, 180); }
+            if root.marked-row == 1 { root.effect-b = clamp(root.effect-b + by, -100, 100); }
+            if root.marked-row == 2 { root.effect-c = clamp(root.effect-c + by, -100, 100); }
+        }
+        if root.effect-kind >= 0 {
+            root.changed();
+            root.released();
+            return;
+        }
+        if root.marked-row == 0 { root.hue = clamp(root.hue + by, -180, 180); }
+        if root.marked-row == 1 { root.saturation = clamp(root.saturation + by, -100, 100); }
+        if root.marked-row == 2 { root.lightness = clamp(root.lightness + by, -100, 100); }
+        if root.marked-row == 3 { root.brightness = clamp(root.brightness + by, -100, 100); }
+        if root.marked-row == 4 { root.contrast = clamp(root.contrast + by, -100, 100); }
+        root.changed();
+        root.released();
+    }
+
+    height: adjust-box.preferred-height;
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            root.done();
+            return accept;
+        }
+        if event.text == Key.UpArrow {
+            root.marked-row = max(0, root.marked-row - 1);
+            return accept;
+        }
+        if event.text == Key.DownArrow {
+            root.marked-row = min(root.slider-count - 1, root.marked-row + 1);
+            return accept;
+        }
+        if event.text == Key.LeftArrow {
+            root.nudge(event.modifiers.shift ? -10 : -1);
+            return accept;
+        }
+        if event.text == Key.RightArrow {
+            root.nudge(event.modifiers.shift ? 10 : 1);
+            return accept;
+        }
+        reject
+    }
+
+    adjust-box := VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            height: 22px;
+            Text {
+                font-size: Theme.text-xs;
+                letter-spacing: Theme.tracking-label;
+                vertical-alignment: center;
+                text: root.effect-kind >= 0 ? root.effect-title.to-uppercase() : root.several ? "ADJUST · CURRENT LAYER" : "ADJUST";
+                color: root.has-focus ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+            }
+            Rectangle { }
+            // Reset all: the five back to 0, one step.
+            Text {
+                text: "Reset all";
+                font-size: Theme.text-xs;
+                color: reset-touch.has-hover && root.enabled ? CustomTheme.side-right-ink : CustomTheme.side-right-muted;
+                vertical-alignment: center;
+                reset-touch := TouchArea {
+                    enabled: root.enabled;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.reset(-1);
+                        if !root.has-focus { root.done(); }
+                    }
+                }
+            }
+        }
+        HRule { }
+        Rectangle {
+            height: adjust-sliders.preferred-height;
+            opacity: root.enabled ? 1 : 0.4;
+            adjust-sliders := VerticalLayout {
+                if root.effect-kind < 0: AdjustSlider {
+                    label: "Hue";
+                    limit: 180;
+                    value <=> root.hue;
+                    marked: root.has-focus && root.marked-row == 0;
+                    changed => { root.marked-row = 0; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(0); }
+                }
+                if root.effect-kind < 0: AdjustSlider {
+                    label: "Saturation";
+                    value <=> root.saturation;
+                    marked: root.has-focus && root.marked-row == 1;
+                    changed => { root.marked-row = 1; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(1); }
+                }
+                if root.effect-kind < 0: AdjustSlider {
+                    label: "Lightness";
+                    value <=> root.lightness;
+                    marked: root.has-focus && root.marked-row == 2;
+                    changed => { root.marked-row = 2; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(2); }
+                }
+                if root.effect-kind < 0: AdjustSlider {
+                    label: "Brightness";
+                    value <=> root.brightness;
+                    marked: root.has-focus && root.marked-row == 3;
+                    changed => { root.marked-row = 3; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(3); }
+                }
+                if root.effect-kind < 0: AdjustSlider {
+                    label: "Contrast";
+                    value <=> root.contrast;
+                    marked: root.has-focus && root.marked-row == 4;
+                    changed => { root.marked-row = 4; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(4); }
+                }
+                // An adjustment layer's settings ([140]).
+                if root.effect-kind == 0: AdjustSlider {
+                    label: "Radius";
+                    low: 0;
+                    limit: 200;
+                    value <=> root.effect-a;
+                    marked: root.has-focus && root.marked-row == 0;
+                    changed => { root.marked-row = 0; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(0); }
+                }
+                if root.effect-kind == 1: AdjustSlider {
+                    label: "Amount";
+                    low: 0;
+                    value <=> root.effect-a;
+                    marked: root.has-focus && root.marked-row == 0;
+                    changed => { root.marked-row = 0; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(0); }
+                }
+                if root.effect-kind == 1: AdjustSlider {
+                    label: "Size";
+                    low: 1;
+                    limit: 32;
+                    origin: 1;
+                    value <=> root.effect-b;
+                    marked: root.has-focus && root.marked-row == 1;
+                    changed => { root.marked-row = 1; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(1); }
+                }
+                if root.effect-kind == 2: AdjustSlider {
+                    label: "Hue";
+                    limit: 180;
+                    value <=> root.effect-a;
+                    marked: root.has-focus && root.marked-row == 0;
+                    changed => { root.marked-row = 0; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(0); }
+                }
+                if root.effect-kind == 2: AdjustSlider {
+                    label: "Saturation";
+                    value <=> root.effect-b;
+                    marked: root.has-focus && root.marked-row == 1;
+                    changed => { root.marked-row = 1; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(1); }
+                }
+                if root.effect-kind == 2: AdjustSlider {
+                    label: "Lightness";
+                    value <=> root.effect-c;
+                    marked: root.has-focus && root.marked-row == 2;
+                    changed => { root.marked-row = 2; root.changed(); }
+                    released => { root.released(); if !root.has-focus { root.done(); } }
+                    reset => { root.reset(2); }
+                }
+            }
+            // Without a layer there's nothing to adjust.
+            if !root.enabled: TouchArea { }
+        }
+    }
+}
+
+// The current layer's blend mode and opacity ([102]): shown while there's a
+// layer. A drag of the slider sets every selected layer's.
+export component ZBlend inherits VerticalLayout {
+    // An index into the five modes.
+    in property <int> blend;
+    // An adjustment layer's.
+    in property <bool> adjustment;
+    // 0–100.
+    in-out property <float> opacity-value: 100;
+    callback blend-chosen(int);
+    callback opacity-changed(float);
+    callback opacity-released();
+    callback done();
+    property <[string]> blends: ["Normal", "Multiply", "Screen", "Darken", "Lighten"];
+    property <[string]> initials: ["N", "M", "S", "D", "L"];
+
+    spacing: 10px;
+    Rectangle { height: 4px; }
+    Text {
+        font-size: Theme.text-xs;
+        letter-spacing: Theme.tracking-label;
+        vertical-alignment: center;
+        text: "BLEND · " + root.blends[root.blend].to-uppercase();
+        color: CustomTheme.side-right-muted;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for _[index] in root.blends: ZButton {
+            text: root.initials[index];
+            active: index == root.blend;
+            clicked => { root.blend-chosen(index); root.done(); }
+        }
+    }
+    // The current layer's opacity; a drag sets every
+    // selected layer's, one undo step when it's let go.
+    ZSlider {
+        // An adjustment layer's opacity is how much of it
+        // shows ([140]).
+        label: root.adjustment ? "Amount" : "Opacity";
+        value <=> root.opacity-value;
+        minimum: 0;
+        maximum: 100;
+        integer: true;
+        ink: CustomTheme.side-right-ink;
+        muted: CustomTheme.side-right-muted;
+        changed(value) => { root.opacity-changed(value); }
+        released => { root.opacity-released(); root.done(); }
+    }
+}
+
+// A slider in the options bar: ZSlider with narrower columns.
+export component ZBarSlider inherits ZSlider {
+    // Off, greyed and deaf to the pointer: Softness with a mask tip,
+    // which carries its own falloff ([185]).
+    in property <bool> enabled: true;
+    width: 184px;
+    label-width: 58px;
+    value-width: 30px;
+    // On the window's ground ([482]).
+    ink: CustomTheme.app-ground-ink;
+    muted: CustomTheme.app-ground-muted;
+    opacity: root.enabled ? 1 : 0.35;
+
+    if !root.enabled: TouchArea { }
+}
+
+// The mask Brush's two greys ([153]), as Photoshop's colour swatches:
+// the foreground's square over the background's, down and to the right.
+// Outlined so black and white both read on the bar.
+export component ZGreys inherits Rectangle {
+    in property <color> fore;
+    in property <color> back;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    width: Theme.control;
+    height: Theme.control;
+    accessible-role: button;
+    accessible-label: "Swap the Brush's black and white";
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        x: 11px;
+        y: 11px;
+        width: 17px;
+        height: 17px;
+        background: root.back;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 17px;
+        height: 17px;
+        background: root.fore;
+        border-width: 1px;
+        border-color: touch.has-hover ? Theme.ink : Theme.line;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The hover name ([121]): the control under the pointer and its key, solid
+// over everything but a sheet, at a point in the window (`at-x`, `at-y`)
+// and kept inside it (`within`, the window's width). It takes no pointer,
+// so the pointer passes through it. A long one (a tool's line) wraps.
+export component ZHoverName inherits Rectangle {
+    in property <string> text;
+    in property <length> at-x;
+    in property <length> at-y;
+    in property <length> within;
+    x: max(8px, min(root.at-x, root.within - self.width - 8px));
+    y: root.at-y;
+    width: min(tip-width.preferred-width, 480px) + 16px;
+    height: tip.preferred-height + 10px;
+    background: Theme.ground;
+    border-width: Theme.hairline;
+    border-color: Theme.line;
+    // The name on one line, measured and never drawn.
+    tip-width := Text {
+        visible: false;
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+    }
+    tip := Text {
+        x: 8px;
+        y: 5px;
+        width: parent.width - 16px;
+        text: root.text;
+        font-family: Theme.mono;
+        font-size: Theme.text-xs;
+        color: Theme.ink;
+        wrap: word-wrap;
+        horizontal-alignment: tip-width.preferred-width > 480px ? left : center;
+    }
+}

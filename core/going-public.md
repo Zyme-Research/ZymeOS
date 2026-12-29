@@ -4,20 +4,20 @@ status: building
 priority: unranked
 platforms: linux, macos, windows
 connects: [distro]
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # Going public
 
 ## 1. Purpose
 
-The checklist for making ZymeOS public as a **fresh repository**. The private repository is renamed `stewratt/ZymeOS-archive` and stays private; a new public `stewratt/ZymeOS` takes its name and receives the code with the author's personal email rewritten out of the commit metadata. Ticked off in place. It began as #879 ([500]) and became this file on 9 December 2026 (#923, [527]); the fresh-repository route is the author's ruling of 15 December 2026. Every issue and PR number here is the archive's, but for the new repository's #1 to #42 in section 6.
+The checklist for making ZymeOS public as a **fresh repository**. The private repository is renamed `stewratt/ZymeOS-archive` and stays private; a new public `stewratt/ZymeOS` takes its name and receives the code with the author's personal email rewritten out of the commit metadata. Ticked off in place. It began as #879 ([500]) and became this file on 9 December 2026 (#923, [527]); the fresh-repository route is the author's ruling of 15 December 2026. **Where it lives now:** the public repository is `Zyme-Research/ZymeOS`, transferred to the Zyme Research organization by the author ([571], #59); the archive did not move. `stewratt/ZymeOS` below is its name as it was then. Every issue and PR number here is the archive's, but for the new repository's #1 to #42 in section 6, and #59.
 
 ## 2. Decided
 
 - **[decided]** The checklist is a file the author ticks off, not an issue (9 December 2026).
 - **[decided]** *15 December 2026:* **A fresh public repository, the private one kept as the archive.** *The personal email sits in the metadata of 70 commits on `master` and 420 pull-request heads. GitHub keeps pull-request refs forever and nobody but GitHub can delete them, so rewriting in place would leave the address public.* Revises "accepted with history kept" (10 December 2026).
-- **[decided]** *15 December 2026:* The archive is `stewratt/ZymeOS-archive`, private. The public repository keeps the name `stewratt/ZymeOS`. *The apt source (`https://stewratt.github.io/ZymeOS/apt`) and every package's `Source:` line already name it, so nothing shipped changes.*
+- **[decided]** *15 December 2026:* The archive is `stewratt/ZymeOS-archive`, private. The public repository keeps the name `stewratt/ZymeOS`. *The apt source (`https://stewratt.github.io/ZymeOS/apt`) and every package's `Source:` line already name it, so nothing shipped changes.* Since then the apt source has an address of its own ([572]) and the repository is `Zyme-Research/ZymeOS` ([571]), which the `Source:` lines now name.
 - What the fresh repository also settles: #288, which names the old tailnet host, and every other issue, PR and Actions log stay in the archive, unread by the public.
 
 ## 3. Decided on 15 December 2026, the six calls
@@ -85,7 +85,9 @@ Done in a fresh clone, never in the working checkout.
 
 - [x] The records say so: `CONTEXT.md` §4.11 and §10 ("Working in public"), `CLAUDE.md` and `CONTRIBUTING.md` carry the public rules; `WORKLOG.md` says where the archive's numbers end.
 - [x] The real signing key in `zyme-archive-keyring` replaces the placeholder ([566], 17 December 2026), before the repository is public, so the first public ISO can take Zyme's updates.
-- [x] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"): the `pages` branch holds the first signed release, 32 packages, published 17 December 2026 within the hour of going public. `stewratt.github.io` redirects to the author's own domain, over HTTPS, and apt follows it.
+- [x] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"): the `pages` branch holds the first signed release, 32 packages, published 17 December 2026 within the hour of going public. `stewratt.github.io` redirects to the author's own domain, over HTTPS, and apt follows it. *No longer so: since the transfer ([571]) that address ends in a 404, and the repository is at `https://apt.zymeresearch.com/apt`.*
+- [x] The repository is in the Zyme Research organization, `Zyme-Research/ZymeOS`, and what it ships and says names that ([571], #59).
+- [ ] Machines installed from the ISO of 17 December 2026 can update again, and a new ISO carries the new apt address: what is left is in `core/distro.md`, "The release repository" (#59).
 - [x] `apps/lite.md`'s section on fetching while the repository was private is rewritten ([569]).
 - [ ] The contributor CI issue (#145, [95], in the archive) is re-filed and picked up.
 - [ ] 1.0, its own milestone (section 3).

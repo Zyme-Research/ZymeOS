@@ -3929,3 +3929,70 @@ fn a_missing_folder_is_marked_in_elsewhere_and_can_be_unlinked() {
     assert!(!ui.app.get_info_missing());
     assert_eq!(gone(&ui).len(), 2);
 }
+
+/// An empty folder's content area has the folder menu, wherever in it the
+/// right-click lands (the centre is on "Empty."), in both views and in
+/// either pane, the Desktop folder too.
+#[test]
+fn a_right_click_in_an_empty_folder_offers_new_folder() {
+    i_slint_backend_testing::init_no_event_loop();
+    let scratch = Scratch::new("empty-menu", &[], &["left", "Desktop"]);
+    let ui = Window::new(browser_at(&scratch.0.join("left"), Vec::new()));
+    ui.ctx.with(|panes| panes.add_pane(&Location::Folder(scratch.0.join("Desktop"))));
+    for grid in [true, false] {
+        ui.app.invoke_view_changed(grid);
+        for pane in ["pane 1", "pane 2"] {
+            let element = ElementHandle::find_by_accessible_label(&ui.app, pane).next().expect(pane);
+            let (at, size) = (element.absolute_position(), element.size());
+            let (cx, cy) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+            // Below the header and, in the list, the column heads.
+            let top = at.y + 80.0;
+            for (x, y) in [(cx, cy), (at.x + 3.0, top), (at.x + size.width - 3.0, at.y + size.height - 3.0)] {
+                let position = LogicalPosition::new(x, y);
+                ui.send(WindowEvent::PointerMoved { position });
+                ui.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+                ui.send(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+                assert_eq!(shown(&ui, "New folder").0, 1, "grid {grid}, {pane}, at {x},{y}");
+                ui.key(Key::Escape);
+                assert_eq!(shown(&ui, "New folder").0, 0);
+            }
+        }
+    }
+}
+
+/// A folder scrolled down and then emptied (its files trashed or moved) is
+/// still the folder's empty space, all of it: the scroll can't stay past
+/// the end.
+#[test]
+fn a_scrolled_folder_emptied_still_offers_new_folder() {
+    i_slint_backend_testing::init_no_event_loop();
+    let files: Vec<String> = (0..80).map(|n| format!("work/{n:02}.png")).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    for grid in [true, false] {
+        let scratch = Scratch::new("emptied-menu", &files, &["work"]);
+        let work = scratch.0.join("work");
+        let ui = Window::new(browser_at(&work, Vec::new()));
+        ui.app.invoke_view_changed(grid);
+        let pane = ElementHandle::find_by_accessible_label(&ui.app, "pane 1").next().expect("pane");
+        let (at, size) = (pane.absolute_position(), pane.size());
+        let x = at.x + size.width / 2.0;
+        let wheel_at = LogicalPosition::new(x, at.y + size.height / 2.0);
+        for _ in 0..40 {
+            ui.send(WindowEvent::PointerScrolled { position: wheel_at, delta_x: 0.0, delta_y: -200.0 });
+            slint::platform::update_timers_and_animations();
+        }
+        for file in &files {
+            fs::remove_file(scratch.0.join(file)).expect("removed");
+        }
+        ui.ctx.act(|b| b.reload(None));
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        for part in [0.25, 0.5, 0.75, 0.97] {
+            let position = LogicalPosition::new(x, at.y + size.height * part);
+            ui.send(WindowEvent::PointerMoved { position });
+            ui.send(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+            ui.send(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+            assert_eq!(shown(&ui, "New folder").0, 1, "grid {grid}, {part} down");
+            ui.key(Key::Escape);
+        }
+    }
+}

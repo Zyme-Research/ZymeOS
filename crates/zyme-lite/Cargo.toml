@@ -1,6 +1,6 @@
 [package]
 name = "zyme-lite"
-version = "0.6.0"
+version = "0.6.1"
 description = "ZymeOS Lite: blends two pictures into one with SD 1.5 and the LCM LoRA on the CPU, on ONNX Runtime; a library, a window that blends until stopped, and a headless --run"
 edition.workspace = true
 license.workspace = true

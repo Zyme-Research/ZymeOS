@@ -346,6 +346,11 @@ pub struct Canvas<T: Tool, B: Budget<T> = Unlimited> {
     /// Promise do ([206]); whether a pose is kept between them is
     /// `keeping_poses`.
     pub transforms: bool,
+    /// Move's handles and frame, and Warp's lattice, show on the current
+    /// layer ([555]). On unless an app turns it off while they have nothing
+    /// to act on: Impress does over Promise's ground, and once a round's
+    /// picture is handed in.
+    pub handles: bool,
     /// Adjustment layers ([133]): Blur, Noise and HSV layers that change
     /// what's below them where their mask is painted
     /// (`add_adjustment`, `adjust_effect`), and a `.zyme` opened with them
@@ -473,6 +478,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
             framed: None,
             greys: Greys::DEFAULT,
             transforms: false,
+            handles: true,
             adjustments: false,
             confined: false,
             steps_every_stroke: false,
@@ -1845,7 +1851,7 @@ impl<T: Tool, B: Budget<T>> Canvas<T, B> {
         match &self.stroke {
             Some(Stroke::Warp { bend, at, .. }) => Some((bend.lattice.clone(), *at)),
             _ => match self.piece.layer().filter(|layer| !layer.is_adjustment()) {
-                Some(layer) if self.tool.kind() == Kind::Warp && self.budget.can_use(self.tool) => {
+                Some(layer) if self.handles && self.tool.kind() == Kind::Warp && self.budget.can_use(self.tool) => {
                     let corner = (layer.props.x, layer.props.y);
                     Some(match self.piece.bend() {
                         Some(bend) => (bend.lattice.clone(), (corner.0 + bend.from.0, corner.1 + bend.from.1)),

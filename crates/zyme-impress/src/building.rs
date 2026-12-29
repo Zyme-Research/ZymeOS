@@ -15,7 +15,7 @@
 use image::RgbaImage;
 use zyme_canvas::keys::{self, CanvasKey, KeyPress};
 use zyme_canvas::piece::{self, Dropped};
-use zyme_canvas::{Arrange, Kind, Merge, SelectKey};
+use zyme_canvas::{Arrange, Kind, Merge, SelectKey, tools};
 use zyme_impress::deal::Picture;
 use zyme_impress::wire::{Shape, Toolset};
 
@@ -92,6 +92,10 @@ pub enum Action {
     Canvas(CanvasKey),
     /// A command by its id (`bench`), which the round's toolset has.
     Command(&'static str),
+    /// F10: the menu bar, opened from the keyboard.
+    Menus,
+    /// Esc during a layer row's drag: it lands nowhere.
+    CancelDrag,
 }
 
 /// What the dispatcher is told about the window.
@@ -115,6 +119,8 @@ pub struct Context {
     /// Promise's effect sheet is open: Enter applies it, Esc cancels it,
     /// and it takes every other key.
     pub sheet: bool,
+    /// A layer row is being dragged: Esc cancels it.
+    pub dragging: bool,
     /// Promise's ADJUST strip is held: Esc backs out of the push.
     pub pushing: bool,
 }
@@ -133,6 +139,7 @@ impl Context {
             selected: false,
             on_mask: false,
             sheet: false,
+            dragging: false,
             pushing: false,
         }
     }
@@ -144,14 +151,18 @@ impl Context {
 pub fn dispatch(press: &KeyPress, context: &Context) -> Option<Action> {
     keys::dispatch(press, context, &[panel, gesture, window]).filter(|action| match action {
         Action::Command(id) => bench::has(context.toolset, id),
-        Action::Canvas(_) => true,
+        Action::Canvas(_) | Action::Menus | Action::CancelDrag => true,
     })
 }
 
-/// Promise's sheet and its ADJUST push, which come first.
+/// A layer row's drag, Promise's sheet and its ADJUST push, which come
+/// first.
 fn panel(press: &KeyPress, context: &Context) -> Option<Action> {
     use slint::platform::Key;
     let escape = press.is(Key::Escape);
+    if context.dragging && escape {
+        return Some(Action::CancelDrag);
+    }
     if context.sheet {
         return Some(if escape {
             Action::Command("effect.cancel")
@@ -178,13 +189,16 @@ fn gesture(press: &KeyPress, context: &Context) -> Option<Action> {
 /// The window: Delete (what's selected; with nothing selected the layer,
 /// or Promise's picture in hand), Enter (Promise's commit), the hand and
 /// fit, undo and redo, the selection's keys, the layer order and the
-/// merges, Mod + X to cut, and the letters: the tools', Q for Select, X
+/// merges, Mod + X to cut, Mod + U for ADJUST, F10 for the menu bar, and the letters: the tools', Q for Select, X
 /// and Shift + D for the Brush's greys (plain D is Dust, on a mask or off
 /// it, as in Z: [470], [472]), M for a mask, `\` to view it, Y for Mirror,
 /// H to flip, C for Clip to canvas.
 fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     use slint::platform::Key;
     let command = |id: &'static str| Some(Action::Command(id));
+    if press.is(Key::F10) && !press.command {
+        return Some(Action::Menus);
+    }
     if (press.is(Key::Delete) || press.is(Key::Backspace)) && !press.command && !press.shift {
         return command(match (context.selected, context.toolset) {
             (true, _) => "select.delete",
@@ -230,6 +244,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
             // which no round has.
             "x" if !press.shift && context.toolset != Toolset::Full => command("select.cut"),
             "i" if !press.shift && context.on_mask => command("mask.invert"),
+            "u" if !press.shift => command("layer.hsl"),
             _ => None,
         };
     }
@@ -251,7 +266,7 @@ fn window(press: &KeyPress, context: &Context) -> Option<Action> {
     Kind::ALL
         .into_iter()
         .filter(|&tool| !tool.makes_selection() || tool == Kind::Shape)
-        .find(|&tool| bench::key(tool).eq_ignore_ascii_case(&letter))
+        .find(|&tool| tools::key(tool).eq_ignore_ascii_case(&letter))
         .map(|tool| Action::Command(bench::tool_id(tool)))
 }
 
@@ -296,6 +311,27 @@ mod tests {
         assert!(building.pictures[0].thumb.as_ref().is_some_and(|t| t.width() == THUMB));
     }
 
+    /// No key, with any modifier and in any state, asks to bring something in
+    /// or send something out by hand.
+    #[test]
+    fn no_key_imports_or_exports() {
+        let keys: Vec<String> = (' '..='~').map(String::from).collect();
+        for toolset in Toolset::ALL {
+            for (selected, on_mask) in [(false, false), (true, false), (false, true)] {
+                let context = Context { selected, on_mask, ..Context::at_rest(toolset) };
+                for (key, held) in keys.iter().flat_map(|key| (0..8).map(move |held| (key, held))) {
+                    let (command, shift, alt) = (held & 1 != 0, held & 2 != 0, held & 4 != 0);
+                    let press = KeyPress { text: key.clone(), command, shift, alt, ..KeyPress::default() };
+                    let Some(action) = dispatch(&press, &context) else { continue };
+                    let said = format!("{action:?}").to_lowercase();
+                    for word in ["file", "open", "import", "paste", "save", "export", "clipboard"] {
+                        assert!(!said.contains(word), "{toolset:?}: {press:?} asks for {said}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_keys_are_the_toolset_s() {
         let at =
@@ -316,6 +352,17 @@ mod tests {
         assert_eq!(at(Toolset::Full, "z", true, false), command("edit.undo"));
         assert_eq!(at(Toolset::Minimal, "Z", true, true), command("edit.redo"));
         assert_eq!(at(Toolset::Promise, "z", true, false), None);
+        // Mod + U is ADJUST, which Promise's strips aren't; F10 the menus.
+        assert_eq!(at(Toolset::Full, "u", true, false), command("layer.hsl"));
+        assert_eq!(at(Toolset::Minimal, "u", true, false), command("layer.hsl"));
+        assert_eq!(at(Toolset::Promise, "u", true, false), None);
+        assert_eq!(
+            at(Toolset::Minimal, &String::from(char::from(slint::platform::Key::F10)), false, false),
+            Some(Action::Menus)
+        );
+        // Esc lets go of a layer row being dragged before anything else.
+        let dragging = Context { dragging: true, ..Context::at_rest(Toolset::Full) };
+        assert_eq!(dispatch(&press("\u{1b}", false, false), &dragging), Some(Action::CancelDrag));
         assert_eq!(at(Toolset::Minimal, "]", true, false), command("layer.up"));
         assert_eq!(at(Toolset::Promise, "]", true, false), None, "Promise has no stack to arrange");
         // Delete: the layer, or Promise's picture in hand; what's selected first.

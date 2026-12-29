@@ -1,5 +1,5 @@
-//! Adjustment layers in Z's interface ([140]), on `zyme-canvas`'s engine
-//! ([133]): what Layer ▸ New adjustment layer adds, what the right panel's
+//! Adjustment layers in Z's interface ([140]), and Impress's since [556], on
+//! the engine ([133]): what Layer ▸ New adjustment layer adds, what the right panel's
 //! top section shows while one is current, and what the options bar says
 //! while a brush paints one.
 //!
@@ -11,7 +11,7 @@
 //! `Adjust` isn't used. Its blend and opacity are the layer's, below, as
 //! for any layer, the opacity named Amount.
 
-use zyme_canvas::Kind;
+use crate::Kind;
 use zyme_format::Effect;
 
 /// A new Blur layer's radius, in canvas pixels: soft enough to see on the
@@ -63,7 +63,7 @@ pub fn kind(effect: Option<Effect>) -> i32 {
 
 /// The type's name, as the section's title and the options bar say it.
 pub fn title(effect: Effect) -> &'static str {
-    zyme_canvas::piece::adjustment_name(effect)
+    crate::piece::adjustment_name(effect)
 }
 
 /// The settings the section shows, whole numbers, in its order (unused

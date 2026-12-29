@@ -9,8 +9,9 @@
 //! ([88]) is U, Photoshop's key for its shape tools. The mask Brush
 //! ([153]) is P, for paint: Photoshop's B is Blur here. It's on the bar
 //! only while a mask is targeted, and its key does nothing otherwise.
+//! Impress reads the same table since [556].
 
-use zyme_canvas::Kind;
+use crate::Kind;
 
 /// In the tool bar's default order (the settings can change it, `toolbar`).
 pub const ALL: [Kind; 12] = Kind::ALL;

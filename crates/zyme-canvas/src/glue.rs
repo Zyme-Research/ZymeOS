@@ -655,3 +655,41 @@ macro_rules! brush_glue {
         }
     };
 }
+
+/// Writes `show_layers(app, piece)` into an app whose window has
+/// `@zyme/workspace.slint`'s `LayerRow` in a `layers` property.
+#[macro_export]
+macro_rules! layers_glue {
+    ($app:ty) => {
+        /// LAYERS' rows on the window. They're changed in place when their
+        /// number didn't, so a row's drag under way ([117]) keeps its row
+        /// and finishes.
+        fn show_layers(app: &$app, piece: &$crate::piece::Piece) {
+            use slint::Model as _;
+            let rows = $crate::layers::rows(piece).into_iter().map(|row| LayerRow {
+                name: row.name.into(),
+                blend: row.blend.into(),
+                current: row.current,
+                selected: row.selected,
+                visible: row.visible,
+                thumb: row.thumb,
+                has_mask: row.has_mask,
+                mask_thumb: row.mask_thumb,
+                mask_on: row.mask_on,
+                on_mask: row.on_mask,
+                twin: row.twin,
+                adjusted: row.adjusted,
+                adjustment: row.adjustment,
+            });
+            let shown = app.get_layers();
+            match shown.as_any().downcast_ref::<slint::VecModel<LayerRow>>() {
+                Some(model) if model.row_count() == rows.len() => {
+                    for (index, row) in rows.enumerate() {
+                        model.set_row_data(index, row);
+                    }
+                }
+                _ => app.set_layers(slint::ModelRc::new(rows.collect::<slint::VecModel<_>>())),
+            }
+        }
+    };
+}

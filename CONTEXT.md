@@ -215,7 +215,7 @@ Kept privately by the author.
 - **[leaning]** Add a newsletter to Zyme Research. It's a weekend's work.
 - **[idea]** An experimental **TikTok** design-research account, not necessarily tied to personal identity. **[decided]** If it happens, it's *capture, not production*: twenty-second screen recordings with no voiceover, as exhaust from the work. *Video eats exactly the hours that building eats.*
 - **[decided]** An audience gathered along the way becomes the first users and first maintainers.
-- **[decided]** *15 December 2026:* The repository goes public as a **fresh repository**, `stewratt/ZymeOS`, with `master`'s history rewritten to carry the author's `noreply` address; the private one is kept as `stewratt/ZymeOS-archive`. The checklist is `core/going-public.md`, ticked off in place. *Revised from "public with its history kept" (10 December 2026): pull-request refs can't be rewritten, and they carried the personal address.*
+- **[decided]** *15 December 2026:* The repository goes public as a **fresh repository**, `stewratt/ZymeOS`, with `master`'s history rewritten to carry the author's `noreply` address; the private one is kept as `stewratt/ZymeOS-archive`. The checklist is `core/going-public.md`, ticked off in place. *Revised from "public with its history kept" (10 December 2026): pull-request refs can't be rewritten, and they carried the personal address.* The public repository is now `Zyme-Research/ZymeOS`, moved to the Zyme Research organization ([571], #59); the archive stays where it was.
 
 ### 4.12 Team
 

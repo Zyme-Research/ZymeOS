@@ -22,6 +22,12 @@
 //! flattened at the screen's size and the glass logo worked into it once
 //! (`crate::glass`), on the same thread, and the UI draws that 1:1 with no
 //! logo of its own.
+//!
+//! Each display but the main one shows the same background with no logo
+//! ([552]), fitted to its own size: [`Follower::measure_elsewhere`] says
+//! which there are, and one request covers them all, so a picture is
+//! decoded once however many displays there are and fitted once for each
+//! size.
 
 use std::path::Path;
 
@@ -44,8 +50,10 @@ use crate::frost::{Frost, Strips};
 pub struct Request {
     pub generation: u64,
     pub drawn: Drawn,
-    /// The screen in physical pixels.
+    /// The screen in physical pixels: with several displays, the main one.
     pub size: (u32, u32),
+    /// The other displays' sizes, each once.
+    pub elsewhere: Vec<(u32, u32)>,
     /// The bars to frost ([304]): the strips of the wallpaper under them
     /// are blurred too. `None` while Bars Blur is off or the bars solid.
     pub frost: Option<Strips>,
@@ -59,13 +67,40 @@ impl Request {
     }
 }
 
+/// The wallpaper on a display other than the main one, as the UI has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Elsewhere {
+    /// Its own for as long as the shell runs: a display unplugged and
+    /// plugged in again has a new one, so it's drawn even at the same size.
+    pub id: u64,
+    /// In physical pixels; nothing until the compositor has said.
+    pub size: (u32, u32),
+}
+
+/// The sizes to fit the background to for the other displays: each once,
+/// those with no size yet left out.
+fn sizes(elsewhere: &[Elsewhere]) -> Vec<(u32, u32)> {
+    let mut sizes = Vec::new();
+    for &Elsewhere { size, .. } in elsewhere {
+        if size.0 > 0 && size.1 > 0 && !sizes.contains(&size) {
+            sizes.push(size);
+        }
+    }
+    sizes
+}
+
+/// What a request was made from: the same again asks for nothing.
+type Asked = (Drawn, (u32, u32), Option<Strips>, Vec<Elsewhere>);
+
 /// The settings, followed, and what was last asked to be drawn.
 #[derive(Debug)]
 pub struct Follower {
     follow: Option<Follow>,
-    last: Option<(Drawn, (u32, u32), Option<Strips>)>,
+    last: Option<Asked>,
     /// The bars as the UI lays them out ([`Follower::measure`]).
     strips: Strips,
+    /// The other displays ([`Follower::measure_elsewhere`]).
+    elsewhere: Vec<Elsewhere>,
     generation: u64,
 }
 
@@ -91,7 +126,13 @@ fn shown_look(theme: &Theme) -> Look {
 impl Follower {
     /// Follows `store`; with none (no config folder) it's the defaults.
     pub fn new(store: Option<Store>) -> Follower {
-        Follower { follow: store.map(Follow::new), last: None, strips: Strips::default(), generation: 0 }
+        Follower {
+            follow: store.map(Follow::new),
+            last: None,
+            strips: Strips::default(),
+            elsewhere: Vec::new(),
+            generation: 0,
+        }
     }
 
     /// The background as stored now.
@@ -164,6 +205,13 @@ impl Follower {
         self.strips = strips;
     }
 
+    /// The displays other than the main one as they are now ([552]): what
+    /// the next poll draws the background for too. One come, gone or at a
+    /// new size asks again.
+    pub fn measure_elsewhere(&mut self, elsewhere: Vec<Elsewhere>) {
+        self.elsewhere = elsewhere;
+    }
+
     /// Called on a short tick with the screen's size: a request when what's
     /// drawn should change (the first poll always asks). A picture, the
     /// logo as glass, or the bars' frost ([304]: Bars Blur on and the bars
@@ -181,12 +229,18 @@ impl Follower {
         if sized && (size.0 == 0 || size.1 == 0) || frost.is_some_and(|strips| strips.is_empty()) {
             return None;
         }
-        let key = (drawn, if sized { size } else { (0, 0) }, frost);
+        let key = (drawn, if sized { size } else { (0, 0) }, frost, self.elsewhere.clone());
         if self.last.as_ref() == Some(&key) {
             return None;
         }
         self.generation += 1;
-        let request = Request { generation: self.generation, drawn: key.0.clone(), size, frost };
+        let request = Request {
+            generation: self.generation,
+            drawn: key.0.clone(),
+            size,
+            elsewhere: sizes(&self.elsewhere),
+            frost,
+        };
         self.last = Some(key);
         Some(request)
     }
@@ -207,6 +261,24 @@ pub struct Shown {
     /// the UI's and isn't in it; it sits mid-screen, clear of the bars on
     /// any screen (it would reach them only in a window a few logos tall).
     pub frost: Option<Frost>,
+    /// The other displays' sizes with what's painted there: never a logo,
+    /// glass included. A size that shows just what the main one does isn't
+    /// here ([`Shown::on`]).
+    pub elsewhere: Vec<((u32, u32), Painted)>,
+}
+
+impl Shown {
+    /// What's painted on another display of `size`: its own, or the
+    /// main one's when they're the same. None for a size this wasn't rendered for (it changed since,
+    /// and has been asked for again), unless a colour, which fits any.
+    pub fn on(&self, size: (u32, u32)) -> Option<&Painted> {
+        let own = self.elsewhere.iter().find(|(at, _)| *at == size).map(|(_, painted)| painted);
+        own.or_else(|| match &self.painted {
+            _ if self.logo && self.logo_look == LogoLook::Glass => None,
+            Painted::Picture { pixels, .. } => (pixels.dimensions() == size).then_some(&self.painted),
+            Painted::Colour(_) => Some(&self.painted),
+        })
+    }
 }
 
 /// The colour, or a picture rendered over it.
@@ -226,19 +298,38 @@ pub enum Painted {
 /// off the UI thread, [`Request::heavy`]). A picture that can't be read
 /// leaves the colour alone.
 pub fn render(request: &Request) -> Shown {
-    let painted = match &request.drawn.ground {
-        Ground::Colour(rgb) => Painted::Colour(*rgb),
-        Ground::Picture { path, fit, colour } => match decode(path) {
-            Some(picture) => Painted::Picture { pixels: compose(&picture, *fit, request.size), colour: *colour },
-            None => {
-                eprintln!("zyme-shell: can't read the background {}: showing its colour", path.display());
-                Painted::Colour(*colour)
-            }
-        },
-    };
     let drawn = &request.drawn;
-    let mut shown =
-        Shown { painted, logo: drawn.logo, logo_size: drawn.logo_size, logo_look: drawn.logo_look, frost: None };
+    // Decoded once, whatever the displays, and let go when they're fitted.
+    let picture = match &drawn.ground {
+        Ground::Colour(_) => None,
+        Ground::Picture { path, .. } => {
+            let picture = decode(path);
+            if picture.is_none() {
+                eprintln!("zyme-shell: can't read the background {}: showing its colour", path.display());
+            }
+            picture
+        }
+    };
+    let paint = |size: (u32, u32)| match (&drawn.ground, &picture) {
+        (Ground::Picture { fit, colour, .. }, Some(picture)) => {
+            Painted::Picture { pixels: compose(picture, *fit, size), colour: *colour }
+        }
+        (Ground::Colour(rgb) | Ground::Picture { colour: rgb, .. }, _) => Painted::Colour(*rgb),
+    };
+    let painted = paint(request.size);
+    // Glass is worked into the main display's alone, so another of its size
+    // can't share it.
+    let elsewhere = request.elsewhere.iter().filter(|size| **size != request.size || drawn.glass());
+    let elsewhere =
+        elsewhere.map(|&size| (size, if size == request.size { painted.clone() } else { paint(size) })).collect();
+    let mut shown = Shown {
+        painted,
+        logo: drawn.logo,
+        logo_size: drawn.logo_size,
+        logo_look: drawn.logo_look,
+        frost: None,
+        elsewhere,
+    };
     if drawn.glass() {
         let mut canvas = flatten(&shown.painted, request.size);
         if crate::glass::apply(&mut canvas, drawn.logo_size).is_some() {
@@ -455,7 +546,8 @@ mod tests {
                 logo: true,
                 logo_size: LogoSize::Medium,
                 logo_look: LogoLook::Light,
-                frost: None
+                frost: None,
+                elsewhere: Vec::new()
             }
         );
         assert_eq!(follower.poll((1920, 1080)), None, "nothing changed");
@@ -477,7 +569,8 @@ mod tests {
                 logo: false,
                 logo_size: LogoSize::Medium,
                 logo_look: LogoLook::Light,
-                frost: None
+                frost: None,
+                elsewhere: Vec::new()
             }
         );
         scratch.set(|b| b.logo = true);
@@ -744,6 +837,7 @@ mod tests {
                 generation: 1,
                 drawn: Drawn { ground, logo: true, logo_size: LogoSize::Large, logo_look: LogoLook::Glass },
                 size: (1920, 1080),
+                elsewhere: Vec::new(),
                 frost: None,
             };
             render(&request);
@@ -849,6 +943,7 @@ mod tests {
                 logo_look: LogoLook::Light,
             },
             size: (10, 10),
+            elsewhere: Vec::new(),
             frost: None,
         };
         assert_eq!(
@@ -858,7 +953,8 @@ mod tests {
                 logo: true,
                 logo_size: LogoSize::Medium,
                 logo_look: LogoLook::Light,
-                frost: None
+                frost: None,
+                elsewhere: Vec::new()
             }
         );
         let mut background = Background { kind: Kind::Colour, ..Background::default() };
@@ -867,6 +963,74 @@ mod tests {
             render(&Request { drawn: background.drawn(zyme_settings::background::GROUND), ..request }).painted,
             Painted::Colour([1, 2, 3])
         );
+    }
+
+    /// Two displays ([552]): each gets the background at its own size, the
+    /// logo never on the other one, and a change in Settings reaches both.
+    #[test]
+    fn the_other_displays_get_the_background_at_their_own_size() {
+        let scratch = Scratch::new("elsewhere");
+        let mut follower = Follower::new(Some(scratch.store()));
+        let side = |id, width, height| Elsewhere { id, size: (width, height) };
+        follower.measure_elsewhere(vec![side(1, 0, 0)]);
+        let first = follower.poll((200, 100)).expect("the first poll asks");
+        assert_eq!(first.elsewhere, [], "no size yet: nothing to fit");
+        let grey = Painted::Colour(GREY.ground);
+        assert_eq!(render(&first).on((0, 0)), Some(&grey), "a colour needs none");
+
+        let path = scratch.0.join("dunes.png");
+        picture(40, 20).save(&path).expect("png");
+        scratch.set(|b| b.choose_picture(&path));
+        follower.measure_elsewhere(vec![side(1, 90, 160), side(2, 200, 100), side(3, 90, 160)]);
+        let request = follower.poll((200, 100)).expect("the picture");
+        assert_eq!(request.elsewhere, [(90, 160), (200, 100)], "each size once");
+        let shown = render(&request);
+        assert!(shown.logo, "the main display's");
+        let sized = |shown: &Shown, size| match shown.on(size) {
+            Some(Painted::Picture { pixels, .. }) => Some(pixels.dimensions()),
+            _ => None,
+        };
+        assert_eq!(sized(&shown, (90, 160)), Some((90, 160)), "fitted to a display on its side");
+        assert_eq!(shown.elsewhere.len(), 1, "one of the main display's size shares its picture");
+        assert_eq!(shown.on((200, 100)), Some(&shown.painted));
+        assert_eq!(shown.on((300, 300)), None, "a size not asked for keeps what it has");
+        assert_eq!(follower.poll((200, 100)), None, "nothing changed: nothing is drawn again");
+
+        // Glass is baked into the main display's picture and no other's.
+        scratch.set(|b| b.logo_look = LogoLook::Glass);
+        let glass = render(&follower.poll((200, 100)).expect("Glass"));
+        assert_ne!(glass.on((200, 100)), Some(&glass.painted));
+        assert_eq!(glass.on((200, 100)), Some(&shown.painted), "the bare picture");
+        assert_eq!(sized(&glass, (90, 160)), Some((90, 160)));
+
+        // Over a colour too, and a change of colour is every display's.
+        scratch.set(|b| {
+            b.choose_colour("#3d3f3b");
+        });
+        let coloured = render(&follower.poll((200, 100)).expect("a colour"));
+        assert!(matches!(coloured.painted, Painted::Picture { .. }), "the logo's glass");
+        assert_eq!(coloured.on((90, 160)), Some(&Painted::Colour([0x3d, 0x3f, 0x3b])));
+        assert_eq!(coloured.on((200, 100)), Some(&Painted::Colour([0x3d, 0x3f, 0x3b])));
+    }
+
+    /// A display that comes, goes or changes asks for the background again,
+    /// over a colour too, as its surface is new and shows nothing yet.
+    #[test]
+    fn a_display_connected_or_disconnected_is_followed() {
+        let scratch = Scratch::new("hotplug");
+        let mut follower = Follower::new(Some(scratch.store()));
+        let side = |id| Elsewhere { id, size: (90, 160) };
+        assert!(follower.poll((200, 100)).is_some());
+        follower.measure_elsewhere(vec![side(1)]);
+        assert!(follower.poll((200, 100)).is_some(), "connected");
+        follower.measure_elsewhere(vec![side(1)]);
+        assert_eq!(follower.poll((200, 100)), None, "as it was");
+        follower.measure_elsewhere(vec![side(2)]);
+        assert!(follower.poll((200, 100)).is_some(), "unplugged and back between two polls, the same size");
+        follower.measure_elsewhere(vec![Elsewhere { id: 2, size: (160, 90) }]);
+        assert_eq!(follower.poll((200, 100)).expect("turned").elsewhere, [(160, 90)]);
+        follower.measure_elsewhere(Vec::new());
+        assert_eq!(follower.poll((200, 100)).expect("disconnected").elsewhere, []);
     }
 
     #[test]

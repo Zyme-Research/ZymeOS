@@ -1,10 +1,10 @@
 Package: zyme-desktop
-Version: 0.23.0
+Version: 0.24.0
 Architecture: all
 Section: metapackages
 Priority: optional
 Maintainer: stewrat
-Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brushes, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, zyme-splash, zyme-branding, systemd-timesyncd, cups, ipp-usb, sane-utils, sane-airscan
+Depends: zyme-session, zyme-shell, zyme-terminal, zyme-files, zyme-look, zyme-viz, zyme-hello, zyme-brushes, zyme-promise, zyme-z, zyme-shotgun, zyme-matte, zyme-nodes, zyme-impress, zyme-gallery, zyme-settings, zyme-write, zyme-docs, zyme-print, zyme-io, zyme-update, zyme-lite, zyme-upscaler, zyme-onnxruntime, zyme-splash, zyme-branding, systemd-timesyncd, systemd-coredump, cups, ipp-usb, sane-utils, sane-airscan
 Description: ZymeOS desktop (metapackage)
  Installs the Zyme session (Wayfire with the Zyme shell), the Zyme apps,
  Settings, Terminal (Zyme's own, on alacritty_terminal), Write, Zyme's text
@@ -23,7 +23,8 @@ Description: ZymeOS desktop (metapackage)
  zyme-onnxruntime, the ONNX Runtime library the suite's heavier models share;
  zyme-splash, the start-up animation as the boot splash;
  zyme-branding, which names the system ZymeOS (os-release, the consoles);
- systemd-timesyncd, which sets the clock from the network, and printing and
+ systemd-timesyncd, which sets the clock from the network;
+ systemd-coredump, which keeps a core dump of a program that crashes; and printing and
  scanning: CUPS and SANE with driverless support for modern USB and network
  printers and scanners (ipp-usb, sane-airscan).
  The ISO recipe names only this package.

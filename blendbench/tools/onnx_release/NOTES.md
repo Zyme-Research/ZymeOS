@@ -30,7 +30,7 @@ The source files' SHA-256s are in `manifest.json` (`sources`), as pinned in `cra
 
 ## The recipe
 
-Made by `blendbench/tools/export_onnx.py` in the ZymeOS repository (stewratt/ZymeOS), from blendbench's chain B pipeline (diffusers' `fuse_lora`), with `torch.onnx.export(dynamo=True)` at **opset $opset**, fp32, the exporter's stack traces stripped so that a re-export gives the same bytes. Package versions (pinned in `blendbench/requirements-export-onnx.txt`):
+Made by `blendbench/tools/export_onnx.py` in the ZymeOS repository (Zyme-Research/ZymeOS), from blendbench's chain B pipeline (diffusers' `fuse_lora`), with `torch.onnx.export(dynamo=True)` at **opset $opset**, fp32, the exporter's stack traces stripped so that a re-export gives the same bytes. Package versions (pinned in `blendbench/requirements-export-onnx.txt`):
 
 $versions
 

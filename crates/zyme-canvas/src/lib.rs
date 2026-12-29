@@ -78,6 +78,10 @@
 //!   it, flattened at full resolution once, at the release.
 //! - `pace`: frame pacing, at most one frame per displayed frame.
 //! - `glue`: `canvas_glue!`, the window glue every app shares.
+//! - `tools`, `hints`, `effects`, `layers`, `thumb` ([556]): Z's words and
+//!   rows, shared with Impress: the tools' names and keys, the options bar's
+//!   lines, the adjustment layers' settings, and LAYERS' rows with their
+//!   thumbnails (`layers_glue!`).
 //!
 //! No `.slint` here: the canvas on screen (the picture, the matte, the
 //! lattice, the handles, the ring and the pointer) is zyme-app's
@@ -91,10 +95,13 @@ pub mod camera;
 pub mod canvas;
 pub mod clip;
 pub mod drag;
+pub mod effects;
 pub mod export;
 mod glue;
+pub mod hints;
 pub(crate) mod history;
 pub mod keys;
+pub mod layers;
 pub mod library;
 pub(crate) mod magnetic;
 pub(crate) mod mask;
@@ -114,9 +121,11 @@ pub mod shapes;
 pub mod sheet;
 pub mod size;
 pub(crate) mod smudge;
+pub mod thumb;
 pub(crate) mod tiles;
 pub mod tips;
 pub(crate) mod tool;
+pub mod tools;
 pub mod transform;
 pub mod view;
 pub(crate) mod warp;
