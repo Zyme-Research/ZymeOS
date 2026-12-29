@@ -2,10 +2,10 @@ Origin: Zyme OS
 Label: Zyme OS
 Suite: release
 Codename: release
-Date: Fri, 18 Dec 2026 04:05:27 UTC
+Date: Tue, 29 Dec 2026 02:06:00 UTC
 Architectures: amd64
 Components: main
-Description: Zyme OS releases
+Description: ZymeOS releases
 SHA256:
- c09cfa6fc8736e2cdcee0cad87260c892c1b790c7dabd020142ebcee99d92af8 31783 main/binary-amd64/Packages
- 0812b0088d9af643e792b2134a08e0e0d3a5ff1aa699d22534a3ff4f877855fd 10878 main/binary-amd64/Packages.gz
+ a640d8995a6308c1f5bfdee1974e66398c6abd6ada8a48a23c337d66a84ecb35 31856 main/binary-amd64/Packages
+ 4064fc6393cb0ee820b42e543680ff0f9d6ae390cd2199b78c0b2e8bae69fde8 10943 main/binary-amd64/Packages.gz
