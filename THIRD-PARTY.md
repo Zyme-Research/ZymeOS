@@ -18,7 +18,7 @@ These are the author's own work and are covered by the GPL like the code:
   installer's `branding/zyme/` and the Plymouth splash frames in
   `build/meta/zyme-splash/`), with the logo's source picture at the
   repository's root, `zymeOS_logo_only.png`;
-- the README's screenshot (`screenshots/`), taken from a running ZymeOS;
+- the README's screenshot (`screenshots/desktop.png`), taken from a running ZymeOS;
 - the brush stamps under `crates/zyme-brushes/brushes/`;
 - the test sheets (`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
   `crates/zyme-gallery/testdata/`);
@@ -80,6 +80,11 @@ beside it.
 |---|---|---|---|
 | `Planks034B` (colour, normal, roughness, ambient occlusion) | `crates/zyme-gallery/textures/Planks034B/` | ambientCG, by the author's account (15 December 2026) and by the files' names; the download page and date were not recorded | CC0-1.0 |
 | `Plaster002` (colour, normal, roughness) | `crates/zyme-gallery/textures/Plaster002/` | ambientCG, on the same footing | CC0-1.0 |
+
+## Video
+
+The intro video's music, voice and archive film (`screenshots/zymeos-intro.mp4`)
+are listed with their sources and licences in `CREDITS.md`.
 
 ## Shell
 

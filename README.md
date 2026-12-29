@@ -1,3 +1,5 @@
+https://github.com/user-attachments/assets/50a413bc-92b8-42c1-9e9a-8f174c3806fc
+
 # ZymeOS
 
 ZymeOS is an opinionated Linux distribution, derived from Debian, whose whole purpose is reconfiguring images. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine.
@@ -67,3 +69,5 @@ Day to day, apps are developed natively with `cargo` on the host; the toolchain 
 ## Licence
 
 ZymeOS is free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later). The full text is in `LICENSE`. Bundled fonts, models and other assets that are not the project's own are listed with their licences in `THIRD-PARTY.md`.
+
+[Video credits](CREDITS.md)
