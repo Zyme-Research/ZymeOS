@@ -12,6 +12,19 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [574] #71 — cargo-deny advisories: a dependency has a RustSec advisory (2026-12-28)
+
+What: `zbus` goes from 5.19.0 to 5.19.1, which fixes RUSTSEC-2026-0724: a message with an unknown header field could cut a program off from D-Bus. It comes in through Slint's winit backend and its accessibility crates.
+
+Where: fix/574-zbus-advisory
+
+Choices:
+- Only `zbus` and its `zbus_macros` move in `Cargo.lock`. `cargo update` also re-pointed `windows-sys` and `getrandom` for other crates; those lines are put back.
+- The five withdrawn (yanked) versions the same run warns about are left: `field-offset`, `owned_ttf_parser`, `serde`, `serde_core` and `serde_derive`. They don't fail the check.
+- No crate's version changes: nothing of Zyme's own does.
+
+Files: `Cargo.lock`
+
 ## [556] #42 — Impress: the workspace rebuilt on Z's Layers panel, toolbar, masks, adjustments and undo (2026-12-23)
 
 What: Impress's composing screen is now laid out as Z's and built from Z's own parts: LAYERS, ADJUST, blend and opacity, the tool bar, options bar, menus and right-click menus. Full has all of it, Minimal the same panels with what it has, and Promise's toolset the Promise app's right side.
