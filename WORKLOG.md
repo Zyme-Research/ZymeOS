@@ -14,17 +14,17 @@ Files: the main files touched.
 
 ## [577] #76 — README: the ZymeOS intro video (2026-12-29)
 
-What: The README plays the intro video (1:26) under its introduction, and the video itself is in the repository.
+What: The README opens with the intro video (1:26), and the video itself is in the repository.
 
 Where: fix/577-readme-video
 
 Choices:
 - The player is GitHub's own attachment, because a README can't play a video from a path in the repository. It is a 9.5 MB copy: the organization's plan stops at 10 MB. The file in `screenshots/` is the 23 MB one.
 - The video sits in `screenshots/`, beside the README's picture, so the PR counts as text and pictures only.
-- The archive films are credited in `THIRD-PARTY.md`; the one under CC BY is the IBM 1620 clip.
-- The music is recorded as the author's own and kept outside the GPL, until the author says otherwise.
+- The credits are in `CREDITS.md`, linked from the README's last line; `THIRD-PARTY.md` points there. The IBM 1620 clip is CC BY and needs its credit.
+- The music is not under the GPL, and `CREDITS.md` says so.
 
-Files: `README.md`, `THIRD-PARTY.md`, `screenshots/zymeos-intro.mp4`
+Files: `README.md`, `CREDITS.md`, `THIRD-PARTY.md`, `screenshots/zymeos-intro.mp4`
 
 ## [575] #73 — Records: the release of 28 December 2026 (2026-12-28)
 
