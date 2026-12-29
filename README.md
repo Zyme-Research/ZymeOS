@@ -2,7 +2,7 @@
 
 ZymeOS is an opinionated Linux distribution, derived from Debian, whose whole purpose is reconfiguring images. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine.
 
-https://github.com/user-attachments/assets/02439d70-38f6-47d3-9ec5-469b33abc079
+https://github.com/user-attachments/assets/50a413bc-92b8-42c1-9e9a-8f174c3806fc
 
 The intro video is also in this repository: [`screenshots/zymeos-intro.mp4`](screenshots/zymeos-intro.mp4).
 
