@@ -12,6 +12,20 @@ Choices: at most 5, the decisions the executor made on its own.
 Files: the main files touched.
 ```
 
+## [577] #76 — README: the ZymeOS intro video (2026-12-29)
+
+What: The README plays the intro video (1:26) under its introduction, and the video itself is in the repository.
+
+Where: fix/577-readme-video
+
+Choices:
+- The player is GitHub's own attachment, because a README can't play a video from a path in the repository. It is a 9.5 MB copy: the organization's plan stops at 10 MB. The file in `screenshots/` is the 23 MB one.
+- The video sits in `screenshots/`, beside the README's picture, so the PR counts as text and pictures only.
+- The archive films are credited in `THIRD-PARTY.md`; the one under CC BY is the IBM 1620 clip.
+- The music is recorded as the author's own and kept outside the GPL, until the author says otherwise.
+
+Files: `README.md`, `THIRD-PARTY.md`, `screenshots/zymeos-intro.mp4`
+
 ## [575] #73 — Records: the release of 28 December 2026 (2026-12-28)
 
 What: The records say what is live since the signed release and the new ISO of 28 December, and what is left of #59 and #37.

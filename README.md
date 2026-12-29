@@ -2,6 +2,10 @@
 
 ZymeOS is an opinionated Linux distribution, derived from Debian, whose whole purpose is reconfiguring images. The working method is reductive collage: you start from source material and erase, blur, smudge, cut, blend, threshold and recombine.
 
+https://github.com/user-attachments/assets/02439d70-38f6-47d3-9ec5-469b33abc079
+
+The intro video is also in this repository: [`screenshots/zymeos-intro.mp4`](screenshots/zymeos-intro.mp4).
+
 ![The ZymeOS desktop with four apps open: Orb showing a wall of pictures, Files listing a folder of them, Z with a layered picture, and Terminal](screenshots/desktop.png)
 
 The apps are Rust and Slint, one crate per app under `crates/`, all sharing the `zyme-app` runtime. The project is built by one author with agents, and it is early: expect rough edges and a lot of change before 1.0.

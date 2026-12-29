@@ -18,7 +18,7 @@ These are the author's own work and are covered by the GPL like the code:
   installer's `branding/zyme/` and the Plymouth splash frames in
   `build/meta/zyme-splash/`), with the logo's source picture at the
   repository's root, `zymeOS_logo_only.png`;
-- the README's screenshot (`screenshots/`), taken from a running ZymeOS;
+- the README's screenshot (`screenshots/desktop.png`), taken from a running ZymeOS;
 - the brush stamps under `crates/zyme-brushes/brushes/`;
 - the test sheets (`crates/zyme-app/fixtures/`, `crates/zyme-upscaler/tests/`,
   `crates/zyme-gallery/testdata/`);
@@ -80,6 +80,28 @@ beside it.
 |---|---|---|---|
 | `Planks034B` (colour, normal, roughness, ambient occlusion) | `crates/zyme-gallery/textures/Planks034B/` | ambientCG, by the author's account (15 December 2026) and by the files' names; the download page and date were not recorded | CC0-1.0 |
 | `Plaster002` (colour, normal, roughness) | `crates/zyme-gallery/textures/Plaster002/` | ambientCG, on the same footing | CC0-1.0 |
+
+## Video
+
+The intro video, `screenshots/zymeos-intro.mp4`, and the smaller copy the
+README plays are the author's own work: the edit, the screen recordings, the
+drawn and 3D shots and the music. The voice was generated with ElevenLabs.
+The music stays the author's and is not under the GPL. The video also uses
+short clips from these films on the Internet Archive, cropped, trimmed and
+given a videotape look. The licences are the ones their pages state.
+
+| Film | Maker | Source | Licence |
+|---|---|---|---|
+| *The Wonder of Grasshoppers*, 1959 | Moody Institute of Science | <https://archive.org/details/WonderOfGrasshoppers> | Public Domain Mark 1.0 |
+| *American Harvest*, 1951 | Jam Handy Organization | <https://archive.org/details/american-harvest-1951> | Public Domain Mark 1.0 |
+| *Story of a Storm*, 1972 | US Navy | <https://archive.org/details/StoryOfAStorm> | Public Domain Mark 1.0 |
+| *Rutherford College of Technology - IBM 1620* | 8mm Cine Rescue | <https://archive.org/details/ibm-1620> | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| *Man in the Sea: The Story of Sealab II*, 1966 | US Navy, Bureau of Naval Weapons | <https://archive.org/details/cus_00001> | Public Domain Mark 1.0 |
+| *The Rouge*, 1962 | Ford Motor Company | <https://archive.org/details/TheRouge> | Public Domain Mark 1.0 |
+| *Peace Loving Switzerland*, 1958 | Frith Films | <https://archive.org/details/PeaceLovingSwitzerland> | Public Domain Mark 1.0 |
+| *Land of White Alice*, 1960 | Knickerbocker Productions | <https://archive.org/details/land-of-white-alice-1960> | Public Domain Mark 1.0 |
+| *Me at Sea*, travel films, 1966 | Randall Parker; uploaded by Demolition Kitchen Video | <https://archive.org/details/MeAtSeaallReels> | Public Domain Mark 1.0 |
+| *Time-Lapse Studies of Growing Trees*, 1947 | Uploaded by Demolition Kitchen Video | <https://archive.org/details/TimeLapseStudyingOfGrowingTrees> | Public Domain Mark 1.0 |
 
 ## Shell
 
