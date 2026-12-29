@@ -87,7 +87,8 @@ Done in a fresh clone, never in the working checkout.
 - [x] The real signing key in `zyme-archive-keyring` replaces the placeholder ([566], 17 December 2026), before the repository is public, so the first public ISO can take Zyme's updates.
 - [x] GitHub Pages for the apt repository (`core/distro.md`, "The release repository"): the `pages` branch holds the first signed release, 32 packages, published 17 December 2026 within the hour of going public. `stewratt.github.io` redirects to the author's own domain, over HTTPS, and apt follows it. *No longer so: since the transfer ([571]) that address ends in a 404, and the repository is at `https://apt.zymeresearch.com/apt`.*
 - [x] The repository is in the Zyme Research organization, `Zyme-Research/ZymeOS`, and what it ships and says names that ([571], #59).
-- [ ] Machines installed from the ISO of 17 December 2026 can update again, and a new ISO carries the new apt address: what is left is in `core/distro.md`, "The release repository" (#59).
+- [x] A second pre-release, `zyme-os-20261228` ([575], #73): an ISO that carries the new apt address, installed in the VM and reading the signed release published there the same day. The release of 17 December has a notice at its top pointing to it, and stays for Zyme Lite's models.
+- [ ] A machine installed from the ISO of 17 December 2026 is seen updating again, by the change in `core/distro.md`, "The release repository" (#59).
 - [x] `apps/lite.md`'s section on fetching while the repository was private is rewritten ([569]).
 - [ ] The contributor CI issue (#145, [95], in the archive) is re-filed and picked up.
 - [ ] 1.0, its own milestone (section 3).
